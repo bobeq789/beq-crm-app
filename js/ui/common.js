@@ -18,6 +18,7 @@ import {
   dismissToast,
   completeCard,
   cardKind,
+  getStage,
   isGuest,
   myEmail,
   isNew,
@@ -37,7 +38,7 @@ import {
 } from '../store.js'
 import { mentionPeople, parseMentions, NoteText } from './mentions.js'
 import { openCard } from '../router.js'
-import { t } from '../i18n.js'
+import { t, stageLabel } from '../i18n.js'
 
 // „beQ“ bleibt auch in Großbuchstaben-Zeilen (Kicker) richtig geschrieben
 export function brandSafe(text) {
@@ -348,11 +349,48 @@ function PromptDialog({ d }) {
 // Wird in main.js mit weiteren Dialogarten ergänzt
 export const dialogKinds = { confirm: ConfirmDialog, prompt: PromptDialog }
 
+// „Gibt es diesen Deal schon?“ (createCardChecked() in store.js, Regel in lib/dupes.js). Liegt
+// über einem offenen Dialog wie „Neuer Deal“, dessen Eingaben stehen bleiben.
+const REASON = { 'gleicher Titel': 'gleicher Titel', 'ähnlicher Titel': 'ähnlicher Titel', 'gleicher Kontakt': 'gleicher Kontakt' }
+function DuplicateDialog({ d }) {
+  const done = (v) => d.resolve(v)
+  const open = (id) => {
+    done('open')
+    // Ein offener Dialog wie „Neuer Deal“ geht zu, der vorhandene Deal auf
+    closeDialog()
+    openCard(id)
+  }
+  return html`<${Modal}
+    title="Gibt es diesen Deal schon?"
+    cls="dupe-dialog"
+    onClose=${() => done('cancel')}
+    footer=${html`<button type="button" class="btn" onClick=${() => done('cancel')}>${t('Abbrechen')}</button>
+      <button type="button" class="btn btn-primary" onClick=${() => done('create')}><${Icon} name="plus" size=${18} /> ${t('Trotzdem anlegen')}</button>`}
+  >
+    <p class="muted small">${t('Es gibt schon Deals, die zu „{title}“ passen. Schau kurz, ob einer davon gemeint ist.', { title: d.title })}</p>
+    <ul class="dupe-list">
+      ${d.hits.map(({ card, reasons, archived }) => {
+        const project = getProject(card.project_id)
+        const stage = getStage(card.stage_id)
+        return html`<li class="dupe-item" key=${card.id}>
+          <div class="dupe-main">
+            <span class="dupe-title">${card.title}</span>
+            <span class="dupe-meta muted small">
+              ${project && html`<${Dot} color=${project.color} />`}${project ? project.name : ''}${stage ? ' · ' + stageLabel(stage.name) : ''}${card.assignee ? ' · ' + memberName(card.assignee) : ''}
+            </span>
+            <span class="dupe-reasons small">${reasons.map((r) => t(REASON[r] || r)).join(', ')}${archived ? ', ' + t('archiviert') : ''}</span>
+          </div>
+          <button type="button" class="btn btn-small" onClick=${() => open(card.id)}>${t('Öffnen')}</button>
+        </li>`
+      })}
+    </ul>
+  <//>`
+}
+
 export function Dialogs() {
   const d = state.dialog
-  if (!d) return null
-  const Comp = dialogKinds[d.kind]
-  return Comp ? html`<${Comp} d=${d} key=${d.kind} />` : null
+  const Comp = d && dialogKinds[d.kind]
+  return html`${Comp ? html`<${Comp} d=${d} key=${d.kind} />` : null}${state.dupCheck ? html`<${DuplicateDialog} d=${state.dupCheck} key="dupe" />` : null}`
 }
 
 export function Toasts() {

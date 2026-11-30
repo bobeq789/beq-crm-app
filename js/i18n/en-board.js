@@ -481,4 +481,12 @@ export const EN_BOARD = {
   '„{name}“ teilen': 'Share “{name}”',
   '„{name}“ vergibt der Abgleich selbst': '“{name}” is assigned by the sync',
   '„{name}“ wiederhergestellt': '“{name}” restored',
+  // Doppelte Deals (30.11.2026)
+  'Gibt es diesen Deal schon?': 'Does this deal already exist?',
+  'Trotzdem anlegen': 'Create anyway',
+  'Es gibt schon Deals, die zu „{title}“ passen. Schau kurz, ob einer davon gemeint ist.': 'There are already deals that match “{title}”. Take a quick look whether one of them is what you mean.',
+  'gleicher Titel': 'same title',
+  'ähnlicher Titel': 'similar title',
+  'gleicher Kontakt': 'same contact',
+  'Ähnlicher Deal vorhanden:': 'Similar deal exists:',
 }

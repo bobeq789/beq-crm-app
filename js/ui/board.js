@@ -18,7 +18,7 @@ import {
   update,
   insert,
   remove,
-  createCard,
+  createCardChecked,
   createProject,
   myEmail,
   openDialog,
@@ -122,8 +122,8 @@ function InlineAdd({ onAdd, onCancel }) {
     onSubmit=${(e) => {
       e.preventDefault()
       if (title.trim()) {
-        onAdd(title.trim())
-        setTitle('')
+        // Nach der Prüfung auf Doppelte: angelegt leert das Feld, abgebrochen lässt es stehen
+        Promise.resolve(onAdd(title.trim())).then((ok) => ok && setTitle(''))
       }
     }}
   >
@@ -430,9 +430,10 @@ function Column({ stage, cards, onDropCard, onAdd, draggable, canEdit, renaming,
     </div>
     ${adding &&
     html`<${InlineAdd}
-      onAdd=${(title) => {
-        onAdd(title, stage.id)
-        setAdding(false)
+      onAdd=${async (title) => {
+        const card = await onAdd(title, stage.id)
+        if (card) setAdding(false)
+        return card
       }}
       onCancel=${() => setAdding(false)}
     />`}
@@ -629,7 +630,7 @@ export function Board({ projectId, archiveOpen = false, archiveQuery = '' }) {
     if (card && card.stage_id !== stageId) update('cards', cardId, { stage_id: stageId })
   }
   const addCard = (title, stageId) =>
-    createCard({
+    createCardChecked({
       title,
       project_id: current.id,
       stage_id: stageId,

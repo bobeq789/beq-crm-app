@@ -3,7 +3,7 @@
 import { html, useState } from '../lib/preact.js'
 import { Icon } from '../lib/icons.js'
 import { norm } from '../lib/util.js'
-import { state, cardKind, isOpen, myEmail, member, mySharedProjectIds, createCard, toast, isMentioned } from '../store.js'
+import { state, cardKind, isOpen, myEmail, member, mySharedProjectIds, createCardChecked, toast, isMentioned } from '../store.js'
 import { PageHead, Tile, Empty, TaskRow, Dot } from './common.js'
 import { t, isEnglish } from '../i18n.js'
 
@@ -58,8 +58,10 @@ function AddRow({ project, onDone }) {
   const save = async () => {
     const text = title.trim()
     if (!text) return onDone()
-    const saved = await createCard({ title: text, project_id: project.id, assignee: myEmail() })
-    if (saved) toast(t('Deal angelegt'))
+    const saved = await createCardChecked({ title: text, project_id: project.id, assignee: myEmail() })
+    // Abgebrochen (Doppelte-Prüfung): Eingabe bleibt stehen
+    if (!saved) return
+    toast(t('Deal angelegt'))
     setTitle('')
     onDone()
   }

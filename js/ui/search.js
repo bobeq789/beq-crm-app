@@ -17,7 +17,8 @@ import { norm, matches, fmtEuro, fmtDate, local } from '../lib/util.js'
 import {
   state,
   myEmail,
-  createCard,
+  createCardChecked,
+  findSimilarDeals,
   defaultProjectId,
   getProject,
   getStage,
@@ -355,13 +356,17 @@ function NewTaskDialog({ d }) {
     el.setSelectionRange(el.value.length, el.value.length)
   }, [])
 
+  // Hinweis beim Tippen (ab 4 Zeichen): stärkster Treffer der Doppelten-Prüfung
+  const similar = title.trim().length >= 4 ? findSimilarDeals({ title: title.trim() })[0] || null : null
+  const similarProject = similar && getProject(similar.card.project_id)
+
   const submit = async (e) => {
     e.preventDefault()
     const text = title.trim()
     if (!text || busy) return
     setBusy(true)
     local.set('beqcrm-last-quick-project', projectId)
-    const card = await createCard({ title: text, project_id: projectId, kind: 'todo', priority, due_date: due || null, assignee: assignee || null })
+    const card = await createCardChecked({ title: text, project_id: projectId, kind: 'todo', priority, due_date: due || null, assignee: assignee || null })
     setBusy(false)
     if (!card) return
     closeDialog()
@@ -371,8 +376,12 @@ function NewTaskDialog({ d }) {
   return html`<${Modal} title=${t('Neuer Deal')} onClose=${closeDialog}>
     <form class="new-task" onSubmit=${submit} id="neue-aufgabe">
       <${Field} label=${t('Was steht an?')} htmlFor="nt-title">
-        <input id="nt-title" ref=${inputRef} value=${title} onInput=${(e) => setTitle(e.target.value)} autocomplete="off" />
+        <input id="nt-title" ref=${inputRef} value=${title} onInput=${(e) => setTitle(e.target.value)} autocomplete="off" aria-describedby="nt-dupe" />
       <//>
+      ${similar &&
+      html`<p class="dupe-hint small" id="nt-dupe">
+        ${t('Ähnlicher Deal vorhanden:')} <button type="button" class="link-btn" onClick=${() => { closeDialog(); openCard(similar.card.id) }}>${similar.card.title}</button>${similarProject ? ' · ' + similarProject.name : ''}
+      </p>`}
       <div class="quick-options">
         <${PriorityPicker} value=${priority} onChange=${setPriority} />
         <label class="quick-field">

@@ -12,7 +12,7 @@ import {
   insert,
   update,
   remove,
-  createCard,
+  createCardChecked,
   defaultProjectId,
   memberByName,
   personByName,
@@ -319,7 +319,7 @@ function ActionItems({ meeting }) {
         if (person.org_id) fields.org_id = person.org_id
       }
     }
-    const card = await createCard(fields)
+    const card = await createCardChecked(fields)
     if (card) toast(t('Deal liegt auf dem Board'), { action: { label: t('Öffnen'), run: () => openCard(card.id) } })
   }
 

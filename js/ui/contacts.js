@@ -12,7 +12,7 @@ import {
   isOpen,
   meetingsOfPerson,
   allLabels,
-  createCard,
+  createCardChecked,
   confirmDialog,
   promptDialog,
   toast,
@@ -232,7 +232,7 @@ export function ContactDetail({ id }) {
   const newTask = async () => {
     const title = await promptDialog({ title: t('Neuer Deal zu {name}', { name: p.name }), label: t('Titel'), confirmLabel: t('Anlegen') })
     if (!title) return
-    const card = await createCard({ title, person_id: p.id, org_id: p.org_id, kind: 'todo', assignee: state.me && state.me.email })
+    const card = await createCardChecked({ title, person_id: p.id, org_id: p.org_id, kind: 'todo', assignee: state.me && state.me.email })
     if (card) openCard(card.id)
   }
 

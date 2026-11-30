@@ -7,6 +7,7 @@ import { setLang, t } from './i18n.js'
 import { uid, local, todayStr, addDays, fmtDate, firstName, initials, norm, safeFileName } from './lib/util.js'
 import { prepareInsert, prepareUpdate, afterInsert, afterUpdate, cascadeDelete, emptyDb, recalcDeal, isClosedDeal, activityAreaSuggestion, touchCard } from './data/rules.js'
 import { parseGeminiMail, sameTitle } from './lib/gemini.js'
+import { similarDeals } from './lib/dupes.js'
 import { createDemoApi } from './data/demo.js'
 import { createSupabaseApi } from './data/supabase.js'
 
@@ -65,6 +66,8 @@ export const state = {
   loadedAt: 0,
   toasts: [],
   dialog: null,
+  // Rückfrage „Gibt es diesen Deal schon?“ (createCardChecked), über dem offenen Dialog
+  dupCheck: null,
 }
 
 export const isGuest = () => state.role === 'gast'
@@ -1651,6 +1654,30 @@ export async function refreshCardActivities(cardId) {
   if (!rows) return
   state.db = { ...state.db, aktivitaeten: [...allActivities().filter((a) => a.card_id !== cardId), ...rows] }
   emit()
+}
+
+// Doppelte Deals (Wunsch vom 30.11.2026, Regel in lib/dupes.js): ähnliche sichtbare Deals zu
+// einem Titel und Kontakt, offene zuerst, höchstens 5
+export function findSimilarDeals({ title, person_id = null, id = null }) {
+  return similarDeals({ title, person_id, id }, state.db.cards, (c) => cardKind(c) === 'done')
+}
+
+// Deal anlegen, vorher auf Doppelte prüfen. Bei Treffern fragt das Fenster „Gibt es diesen Deal
+// schon?“ (DuplicateDialog in ui/common.js): „Trotzdem anlegen“ legt an, „Öffnen“ öffnet den
+// vorhandenen, „Abbrechen“ legt nichts an. Gibt den neuen Deal zurück oder null.
+// Alle Stellen, an denen eine Person einen Deal anlegt, nehmen diese Funktion, nicht createCard().
+export async function createCardChecked(fields) {
+  const hits = findSimilarDeals({ title: fields.title, person_id: fields.person_id || null })
+  if (hits.length) {
+    const choice = await new Promise((resolve) => {
+      state.dupCheck = { hits, title: fields.title, resolve }
+      emit()
+    })
+    state.dupCheck = null
+    emit()
+    if (choice !== 'create') return null
+  }
+  return createCard(fields)
 }
 
 export async function createCard(fields) {

@@ -13,7 +13,7 @@ import {
   personsOfOrg,
   meetingsOfOrg,
   allLabels,
-  createCard,
+  createCardChecked,
   confirmDialog,
   promptDialog,
   toast,
@@ -114,7 +114,7 @@ export function OrgDetail({ id }) {
   const newTask = async () => {
     const title = await promptDialog({ title: t('Neuer Deal zu {name}', { name: o.name }), label: t('Titel'), confirmLabel: t('Anlegen') })
     if (!title) return
-    const card = await createCard({ title, org_id: o.id, kind: 'todo', assignee: state.me && state.me.email })
+    const card = await createCardChecked({ title, org_id: o.id, kind: 'todo', assignee: state.me && state.me.email })
     if (card) openCard(card.id)
   }
 
