@@ -6,8 +6,8 @@ import { SETTINGS } from './settings.js'
 import { setLang, t } from './i18n.js'
 import { uid, local, todayStr, addDays, fmtDate, firstName, initials, norm, safeFileName } from './lib/util.js'
 import { prepareInsert, prepareUpdate, afterInsert, afterUpdate, cascadeDelete, emptyDb, recalcDeal, isClosedDeal, activityAreaSuggestion, touchCard } from './data/rules.js'
-import { parseGeminiMail, sameTitle } from './lib/gemini.js'
-import { firefliesId } from './lib/fireflies.js'
+import { parseGeminiMail, sameTitle, isGeminiMail } from './lib/gemini.js'
+import { firefliesId, isFirefliesMail, firefliesTitle } from './lib/fireflies.js'
 import { similarDeals } from './lib/dupes.js'
 import { createDemoApi } from './data/demo.js'
 import { createSupabaseApi } from './data/supabase.js'
@@ -342,7 +342,7 @@ async function enterApp() {
   state.me = state.db.team_members.find((t) => norm(t.email) === email) || { email: state.sessionEmail, name: state.sessionEmail, role: state.role }
   state.auth = 'ready'
   emit()
-  loadPrefs()
+  loadPrefs().then(startMeetingAuto)
   loadAvatarUrls()
   startFollowUp()
   import('./chat.js').then((m) => m.startChat()).catch(() => {})
@@ -1297,7 +1297,7 @@ export function geminiEventFor(mail, title) {
   )
 }
 
-export async function importGeminiMeeting(mail) {
+export async function importGeminiMeeting(mail, opts = {}) {
   if (!isOwnMailbox(mail.mailbox)) return { error: t('Übernehmen geht nur aus deinem eigenen Postfach.') }
   const existing = geminiMeetingOf(mail)
   if (existing) return { meeting: existing }
@@ -1326,9 +1326,9 @@ export async function importGeminiMeeting(mail) {
     teilnehmer_team: team,
     transkript: fetched.transkript || null,
     transkript_quelle: fetched.transkript ? 'gemini' : null,
-  })
+  }, opts)
   if (!meeting) return { error: t('Das Meeting ließ sich nicht anlegen. Bitte gleich noch einmal versuchen.') }
-  for (const personId of persons) await insert('meeting_persons', { meeting_id: meeting.id, person_id: personId })
+  for (const personId of persons) await insert('meeting_persons', { meeting_id: meeting.id, person_id: personId }, opts)
   return { meeting, event: ev, transkript: !!fetched.transkript, hinweis: fetched.hinweis || null, fehler: fetched.fehler || null }
 }
 
@@ -1364,9 +1364,13 @@ export async function saveTranscript(meeting, text) {
 
 export async function loadTranscriptSources() {
   if (isGuest() || !api.firefliesConnected) return
+  const before = state.transcriptSources
   const [fireflies, rights] = await Promise.all([api.firefliesConnected(), api.mailboxRights()])
   state.transcriptSources = { loaded: true, fireflies, rights: rights || [] }
   emit()
+  // Gerade verbunden (Fireflies oder Gemini an einem weiteren Postfach): Transkripte gleich nachholen
+  const geminiCount = (list) => (list || []).filter((r) => r.gemini).length
+  if (before.loaded && ((fireflies === true && before.fireflies !== true) || geminiCount(rights) > geminiCount(before.rights))) autoImportMeetings()
 }
 export const geminiRightFor = (address) => (state.transcriptSources.rights || []).some((r) => r.gemini && norm(r.address) === norm(address))
 
@@ -1458,7 +1462,7 @@ async function fillMeeting(meeting, data, source) {
   return { meeting: saved, filled: true, transkript: !!patch.transkript, hinweis: data.hinweis || null }
 }
 
-export async function importFirefliesMeeting(mail) {
+export async function importFirefliesMeeting(mail, opts = {}) {
   if (!ownMail(mail)) return { error: t('Übernehmen geht nur aus deinem eigenen Postfach.') }
   const data = await fetchImport('fireflies', mail)
   if (data.fehler) return { error: data.fehler }
@@ -1483,15 +1487,15 @@ export async function importFirefliesMeeting(mail) {
     teilnehmer_team: team,
     transkript: data.transkript || null,
     transkript_quelle: data.transkript ? 'fireflies' : null,
-  })
+  }, opts)
   if (!meeting) return { error: t('Das Meeting ließ sich nicht anlegen. Bitte gleich noch einmal versuchen.') }
-  for (const personId of persons) await insert('meeting_persons', { meeting_id: meeting.id, person_id: personId })
+  for (const personId of persons) await insert('meeting_persons', { meeting_id: meeting.id, person_id: personId }, opts)
   return { meeting, transkript: !!data.transkript, hinweis: data.hinweis || null }
 }
 
 // Transkript zu einem schon übernommenen Meeting nachholen (Fireflies an der Mail, Gemini auch am Meeting)
 export async function fetchTranscriptFor(meeting, mail) {
-  const source = meeting.source === 'fireflies' ? 'fireflies' : 'gemini'
+  const source = meetingImportSource(meeting)
   const box = mail || (source === 'gemini' && geminiMailOf(meeting))
   if (!box || !ownMail(box)) return { error: t('Die Mail dazu liegt nicht in deinem Postfach. Du kannst das Transkript am Meeting einfügen.') }
   const data = await fetchImport(source, box)
@@ -1499,11 +1503,233 @@ export async function fetchTranscriptFor(meeting, mail) {
   if (!data.transkript) return { hinweis: data.hinweis || 'kein-transkript' }
   return fillMeeting(meeting, data, source)
 }
+// Woher ein Meeting übernommen ist, nach external_id (ein von Hand angelegtes Meeting, das mit einer
+// Mail verknüpft wurde, behält source „manuell“, bekommt aber die external_id der Mail)
+export const meetingImportSource = (meeting) =>
+  String((meeting && meeting.external_id) || '').startsWith('fireflies:') || (meeting && meeting.source === 'fireflies') ? 'fireflies' : 'gemini'
 // Mail von Gemini zu einem übernommenen Meeting (external_id = gemini:<Message-ID>)
 export const geminiMailOf = (meeting) =>
-  meeting && meeting.source === 'gemini' && meeting.external_id
+  meeting && String(meeting.external_id || '').startsWith('gemini:')
     ? (state.db.emails || []).find((m) => geminiExternalId(m) === meeting.external_id && ownMail(m)) || null
     : null
+
+// ------------------------------------------------------------
+// Meetings aus Gemini und Fireflies von selbst übernehmen (Wunsch vom 02.12.2026, ersetzt die
+// Entscheidung „nur auf Klick“ vom 24.11.2026, weil neue Meetings seit 49_meeting_sichtbar.sql
+// privat sind). Beim Öffnen der App und danach alle 15 Minuten (nur bei sichtbarer Seite) wird jede
+// Mail aus den eigenen Postfächern von Gemini (gemini-notes@google.com) und von Fireflies (Absender
+// @fireflies.ai mit Link auf ein Meeting), die noch kein Meeting ist, genau wie mit dem Knopf
+// übernommen: privat, sichtbar für mich und die Teilnehmer aus dem Team. Rückwirkend heißt: alle
+// Mails, die der Abgleich schon geholt hat (beim ersten Mal 90 Tage). Eigenen Meetings aus Gemini
+// oder Fireflies ohne Transkript holt es das Transkript nach, sobald das Recht da ist.
+// Doppelte: Fireflies über external_id (gleich für alle), Gemini zusätzlich über ein sichtbares
+// Gemini-Meeting mit gleichem Titel bis 3 Stunden daneben (Kollegen bekommen eigene Mails).
+// Schalter nutzer_einstellungen.werte.meetings_auto (Standard an). Versuche ohne Ergebnis stehen in
+// nutzer_einstellungen.werte.meetings_auto_versucht ({ Schlüssel: [Anzahl, Zeit] }, höchstens 300),
+// damit dieselbe Mail nicht auf jedem Gerät und bei jedem Öffnen wieder gefragt wird:
+// höchstens 3 Versuche, frühestens alle 24 Stunden. Erledigt heißt Anzahl 3.
+// ------------------------------------------------------------
+const AUTO_EVERY = 15 * 60000
+const AUTO_MAX_RUN = 10
+const AUTO_TRIES = 3
+const AUTO_RETRY = 24 * 3600000
+const AUTO_KEEP = 300
+// Hinweise, bei denen ein neuer Versuch nichts bringt, solange die Person nichts ändert
+const AUTO_WAIT_FOR_PERSON = ['kein-schluessel', 'schluessel-ungueltig', 'kein-recht']
+export const meetingsAutoOn = () => state.prefs.meetings_auto !== false
+export const isFirefliesSender = (mail) => /@fireflies\.ai$/i.test(String((mail && mail.from_email) || '').trim())
+const mailBoxes = (mail) => [mail.mailbox, ...(mail.mailboxes || [])].filter(Boolean)
+// ?demo&ohneauto: Demo ohne automatisches Übernehmen (für Tests, die den Knopf an der Mail prüfen)
+const autoOff = () => isDemo && new URLSearchParams(location.search).has('ohneauto')
+let autoRunning = false
+let autoTimer = null
+
+export function startMeetingAuto() {
+  if (isGuest() || autoTimer || autoOff()) return
+  autoTimer = setInterval(() => {
+    if (document.visibilityState === 'visible') autoImportMeetings()
+  }, AUTO_EVERY)
+  autoImportMeetings()
+}
+
+// Meeting zum selben Termin, das schon im CRM steht (von Hand angelegt, aus der Mail eines Kollegen
+// oder aus der anderen Quelle): gleicher Titel und Beginn bis 3 Stunden neben dem Termin, ohne
+// passenden Termin bis 20 Stunden vor der Mail
+function meetingTwin(title, mail, ev) {
+  const sent = Date.parse(mail.sent_at || '') || Date.now()
+  const at = ev ? Date.parse(ev.start_at) : null
+  return (
+    (state.db.meetings || []).find((m) => {
+      if (!sameTitle(m.title, title)) return false
+      const held = Date.parse(m.held_at)
+      return at !== null ? Math.abs(held - at) <= 3 * 3600000 : held <= sent + 3600000 && held >= sent - 20 * 3600000
+    }) || null
+  )
+}
+
+// Eigenes Meeting ohne Herkunft mit der Mail verknüpfen: external_id setzen, Zusammenfassung,
+// Action Items und Transkript nur dort, wo noch nichts steht
+async function linkMeeting(meeting, mail, source) {
+  await ensureFull('meetings', meeting.id)
+  const m = getMeeting(meeting.id) || meeting
+  const data = await fetchImport(source, mail)
+  let extId = data.external_id
+  let summary = data.zusammenfassung
+  let next = data.action_items
+  if (source === 'gemini') {
+    const parsed = parseGeminiMail(mail) || {}
+    extId = geminiExternalId(mail)
+    summary = parsed.summary
+    next = parsed.nextSteps
+  }
+  if (!extId) return { error: true }
+  const patch = { external_id: extId }
+  if (summary && !m.summary) patch.summary = summary
+  if (next && !m.action_items) patch.action_items = next
+  if (data.transkript && !m.transkript_laenge) {
+    patch.transkript = data.transkript
+    patch.transkript_quelle = source
+  }
+  const saved = await update('meetings', m.id, patch, { quiet: true })
+  return saved ? { meeting: saved, transkript: !!patch.transkript, hinweis: data.hinweis || null } : { error: true }
+}
+
+// Mail im Hintergrund vollständig laden (ohne Meldung bei Fehlern)
+async function fullMailQuiet(mail) {
+  if (state.full.emails.has(mail.id)) return getEmail(mail.id) || mail
+  try {
+    const row = await api.fetchRow('emails', mail.id)
+    if (!row) return null
+    state.full.emails.add(mail.id)
+    replaceRow('emails', row)
+    return row
+  } catch {
+    return null
+  }
+}
+const getEmail = (id) => (state.db.emails || []).find((m) => m.id === id) || null
+
+// Gibt { imported, transcripts } zurück (für Tests und die Meldung)
+export async function autoImportMeetings() {
+  if (autoRunning || autoOff() || isGuest() || state.auth !== 'ready' || !state.prefsLoaded || !meetingsAutoOn() || !api.meetingImport) return { imported: 0, transcripts: 0 }
+  autoRunning = true
+  const tries = { ...(state.prefs.meetings_auto_versucht || {}) }
+  let changed = false
+  const note = (key, done) => {
+    const old = tries[key]
+    tries[key] = [done ? AUTO_TRIES : Math.min(AUTO_TRIES, (old ? old[0] : 0) + 1), new Date().toISOString()]
+    changed = true
+  }
+  const waiting = (key) => {
+    const v = tries[key]
+    return !!v && (v[0] >= AUTO_TRIES || Date.now() - Date.parse(v[1]) < AUTO_RETRY)
+  }
+  let imported = 0
+  let linked = 0
+  let transcripts = 0
+  let budget = AUTO_MAX_RUN
+  try {
+    if (!state.transcriptSources.loaded) await loadTranscriptSources()
+    const src = state.transcriptSources
+    const me = norm(myEmail())
+    // Darf das Transkript gerade geholt werden? Sonst gar nicht erst fragen.
+    const canFetch = (source, mail) => (source === 'fireflies' ? src.fireflies === true : mailBoxes(mail).some((b) => isOwnMailbox(b) && geminiRightFor(b)))
+    // Älteste zuerst, damit die Liste der Meetings in der richtigen Reihenfolge wächst
+    const mails = (state.db.emails || [])
+      .filter((m) => ownMail(m) && (isGeminiMail(m) || isFirefliesSender(m)))
+      .sort((a, b) => String(a.sent_at || '').localeCompare(String(b.sent_at || '')))
+    for (const listed of mails) {
+      if (budget <= 0) break
+      const source = isGeminiMail(listed) ? 'gemini' : 'fireflies'
+      const key = 'mail:' + listed.id
+      if (waiting(key)) continue
+      let meeting = source === 'gemini' ? geminiMeetingOf(listed) : null
+      if (meeting && meeting.transkript_laenge) {
+        note(key, true)
+        continue
+      }
+      const mail = await fullMailQuiet(listed)
+      if (!mail) continue
+      if (source === 'fireflies') {
+        if (!isFirefliesMail(mail)) {
+          note(key, true)
+          continue
+        }
+        meeting = firefliesMeetingOf(mail)
+      }
+      if (!meeting) {
+        let title
+        if (source === 'gemini') {
+          const parsed = parseGeminiMail(mail)
+          if (!parsed) {
+            note(key, true)
+            continue
+          }
+          title = parsed.title
+        } else title = firefliesTitle(mail.subject, firefliesId(mail.body).title)
+        const twin = meetingTwin(title, mail, geminiEventFor(mail, title))
+        if (twin) {
+          // Schon verknüpft (Kollege, andere Quelle) oder nicht meins: nichts anlegen
+          if (twin.external_id || norm(twin.created_by) !== me) {
+            note(key, true)
+            continue
+          }
+          budget--
+          const res = await linkMeeting(twin, mail, source)
+          if (res.error) {
+            note(key, false)
+            continue
+          }
+          linked++
+          if (res.transkript) transcripts++
+          if (res.transkript || !res.hinweis || !AUTO_WAIT_FOR_PERSON.includes(res.hinweis)) note(key, !!res.transkript)
+          continue
+        }
+        budget--
+        const res = source === 'gemini' ? await importGeminiMeeting(mail, { quiet: true }) : await importFirefliesMeeting(mail, { quiet: true })
+        if (res.error || !res.meeting) {
+          note(key, false)
+          continue
+        }
+        if (!res.filled && !res.unchanged) imported++
+        if (res.transkript) transcripts++
+        meeting = res.meeting
+        if (res.transkript || !res.hinweis || !AUTO_WAIT_FOR_PERSON.includes(res.hinweis)) note(key, !!res.transkript)
+        continue
+      }
+      // Meeting ist da, aber ohne Transkript: nachholen, wenn es meins ist und das Recht da ist
+      if (norm(meeting.created_by) !== me || !canFetch(source, mail)) continue
+      budget--
+      const res = await fetchTranscriptFor(meeting, mail)
+      if (res.transkript) {
+        transcripts++
+        note(key, true)
+      } else note(key, false)
+    }
+  } catch {
+    // Im Hintergrund still bleiben, beim nächsten Lauf geht es weiter
+  } finally {
+    autoRunning = false
+  }
+  if (changed) {
+    const keep = Object.entries(tries)
+      .sort((a, b) => String(b[1][1]).localeCompare(String(a[1][1])))
+      .slice(0, AUTO_KEEP)
+    state.prefs = { ...state.prefs, meetings_auto_versucht: Object.fromEntries(keep) }
+    api.savePrefs(myEmail(), state.prefs).catch(() => {})
+  }
+  if (imported || linked || transcripts) {
+    const parts = []
+    if (imported === 1) parts.push(t('1 Meeting aus Gemini oder Fireflies übernommen, erst einmal privat.'))
+    else if (imported) parts.push(t('{n} Meetings aus Gemini und Fireflies übernommen, erst einmal privat.', { n: imported }))
+    if (linked === 1) parts.push(t('1 vorhandenes Meeting mit Gemini oder Fireflies ergänzt.'))
+    else if (linked) parts.push(t('{n} vorhandene Meetings mit Gemini oder Fireflies ergänzt.', { n: linked }))
+    if (!imported && !linked) parts.push(transcripts === 1 ? t('Transkript zu 1 Meeting geholt.') : t('Transkripte zu {n} Meetings geholt.', { n: transcripts }))
+    toast(parts.join(' '), { duration: 8000, action: { label: t('Meetings'), run: () => (location.hash = '#/meetings') } })
+  }
+  emit()
+  return { imported, linked, transcripts }
+}
 
 // Eigene Postfächer sofort abgleichen
 export async function syncNow() {
@@ -1579,7 +1805,8 @@ function replaceRow(table, row) {
   state.db[table] = state.db[table].map((x) => (x.id === row.id ? { ...x, ...row } : x))
 }
 
-export async function insert(table, row) {
+// opts.quiet: bei Fehler ohne Meldung (Übernehmen im Hintergrund), sonst wie immer mit Meldung
+export async function insert(table, row, opts = {}) {
   const db = { ...state.db }
   const r = prepareInsert(table, row, state.me && state.me.email)
   db[table] = [...db[table], r]
@@ -1597,12 +1824,13 @@ export async function insert(table, row) {
     if (table === 'deals' && isClosedDeal(saved)) refreshCard(saved.card_id)
     return saved
   } catch (err) {
-    await failed(err)
+    if (opts.quiet) await reload()
+    else await failed(err)
     return null
   }
 }
 
-export async function update(table, id, patch) {
+export async function update(table, id, patch, opts = {}) {
   const old = state.db[table].find((x) => x.id === id)
   if (!old) return null
   replaceRow(table, prepareUpdate(table, old, patch, myEmail()))
@@ -1619,7 +1847,8 @@ export async function update(table, id, patch) {
     if (table === 'deals' && isClosedDeal(saved) && !isClosedDeal(old)) refreshCard(saved.card_id)
     return saved
   } catch (err) {
-    await failed(err)
+    if (opts.quiet) await reload()
+    else await failed(err)
     return null
   }
 }
@@ -1753,7 +1982,20 @@ export function ownWords(email, name) {
   const local = String(email || '').split('@')[0]
   return new Set([...plainWords(local), ...plainWords(name)])
 }
-export const isOwnProject = (p, words) => !!p && plainWords(p.name).some((w) => words.has(w))
+// Ein Wort im Pipeline-Namen passt: genau gleich oder als Kurzform ab 4 Buchstaben, mit der ein
+// Wort der Person beginnt („Alex“ für Alexander). Gleich gehalten mit wordFits() in crm-mcp/tools.js.
+export const wordFits = (w, words) => words.has(w) || (w.length >= 4 && [...words].some((x) => x.length > w.length && x.startsWith(w)))
+export const isOwnProject = (p, words) => !!p && plainWords(p.name).some((w) => wordFits(w, words))
+// Wem eine Pipeline gehört („Intern Alex“, „Vertrieb Mikhail“, Wunsch vom 02.12.2026): genau ein
+// aktives Teammitglied ohne Gäste, dessen Wörter passen. Sonst (Partnervertrieb, Person nicht im
+// Team, mehrdeutig) null. Neue Deals in dieser Pipeline bekommen die Person als zuständig, die
+// Datenbank schickt ihr dann die Mitteilung (cards_zuweisung_push, 36_meine_pipeline.sql).
+export function projectOwner(p) {
+  if (!p) return null
+  const hits = (state.db.team_members || []).filter((m) => m.active !== false && m.role !== 'gast' && isOwnProject(p, ownWords(m.email, m.name)))
+  return hits.length === 1 ? norm(hits[0].email) : null
+}
+export const defaultAssigneeFor = (projectId) => projectOwner(getProject(projectId)) || myEmail()
 export const projectArea = (p) => (p && p.bereich === 'intern' ? 'intern' : 'sales')
 // Interne Pipeline einer Person („Intern <Vorname>“, Entscheidung vom 24.11.2026), sonst null
 export function internProjectOf(email) {

@@ -37,6 +37,9 @@ import {
   openDialog,
   closeDialog,
   toast,
+  savePrefs,
+  meetingsAutoOn,
+  autoImportMeetings,
 } from '../store.js'
 import { navigate } from '../router.js'
 import { Modal, Field, Empty, dialogKinds } from './common.js'
@@ -90,7 +93,7 @@ export function FirefliesPanel() {
       ${connected ? html`<${Icon} name="check" size=${18} /> ${t('Fireflies ist verbunden.')}` : src.loaded && src.fireflies === null ? t('Fireflies lässt sich gerade nicht prüfen.') : t('Fireflies ist nicht verbunden.')}
     </p>
     <p class="muted small">
-      ${t('Mit deinem eigenen API-Schlüssel holt das CRM zu Fireflies-Mails in deinem Postfach Zusammenfassung, Action Items und das komplette Transkript. Das passiert nur, wenn du an der Mail auf „Als Meeting übernehmen“ tippst. Das Meeting ist danach erst einmal privat.')}
+      ${t('Mit deinem eigenen API-Schlüssel holt das CRM zu Fireflies-Mails in deinem Postfach Zusammenfassung, Action Items und das komplette Transkript. Jedes so übernommene Meeting ist erst einmal privat.')}
       ${' '}
       ${t('Den Schlüssel speichert das CRM verschlüsselt und zeigt ihn nie wieder an. Niemand im Team sieht ihn, auch Admins nicht, Claude auch nicht.')}
     </p>
@@ -122,6 +125,33 @@ export function FirefliesPanel() {
       <li>${t('Den „API Key“ kopieren und hier einfügen. Jede Person nimmt ihren eigenen Schlüssel, ein gemeinsames Konto gibt es nicht.')}</li>
       <li>${t('Wird der Schlüssel in Fireflies neu erzeugt, gilt der alte nicht mehr. Dann hier den neuen eintragen.')}</li>
     </ul>`}
+    <${AutoMeetingsSwitch} />
+  </div>`
+}
+
+// ------------------------------------------------------------
+// Schalter „Meetings automatisch übernehmen“ (nutzer_einstellungen.werte.meetings_auto, Standard an),
+// steht bei Fireflies und bei Gemini, ist aber eine Einstellung für beide
+// ------------------------------------------------------------
+export function AutoMeetingsSwitch() {
+  const [busy, setBusy] = useState(false)
+  const on = meetingsAutoOn()
+  const toggle = async (value) => {
+    setBusy(true)
+    const ok = await savePrefs({ meetings_auto: value })
+    setBusy(false)
+    if (ok && value) autoImportMeetings()
+  }
+  return html`<div class="gemini-switch auto-meetings">
+    <label class="check-label">
+      <input type="checkbox" checked=${on} disabled=${busy || !state.prefsLoaded} onChange=${(e) => toggle(e.target.checked)} />
+      ${t('Meetings automatisch übernehmen')}
+    </label>
+    <p class="muted small">
+      ${on
+        ? t('An: Mails von Gemini und Fireflies in deinen Postfächern werden von selbst zum Meeting, auch frühere. Jedes ist erst einmal privat, nur du und die Teilnehmer aus dem Team sehen es. Gilt für Gemini und Fireflies.')
+        : t('Aus: Meetings übernimmst du an der Mail mit „Als Meeting übernehmen“. Gilt für Gemini und Fireflies.')}
+    </p>
   </div>`
 }
 
@@ -137,7 +167,7 @@ dialogKinds.fireflies = FirefliesDialog
 async function askEnableGemini(address) {
   const ok = await confirmDialog({
     title: t('Gemini-Transkripte lesen?'),
-    text: t('Google fragt dich gleich nach einem zusätzlichen Recht: Google-Dokumente lesen. Das CRM nutzt es nur, wenn du eine Mail von Gemini als Meeting übernimmst, und liest dann nur das eine Dokument, das in dieser Mail verlinkt ist, mit dem Zugang von {box}. Ändern kann das CRM in Google-Dokumenten nichts. Ausschalten geht jederzeit hier.', { box: address }),
+    text: t('Google fragt dich gleich nach einem zusätzlichen Recht: Google-Dokumente lesen. Das CRM nutzt es nur für Mails von Gemini in deinem Postfach und liest dann nur das eine Dokument, das in der Mail verlinkt ist, mit dem Zugang von {box}. Ändern kann das CRM in Google-Dokumenten nichts. Ausschalten geht jederzeit hier.', { box: address }),
     confirmLabel: t('Weiter zu Google'),
   })
   if (ok) await enableGeminiTranscripts(address)
@@ -180,12 +210,13 @@ export function GeminiPanel() {
       ${on.length ? html`<${Icon} name="check" size=${18} /> ` : null}${geminiStatus(on.length, boxes.length)}
     </p>
     <p class="muted small">
-      ${t('Gemini legt zu Google-Meet-Terminen Notizen mit Transkript als Google-Dokument an und schickt dir eine Mail. Ist Gemini verbunden, holt das CRM beim Übernehmen dieser Mail das komplette Transkript aus dem verlinkten Dokument.')}
+      ${t('Gemini legt zu Google-Meet-Terminen Notizen mit Transkript als Google-Dokument an und schickt dir eine Mail. Ist Gemini verbunden, holt das CRM zu dieser Mail das komplette Transkript aus dem verlinkten Dokument.')}
     </p>
     ${boxes.length
       ? boxes.map((box) => html`<div class="gemini-box-row" key=${box.address}><strong>${box.address}</strong><${GeminiSwitch} box=${box} /></div>`)
       : html`<p>${t('Zuerst ein eigenes Postfach mit Mails verbinden (Einstellungen, „Postfächer und Kalender“).')}</p>
           <div class="settings-actions"><button type="button" class="btn btn-primary" onClick=${() => (closeDialog(), navigate('/einstellungen'))}>${t('Zu den Einstellungen')}</button></div>`}
+    <${AutoMeetingsSwitch} />
   </div>`
 }
 function GeminiDialog() {
@@ -319,7 +350,7 @@ export function TranscriptTile({ meeting, canEdit }) {
       toast(t('Kopieren hat nicht geklappt. Bitte den Text markieren und selbst kopieren.'), { error: true })
     }
   }
-  const mail = meeting.source === 'gemini' ? geminiMailOf(meeting) : null
+  const mail = geminiMailOf(meeting)
   const fetchLater = async () => {
     setBusy(true)
     const res = await fetchTranscriptFor(meeting, mail)

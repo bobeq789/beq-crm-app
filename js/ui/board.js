@@ -21,6 +21,7 @@ import {
   createCardChecked,
   createProject,
   myEmail,
+  defaultAssigneeFor,
   openDialog,
   closeDialog,
   confirmDialog,
@@ -640,7 +641,8 @@ export function Board({ projectId, archiveOpen = false, archiveQuery = '' }) {
       title,
       project_id: current.id,
       stage_id: stageId,
-      assignee: assignee && assignee !== '__none' ? assignee : myEmail(),
+      // Ohne Filter: die Person, der die Pipeline gehört („Intern Alex“ heißt Alex), sonst ich
+      assignee: assignee && assignee !== '__none' ? assignee : defaultAssigneeFor(current.id),
     })
 
   const activeStage = stages.find((s) => s.id === mobileStage) || stages[0]

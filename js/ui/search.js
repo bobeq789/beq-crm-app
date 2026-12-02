@@ -20,6 +20,7 @@ import {
   createCardChecked,
   findSimilarDeals,
   defaultProjectId,
+  defaultAssigneeFor,
   getProject,
   getStage,
   getPerson,
@@ -346,7 +347,17 @@ function NewTaskDialog({ d }) {
   const lastProject = local.get('beqcrm-last-quick-project')
   const validLast = lastProject && getProject(lastProject) && !getProject(lastProject).archived ? lastProject : null
   const [projectId, setProjectId] = useState(d.project_id || validLast || defaultProjectId())
-  const [assignee, setAssignee] = useState(myEmail())
+  // Zuständig folgt der Pipeline („Intern Alex“ heißt Alex), bis die Person selbst jemanden wählt
+  const [assignee, setAssignee] = useState(() => defaultAssigneeFor(d.project_id || validLast || defaultProjectId()))
+  const [assigneeTouched, setAssigneeTouched] = useState(false)
+  const pickProject = (id) => {
+    setProjectId(id)
+    if (!assigneeTouched) setAssignee(defaultAssigneeFor(id))
+  }
+  const pickAssignee = (v) => {
+    setAssigneeTouched(true)
+    setAssignee(v)
+  }
   const [busy, setBusy] = useState(false)
   const inputRef = useRef()
   useLayoutEffect(() => {
@@ -390,11 +401,11 @@ function NewTaskDialog({ d }) {
         </label>
         <label class="quick-field">
           <span class="sr-only">Pipeline</span>
-          <${ProjectSelect} value=${projectId} onChange=${setProjectId} />
+          <${ProjectSelect} value=${projectId} onChange=${pickProject} />
         </label>
         <label class="quick-field">
           <span class="sr-only">${t('Zuständig')}</span>
-          <${AssigneeSelect} value=${assignee} onChange=${setAssignee} emptyLabel=${t('Niemand zuständig')} />
+          <${AssigneeSelect} value=${assignee} onChange=${pickAssignee} emptyLabel=${t('Niemand zuständig')} />
         </label>
       </div>
       <div class="new-task-foot">
