@@ -1,5 +1,5 @@
 // Meetings: Liste nach Monaten, Detailansicht, Anlegen und Bearbeiten, Action Items aufs Board
-import { html, useState, useEffect } from '../lib/preact.js'
+import { html, useState, useEffect, useRef } from '../lib/preact.js'
 import { Icon } from '../lib/icons.js'
 import { matches, fmtDateTime, fmtDate, fmtTime, monthLabel, norm } from '../lib/util.js'
 import {
@@ -24,8 +24,8 @@ import {
   memberName,
 } from '../store.js'
 import { navigate, openCard } from '../router.js'
-import { PageHead, Tile, Empty, Dot, Field, ProjectSelect, Notes, LinkText, Segmented } from './common.js'
-import { PersonChecks, teamPeople } from './chat.js'
+import { PageHead, Tile, Empty, Dot, Field, ProjectSelect, Notes, LinkText, Segmented, Avatar } from './common.js'
+import { teamPeople } from './chat.js'
 import { t, isEnglish } from '../i18n.js'
 
 // „Name: Aufgabe“ zerlegen, Aufzählungszeichen am Anfang ignorieren
@@ -40,7 +40,31 @@ export function parseActionItems(text) {
     })
 }
 
-const participantNames = (m) => [...meetingPersons(m.id).map((p) => p.name), ...(m.extra_names || [])]
+// Namen der Teilnehmer: Team (teilnehmer_team), dann Kontakte, dann freie Namen
+const participantNames = (m) => [
+  ...(m.teilnehmer_team || []).map((e) => memberName(e) || e),
+  ...meetingPersons(m.id).map((p) => p.name),
+  ...(m.extra_names || []),
+]
+
+// ------------------------------------------------------------
+// Teilnehmer aus dem Team und Kürzel „Alle von beQ“ (Wunsch vom 02.12.2026)
+// ------------------------------------------------------------
+// Teammitglieder zur Auswahl: aktive Admins und Mitglieder ohne Gäste und ohne mich (teamPeople()).
+// „Alle von beQ“ nimmt alle davon mit derselben Domain wie meine Adresse, in der echten App beq.com.
+// Die Datenbank lässt in teilnehmer_team ohnehin nur aktive Teammitglieder ohne Gäste zu.
+const domainOf = (email) => String(email || '').toLowerCase().split('@')[1] || ''
+export function beqTeam() {
+  const own = domainOf(myEmail())
+  return own ? teamPeople().filter((p) => domainOf(p.email) === own) : []
+}
+// Eingabe für das Kürzel: „beq“, „bq“, „@beq“ (auch angefangen, ab zwei Zeichen)
+export function isBeqShortcut(query) {
+  const q = String(query || '').trim().toLowerCase()
+  if (q.length < 2) return false
+  return ['beq', 'bq', '@beq', '@bq'].some((s) => s.startsWith(q) || q.startsWith(s))
+}
+const sameList = (a, b) => JSON.stringify([...(a || [])].map(norm).sort()) === JSON.stringify([...(b || [])].map(norm).sort())
 
 // ------------------------------------------------------------
 // Privat oder für alle (49_meeting_sichtbar.sql)
@@ -53,25 +77,22 @@ const VISIBILITY = [
   { value: 'alle', label: 'Für alle sichtbar' },
 ]
 
-// Auswahl beim Anlegen und Bearbeiten: privat oder für alle, bei privat die Teilnehmer aus dem Team
-function VisibilityFields({ privat, team, onChange, idPrefix }) {
+// Auswahl beim Anlegen und Bearbeiten: privat oder für alle. Die Teilnehmer aus dem Team stehen im
+// Feld „Teilnehmer“ (ParticipantInput) und gelten für beide Fälle.
+function VisibilityFields({ privat, onChange, hint }) {
   return html`<div class="meeting-visibility">
     <${Segmented}
       label="Wer sieht das Meeting?"
       options=${VISIBILITY}
       value=${privat ? 'privat' : 'alle'}
-      onChange=${(v) => onChange({ privat: v === 'privat', team })}
+      onChange=${(v) => onChange(v === 'privat')}
     />
     <p class="muted small">
       ${privat
         ? t('Nur du und die Teilnehmer aus dem Team sehen das Meeting mit Notizen, auch Admins nicht.')
-        : t('Das ganze Team sieht das Meeting mit Notizen und Teilnehmern.')}
+        : t('Das ganze Team sieht das Meeting mit Notizen. Die Teilnehmer stehen trotzdem dabei.')}
     </p>
-    ${privat &&
-    html`<div class="meeting-team">
-      <span class="field-label">${t('Teilnehmer aus dem Team')}</span>
-      <${PersonChecks} people=${teamPeople()} value=${team} idPrefix=${idPrefix} onChange=${(list) => onChange({ privat, team: list })} />
-    </div>`}
+    ${hint && html`<p class="muted small">${hint}</p>`}
   </div>`
 }
 
@@ -85,16 +106,16 @@ function Visibility({ meeting }) {
     return html`<p class="visibility-line"><${Icon} name="lock" size=${16} /> ${t('Privat. Sehen können es {names}.', { names: names.join(', ') })}</p>
       <p class="muted small">${t('Nur {name} kann ändern, wer das Meeting sieht.', { name: owner })}</p>`
   }
-  const save = async ({ privat, team: list }) => {
-    const patch = {}
-    if (privat !== !!meeting.privat) patch.privat = privat
-    if (JSON.stringify([...list].sort()) !== JSON.stringify([...team].sort())) patch.teilnehmer_team = list
-    if (!Object.keys(patch).length) return
-    const saved = await update('meetings', meeting.id, patch)
-    if (saved && 'privat' in patch) toast(privat ? t('Das Meeting ist jetzt privat.') : t('Das Meeting ist jetzt für alle im Team sichtbar.'))
-    else if (saved) toast(t('Teilnehmer aus dem Team gespeichert.'))
+  const save = async (privat) => {
+    if (privat === !!meeting.privat) return
+    const saved = await update('meetings', meeting.id, { privat })
+    if (saved) toast(privat ? t('Das Meeting ist jetzt privat.') : t('Das Meeting ist jetzt für alle im Team sichtbar.'))
   }
-  return html`<${VisibilityFields} privat=${!!meeting.privat} team=${team} idPrefix="meeting-vis-" onChange=${save} />`
+  return html`<${VisibilityFields}
+    privat=${!!meeting.privat}
+    onChange=${save}
+    hint=${t('Teilnehmer aus dem Team trägst du über „Bearbeiten“ im Feld „Teilnehmer“ ein, auch alle von beQ auf einmal.')}
+  />`
 }
 
 // Für <input type="datetime-local">: Ortszeit ohne Zeitzone
@@ -192,31 +213,68 @@ export function MeetingsList() {
 }
 
 // ------------------------------------------------------------
-// Teilnehmer auswählen: Kontakte oder freie Namen
+// Teilnehmer auswählen: Teammitglieder, Kontakte oder freie Namen
 // ------------------------------------------------------------
-function ParticipantInput({ personIds, extraNames, onChange }) {
+// Teammitglieder landen in teilnehmer_team (bei privaten Meetings sehen sie es), Kontakte in
+// meeting_persons, freie Namen in extra_names. Teammitglieder ändern nur, wer das Meeting angelegt
+// hat (canEditTeam), alle anderen sehen sie ohne x.
+function ParticipantInput({ personIds, extraNames, team, canEditTeam, onChange, onTeamChange }) {
   const [q, setQ] = useState('')
   const [open, setOpen] = useState(false)
-  const results = q.trim()
+  // Schließen nach dem Verlassen des Felds verzögert (Klick in die Liste), beim Zurückkommen abbrechen
+  const closeTimer = useRef(null)
+  const query = q.trim()
+  const teamSet = new Set((team || []).map(norm))
+  const pool = canEditTeam ? teamPeople() : []
+  const teamEmails = new Set(pool.map((p) => p.email))
+  const teamResults = query ? pool.filter((p) => !teamSet.has(p.email) && matches(query, p.name, p.email)).slice(0, 6) : []
+  const results = query
     ? state.db.persons
-        .filter((p) => !personIds.includes(p.id) && matches(q, p.name, p.emails, (getOrg(p.org_id) || {}).name))
+        .filter((p) => !personIds.includes(p.id) && matches(query, p.name, p.emails, (getOrg(p.org_id) || {}).name))
+        // Gibt es zur Adresse ein Teammitglied, geht das vor (Wunsch vom 02.12.2026)
+        .filter((p) => !(p.emails || []).some((e) => teamEmails.has(norm(e))))
         .sort((a, b) => a.name.localeCompare(b.name, 'de'))
         .slice(0, 6)
     : []
+  const beq = canEditTeam ? beqTeam() : []
+  const beqMissing = beq.filter((p) => !teamSet.has(p.email))
+  const showShortcut = canEditTeam && beq.length > 0 && isBeqShortcut(query)
+
   const addPerson = (id) => {
     onChange(personIds.concat(id), extraNames)
     setQ('')
   }
-  const addName = () => {
-    const name = q.trim()
-    if (!name) return
-    const exact = results.find((p) => norm(p.name) === norm(name))
-    if (exact) addPerson(exact.id)
-    else if (!extraNames.includes(name)) onChange(personIds, extraNames.concat(name))
+  const addTeam = (email) => {
+    onTeamChange([...(team || []), email])
     setQ('')
   }
+  const addAllBeq = () => {
+    if (beqMissing.length) {
+      onTeamChange([...(team || []), ...beqMissing.map((p) => p.email)])
+      toast(t('{n} von beQ eingetragen.', { n: beqMissing.length }))
+    }
+    setQ('')
+  }
+  const addName = () => {
+    if (!query) return
+    if (showShortcut) return addAllBeq()
+    const exactTeam = teamResults.find((p) => norm(p.name) === norm(query))
+    if (exactTeam) return addTeam(exactTeam.email)
+    const exact = results.find((p) => norm(p.name) === norm(query))
+    if (exact) addPerson(exact.id)
+    else if (!extraNames.includes(query)) onChange(personIds, extraNames.concat(query))
+    setQ('')
+  }
+  const keep = (e) => e.preventDefault()
   return html`<div class="participants-input">
     <div class="chips">
+      ${(team || []).map((email) => {
+        const name = memberName(email) || email
+        return html`<span class="chip chip-team" key=${'t' + email}>
+          <${Avatar} email=${email} name=${name} />${name}
+          ${canEditTeam && html`<button type="button" aria-label=${t('{name} entfernen', { name })} onClick=${() => onTeamChange((team || []).filter((x) => norm(x) !== norm(email)))}><${Icon} name="x" size=${14} /></button>`}
+        </span>`
+      })}
       ${personIds.map((id) => {
         const p = getPerson(id)
         return p
@@ -232,13 +290,18 @@ function ParticipantInput({ personIds, extraNames, onChange }) {
         id="meeting-participants"
         value=${q}
         autocomplete="off"
-        placeholder=${t('Kontakt suchen oder Namen eintippen, Enter')}
+        placeholder=${canEditTeam ? t('Team, Kontakt oder Namen eintippen, „beq“ für alle') : t('Kontakt suchen oder Namen eintippen, Enter')}
         onInput=${(e) => {
           setQ(e.target.value)
           setOpen(true)
         }}
-        onFocus=${() => setOpen(true)}
-        onBlur=${() => setTimeout(() => setOpen(false), 150)}
+        onFocus=${() => {
+          clearTimeout(closeTimer.current)
+          setOpen(true)
+        }}
+        onBlur=${() => {
+          closeTimer.current = setTimeout(() => setOpen(false), 150)
+        }}
         onKeyDown=${(e) => {
           if (e.key === 'Enter') {
             e.preventDefault()
@@ -247,18 +310,40 @@ function ParticipantInput({ personIds, extraNames, onChange }) {
         }}
       />
       ${open &&
-      q.trim() &&
+      query &&
       html`<ul class="picker-list">
+        ${showShortcut &&
+        html`<li class="picker-beq"><button type="button" onMouseDown=${keep} onClick=${addAllBeq} disabled=${!beqMissing.length}>
+          <${Icon} name="users" size=${16} />
+          <span>${beqMissing.length ? t('Alle von beQ ({n})', { n: beqMissing.length }) : t('Alle von beQ sind eingetragen')}</span>
+        </button></li>`}
+        ${teamResults.length > 0 && html`<li class="picker-group">${t('Team')}</li>`}
+        ${teamResults.map(
+          (p) => html`<li class="picker-team" key=${'t' + p.email}><button type="button" onMouseDown=${keep} onClick=${() => addTeam(p.email)}>
+            <${Avatar} email=${p.email} name=${p.name} /><span>${p.name}</span><span class="muted small">${t('Team')}</span>
+          </button></li>`
+        )}
+        ${teamResults.length > 0 && results.length > 0 && html`<li class="picker-group">${t('Kontakte')}</li>`}
         ${results.map(
-          (p) => html`<li><button type="button" onMouseDown=${(e) => e.preventDefault()} onClick=${() => addPerson(p.id)}>
+          (p) => html`<li key=${p.id}><button type="button" onMouseDown=${keep} onClick=${() => addPerson(p.id)}>
             <span>${p.name}</span>${p.org_id && html`<span class="muted small">${(getOrg(p.org_id) || {}).name}</span>`}
           </button></li>`
         )}
-        <li><button type="button" class="picker-new" onMouseDown=${(e) => e.preventDefault()} onClick=${addName}>
-          <${Icon} name="plus" size=${16} /> ${t('„{name}“ als Namen ohne Kontakt hinzufügen', { name: q.trim() })}
+        <li><button type="button" class="picker-new" onMouseDown=${(e) => e.preventDefault()} onClick=${() => {
+          if (!extraNames.includes(query)) onChange(personIds, extraNames.concat(query))
+          setQ('')
+        }}>
+          <${Icon} name="plus" size=${16} /> ${t('„{name}“ als Namen ohne Kontakt hinzufügen', { name: query })}
         </button></li>
       </ul>`}
     </div>
+    ${canEditTeam &&
+    beq.length > 0 &&
+    html`<div class="beq-shortcut">
+      <button type="button" class="btn btn-small" disabled=${!beqMissing.length} onClick=${addAllBeq}>
+        <${Icon} name="users" size=${16} /> ${beqMissing.length ? t('Alle von beQ ({n})', { n: beqMissing.length }) : t('Alle von beQ sind eingetragen')}
+      </button>
+    </div>`}
   </div>`
 }
 
@@ -298,9 +383,11 @@ export function MeetingEditor({ meeting, onDone }) {
       action_items: form.action_items.trim() || null,
       extra_names: form.extra_names,
     }
+    // Sichtbarkeit und Teilnehmer aus dem Team schreibt nur, wer das Meeting angelegt hat (sonst lehnt
+    // die Datenbank mit 42501 ab). Die Teilnehmer bleiben auch bei „für alle“ stehen (Wunsch vom 02.12.2026).
     if (canChooseVisibility) {
-      row.privat = form.privat
-      row.teilnehmer_team = form.privat ? form.team : []
+      if (isNew || form.privat !== !!meeting.privat) row.privat = form.privat
+      if (isNew || !sameList(form.team, meeting.teilnehmer_team)) row.teilnehmer_team = form.team
     }
     let saved
     if (isNew) {
@@ -340,12 +427,15 @@ export function MeetingEditor({ meeting, onDone }) {
       <${ParticipantInput}
         personIds=${form.personIds}
         extraNames=${form.extra_names}
+        team=${form.team}
+        canEditTeam=${canChooseVisibility}
         onChange=${(personIds, extra_names) => set({ personIds, extra_names })}
+        onTeamChange=${(team) => set({ team })}
       />
     <//>
     ${canChooseVisibility &&
     html`<${Field} label=${t('Wer sieht das Meeting?')}>
-      <${VisibilityFields} privat=${form.privat} team=${form.team} idPrefix="meeting-form-vis-" onChange=${({ privat, team }) => set({ privat, team })} />
+      <${VisibilityFields} privat=${form.privat} onChange=${(privat) => set({ privat })} />
     <//>`}
     <${Field} label=${t('Zusammenfassung')} htmlFor="meeting-summary">
       <textarea id="meeting-summary" rows="6" value=${form.summary} onInput=${(e) => set({ summary: e.target.value })}></textarea>
@@ -418,8 +508,10 @@ function Participants({ meeting }) {
     await update('meetings', meeting.id, { extra_names: extra.filter((n) => n !== name) })
     toast(t('„{name}“ ist jetzt ein Kontakt', { name }), { action: { label: t('Öffnen'), run: () => navigate('/kontakte/' + person.id) } })
   }
-  if (!people.length && !extra.length) return html`<${Empty}>${t('Keine Teilnehmer eingetragen.')}<//>`
+  const team = (meeting.teilnehmer_team || []).map((e) => ({ email: e, name: memberName(e) || e })).sort((a, b) => a.name.localeCompare(b.name, 'de'))
+  if (!team.length && !people.length && !extra.length) return html`<${Empty}>${t('Keine Teilnehmer eingetragen.')}<//>`
   return html`<div class="chips">
+    ${team.map((m) => html`<span class="chip chip-team" key=${m.email}><${Avatar} email=${m.email} name=${m.name} />${m.name}<span class="muted">${t('Team')}</span></span>`)}
     ${people.map((p) => {
       const org = getOrg(p.org_id)
       return html`<a class="chip chip-link" href=${'#/kontakte/' + p.id}>${p.name}${org && html`<span class="muted">${org.name}</span>`}</a>`
