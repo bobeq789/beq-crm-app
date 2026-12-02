@@ -165,8 +165,43 @@ export function GeminiSwitch({ box }) {
   </div>`
 }
 
+// Gemini verbinden: je eigenem Postfach mit Mailabgleich der Schalter „Gemini-Transkripte lesen“
+// (Fenster von der Seite Meetings, dieselbe GeminiSwitch wie in den Einstellungen)
+const geminiBoxes = () => myActiveMailboxes().filter((b) => b.sync_mail)
+
+export function GeminiPanel() {
+  useEffect(() => {
+    loadTranscriptSources()
+  }, [])
+  const boxes = geminiBoxes()
+  const on = boxes.filter((b) => geminiRightFor(b.address))
+  return html`<div class="fireflies-panel">
+    <p class=${'source-status ' + (on.length ? 'is-on' : '')}>
+      ${on.length ? html`<${Icon} name="check" size=${18} /> ` : null}${geminiStatus(on.length, boxes.length)}
+    </p>
+    <p class="muted small">
+      ${t('Gemini legt zu Google-Meet-Terminen Notizen mit Transkript als Google-Dokument an und schickt dir eine Mail. Ist Gemini verbunden, holt das CRM beim Übernehmen dieser Mail das komplette Transkript aus dem verlinkten Dokument.')}
+    </p>
+    ${boxes.length
+      ? boxes.map((box) => html`<div class="gemini-box-row" key=${box.address}><strong>${box.address}</strong><${GeminiSwitch} box=${box} /></div>`)
+      : html`<p>${t('Zuerst ein eigenes Postfach mit Mails verbinden (Einstellungen, „Postfächer und Kalender“).')}</p>
+          <div class="settings-actions"><button type="button" class="btn btn-primary" onClick=${() => (closeDialog(), navigate('/einstellungen'))}>${t('Zu den Einstellungen')}</button></div>`}
+  </div>`
+}
+function GeminiDialog() {
+  return html`<${Modal} title="Gemini" onClose=${closeDialog}><${GeminiPanel} /><//>`
+}
+export const openGemini = () => openDialog({ kind: 'gemini' })
+dialogKinds.gemini = GeminiDialog
+
+function geminiStatus(on, all) {
+  if (!all || !on) return t('Gemini nicht verbunden')
+  if (on === all) return t('Gemini verbunden')
+  return t('Gemini an {n} von {m} Postfächern', { n: on, m: all })
+}
+
 // ------------------------------------------------------------
-// Oben auf der Seite Meetings: Fireflies und Gemini auf einen Blick (nie für Gäste)
+// Oben auf der Seite Meetings: Fireflies und Gemini gleichwertig auf einen Blick (nie für Gäste)
 // ------------------------------------------------------------
 export function TranscriptSources() {
   useEffect(() => {
@@ -175,24 +210,23 @@ export function TranscriptSources() {
   if (isGuest()) return null
   const src = state.transcriptSources
   if (!src.loaded || src.fireflies === null) return null
-  const boxes = myActiveMailboxes()
-  const geminiOn = boxes.filter((b) => geminiRightFor(b.address))
-  const enableGemini = () => (boxes.length === 1 ? askEnableGemini(boxes[0].address) : navigate('/einstellungen'))
+  const boxes = geminiBoxes()
+  const geminiOn = boxes.filter((b) => geminiRightFor(b.address)).length
   return html`<div class="transcript-sources" role="group" aria-label=${t('Transkripte')}>
-    <span class=${'source-pill ' + (src.fireflies ? 'is-on' : '')}>
-      ${src.fireflies ? html`<${Icon} name="check" size=${16} />` : null}
-      ${src.fireflies ? t('Fireflies verbunden') : t('Fireflies nicht verbunden')}
+    <span class="source-item">
+      <span class=${'source-pill ' + (src.fireflies ? 'is-on' : '')}>
+        ${src.fireflies ? html`<${Icon} name="check" size=${16} />` : null}
+        ${src.fireflies ? t('Fireflies verbunden') : t('Fireflies nicht verbunden')}
+      </span>
+      <button type="button" class="btn btn-small" onClick=${openFireflies}>${src.fireflies ? t('Verwalten') : t('Verbinden')}</button>
     </span>
-    <button type="button" class="btn btn-small" onClick=${openFireflies}>${src.fireflies ? t('Verwalten') : t('Verbinden')}</button>
-    ${boxes.length > 0 &&
-    html`<span class="source-gemini muted small">
-      ${geminiOn.length === boxes.length
-        ? html`<${Icon} name="check" size=${14} /> ${t('Gemini-Transkripte an')}`
-        : geminiOn.length
-          ? t('Gemini-Transkripte an {n} von {m} Postfächern', { n: geminiOn.length, m: boxes.length })
-          : t('Gemini-Transkripte aus')}
-      ${geminiOn.length < boxes.length && html`<button type="button" class="link-btn" onClick=${enableGemini}>${t('Einschalten')}</button>`}
-    </span>`}
+    <span class="source-item">
+      <span class=${'source-pill ' + (geminiOn ? 'is-on' : '')}>
+        ${geminiOn ? html`<${Icon} name="check" size=${16} />` : null}
+        ${geminiStatus(geminiOn, boxes.length)}
+      </span>
+      <button type="button" class="btn btn-small" onClick=${openGemini}>${geminiOn ? t('Verwalten') : t('Verbinden')}</button>
+    </span>
   </div>`
 }
 

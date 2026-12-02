@@ -1884,8 +1884,10 @@ img.avatar-img { display: inline-block; object-fit: cover; padding: 0; backgroun
 .transcript-sources { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; background: var(--surface); border-radius: var(--radius-sm); padding: 8px 12px; margin-bottom: 14px; }
 .source-pill { display: inline-flex; align-items: center; gap: 6px; font-weight: 600; font-size: 15px; }
 .source-pill.is-on svg { color: var(--accent-text); }
-.source-gemini { display: inline-flex; align-items: center; flex-wrap: wrap; gap: 4px 8px; margin-left: auto; }
-.source-gemini .link-btn { font-size: 14px; }
+.source-item { display: inline-flex; align-items: center; gap: 8px; }
+.source-item + .source-item { padding-left: 12px; border-left: 1px solid var(--border); }
+.gemini-box-row { margin-top: 12px; }
+.gemini-box-row > strong { display: block; font-weight: 600; overflow-wrap: anywhere; }
 .source-status { display: flex; align-items: center; gap: 8px; font-weight: 600; margin: 0 0 8px; }
 .source-status.is-on svg { color: var(--accent-text); }
 .fireflies-form { margin-top: 10px; }
@@ -1903,7 +1905,8 @@ img.avatar-img { display: inline-block; object-fit: cover; padding: 0; backgroun
 @media (max-width: 599px) {
   .transcript-sources { padding: 4px 10px; gap: 0 10px; }
   .source-pill { font-size: 14px; }
-  .source-gemini { margin-left: 0; flex-basis: 100%; }
+  .source-item { flex-basis: 100%; justify-content: space-between; padding: 4px 0; }
+  .source-item + .source-item { padding-left: 0; border-left: 0; border-top: 1px solid var(--border); }
   .transcript-text { max-height: 60vh; }
 }
 .transcript-sources .btn { background: var(--raised); }
