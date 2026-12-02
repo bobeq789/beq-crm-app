@@ -72,6 +72,8 @@ const PATHS = {
   // Seite „beQ intern“: Kettenglied (Link), Blatt mit Ecke (Datei), Bild, Aufschlagbuch (Navigation)
   // Kopieren: zwei Blätter
   copy: 'M9 9h11v11H9zM5 15H4V4h11v1',
+  // Speichern im Deal-Fenster (App Version 63): Diskette
+  save: 'M5 4h11l3 3v13H5zM8 4v5h7V4M8 20v-6h8v6',
   link: 'M10 14a4.5 4.5 0 0 0 6.4 0l3.2-3.2a4.5 4.5 0 0 0-6.4-6.4l-1 1M14 10a4.5 4.5 0 0 0-6.4 0l-3.2 3.2a4.5 4.5 0 0 0 6.4 6.4l1-1',
   file: 'M14 3H6a1 1 0 0 0-1 1v16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1V8zM14 3v5h5M9 13h6M9 17h6',
   image: 'M4 5h16a1 1 0 0 1 1 1v12a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V6a1 1 0 0 1 1-1zM3 16l5-5 4 4 3-3 6 6M15.5 9.5h.01',

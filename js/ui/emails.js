@@ -70,7 +70,7 @@ export function GeminiImport({ mail }) {
   const run = async () => {
     const ok = await confirmDialog({
       title: t('Als Meeting übernehmen?'),
-      text: t('Zusammenfassung und nächste Schritte von Gemini werden ein Meeting im CRM. Das Meeting sieht danach das ganze Team, Gäste nicht. Die Mail selbst bleibt privat.'),
+      text: t('Zusammenfassung und nächste Schritte von Gemini werden ein Meeting im CRM. Es ist erst einmal privat: Du und die Teilnehmer aus dem Team sehen es. Für alle freigeben kannst du es am Meeting. Die Mail selbst bleibt privat.'),
       confirmLabel: t('Übernehmen'),
     })
     if (!ok) return

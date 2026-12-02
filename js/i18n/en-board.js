@@ -508,4 +508,12 @@ export const EN_BOARD = {
   'Geschickt an {namen}.': 'Sent to {namen}.',
   'Deal: {titel}': 'Deal: {titel}',
   'Deal öffnen': 'Open deal',
+  // Speichern im Deal-Fenster (App Version 63)
+  'Nicht gespeichert': 'Not saved',
+  'Speichern und schließen (Strg+S)': 'Save and close (Ctrl+S)',
+  'Schließen ohne zu speichern': 'Close without saving',
+  'Änderungen speichern?': 'Save changes?',
+  'Weiter bearbeiten': 'Keep editing',
+  'Gespeichert.': 'Saved.',
+  'Du hast an diesem Deal etwas geändert, das noch nicht gespeichert ist.': 'You changed something in this deal that is not saved yet.',
 }

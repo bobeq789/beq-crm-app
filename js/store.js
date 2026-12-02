@@ -15,6 +15,8 @@ const config = window.CRM_CONFIG || {}
 const params = new URLSearchParams(location.search)
 export const isDemo = !config.supabaseUrl || params.has('demo')
 const demoAsGuest = isDemo && params.has('gast')
+// ?demo&als=jonas: Demo als anderes Teammitglied, zum Beispiel um private Meetings zu prüfen
+const demoAsMember = isDemo ? params.get('als') : null
 
 let api = null
 const listeners = new Set()
@@ -203,7 +205,7 @@ export function promptDialog({ title, label, value = '', confirmLabel = t('Speic
 export async function boot() {
   state.claudeRequest = readClaudeRequest()
   try {
-    api = isDemo ? createDemoApi({ asGuest: demoAsGuest }) : await createSupabaseApi(config)
+    api = isDemo ? createDemoApi({ asGuest: demoAsGuest, asMember: demoAsMember }) : await createSupabaseApi(config)
   } catch (err) {
     return fail(err)
   }
@@ -750,12 +752,20 @@ export async function markCardSeen(cardId) {
 // Zuständig ändern. Bekommt ein Gast die Aufgabe von einem Teammitglied, teilt die
 // Datenbank sie automatisch mit ihm (04_zustaendig.sql). Dann die Freigaben neu laden
 // und Bescheid geben.
-export async function assignCard(card, email) {
-  const target = email ? norm(email) : null
+export function assignCard(card, email) {
+  return saveCardPatch(card, { assignee: email || null })
+}
+
+// Mehrere Felder eines Deals in einem Schritt speichern (Knopf „Speichern“ im Deal-Fenster, App
+// Version 63). Mit neuer Zuständigkeit wie assignCard(): Übergabe merken, ein Gast sieht den Deal
+// danach automatisch (die Datenbank teilt ihn, die App lädt die Freigaben nach).
+export async function saveCardPatch(card, patch) {
+  const withAssignee = Object.prototype.hasOwnProperty.call(patch, 'assignee')
+  const target = withAssignee && patch.assignee ? norm(patch.assignee) : null
   const guest = target && !isGuest() && state.db.team_members.find((t) => norm(t.email) === target && t.role === 'gast')
   const willShare = guest && !sharesOf(card.id).some((s) => norm(s.email) === target)
-  state.handovers.set(card.id, { card_id: card.id, actor: norm(myEmail()), at: new Date().toISOString(), assignee: target })
-  const saved = await update('cards', card.id, { assignee: email || null })
+  if (withAssignee) state.handovers.set(card.id, { card_id: card.id, actor: norm(myEmail()), at: new Date().toISOString(), assignee: target })
+  const saved = await update('cards', card.id, patch)
   if (saved && willShare) {
     await refreshCardShares(card.id)
     toast(t('{name} sieht diese Karte jetzt auch.', { name: guest.name }))
@@ -1260,7 +1270,8 @@ export async function removeCalendarSub(id) {
 
 // ------------------------------------------------------------
 // Notizen von Gemini als Meeting (41_meeting_gemini.sql, lib/gemini.js)
-// Nur aus eigenen Postfächern und nur auf Klick, weil Mails privat sind und Meetings das Team sieht.
+// Nur aus eigenen Postfächern und nur auf Klick. Das Meeting ist privat (49_meeting_sichtbar.sql):
+// sichtbar für die Person und die Teilnehmer des Termins, die im Team sind. Freigeben geht am Meeting.
 // Passt ein Termin (gleicher Titel, Beginn bis 20 Stunden vor der Mail), kommen Zeit, Dauer und
 // Teilnehmer von dort, bekannte Kontakte werden verknüpft. Dieselbe Mail wird nie zweimal zum Meeting.
 // ------------------------------------------------------------
@@ -1291,6 +1302,8 @@ export async function importGeminiMeeting(mail) {
   const guestNames = new Map(((ev && ev.details && ev.details.gaeste) || []).map((g) => [norm(g.email), g.name]))
   const extra = people.filter((a) => !personByEmail(a) && !member(a)).map((a) => guestNames.get(a) || a)
   const minutes = ev && ev.end_at ? Math.round((Date.parse(ev.end_at) - Date.parse(ev.start_at)) / 60000) : null
+  const self = norm(myEmail())
+  const team = [...new Set(people.filter((a) => a !== self && member(a) && member(a).role !== 'gast'))]
   const meeting = await insert('meetings', {
     title: parsed.title,
     held_at: ev ? ev.start_at : mail.sent_at || new Date().toISOString(),
@@ -1300,6 +1313,8 @@ export async function importGeminiMeeting(mail) {
     extra_names: extra,
     source: 'gemini',
     external_id: geminiExternalId(mail),
+    privat: true,
+    teilnehmer_team: team,
   })
   if (!meeting) return { error: t('Das Meeting ließ sich nicht anlegen. Bitte gleich noch einmal versuchen.') }
   for (const personId of persons) await insert('meeting_persons', { meeting_id: meeting.id, person_id: personId })

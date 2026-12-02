@@ -48,6 +48,9 @@ const DEFAULTS = {
     source: 'manuell',
     external_id: null,
     created_by: null,
+    // 49_meeting_sichtbar.sql: neue Meetings sind privat
+    privat: true,
+    teilnehmer_team: [],
   },
   meeting_persons: {},
   cards: {
@@ -229,6 +232,43 @@ export function checkDelete(db, table, id) {
 export function isTeamAddress(db, address) {
   const a = String(address || '').toLowerCase()
   return db.team_members.some((t) => t.email.toLowerCase() === a && t.active && t.role !== 'gast')
+}
+
+// ------------------------------------------------------------
+// Meetings privat oder für alle wie 49_meeting_sichtbar.sql
+// ------------------------------------------------------------
+// Privat sehen nur, wer es angelegt hat, und die Teilnehmer aus dem Team (auch Admins sonst nicht).
+// Meetings ohne Angabe (ältere Demo-Stände) gelten wie in der Datenbank als für alle.
+export function canSeeMeeting(m, me) {
+  if (!m) return false
+  if (!m.privat) return true
+  const e = lower(me)
+  return lower(m.created_by) === e || (m.teilnehmer_team || []).map(lower).includes(e)
+}
+
+// Wie tg_meetings_sichtbar(): Teilnehmer aus dem Team nur aktive Teammitglieder ohne Gäste,
+// klein und je einmal. Sichtbarkeit und Teilnehmer ändert nur, wer das Meeting angelegt hat.
+export function meetingVisibilityClean(db, r, old, me) {
+  r.privat = r.privat === undefined || r.privat === null ? true : !!r.privat
+  const changedTeam = !old || JSON.stringify(r.teilnehmer_team || []) !== JSON.stringify(old.teilnehmer_team || [])
+  if (changedTeam) {
+    r.teilnehmer_team = [...new Set((r.teilnehmer_team || []).map(lower).filter((a) => isTeamAddress(db, a)))].sort()
+  }
+  if (!old) return r
+  const changed = !!r.privat !== !!old.privat || JSON.stringify(r.teilnehmer_team || []) !== JSON.stringify(old.teilnehmer_team || [])
+  if (changed && lower(old.created_by) !== lower(me)) throw dbError('42501', 'Nur wer das Meeting angelegt hat, legt fest, wer es sieht.')
+  return r
+}
+
+// Was ein Teammitglied von den Meetings sieht: private anderer samt Notizen und Teilnehmern nicht
+export function memberView(db, me) {
+  const visible = new Set(db.meetings.filter((m) => canSeeMeeting(m, me)).map((m) => m.id))
+  return {
+    ...db,
+    meetings: db.meetings.filter((m) => visible.has(m.id)),
+    meeting_persons: db.meeting_persons.filter((x) => visible.has(x.meeting_id)),
+    notes: db.notes.filter((n) => !n.meeting_id || visible.has(n.meeting_id)),
+  }
 }
 
 // Gäste: an einer Karte nur Spalte (im selben Projekt), Dringlichkeit, Fälligkeit und

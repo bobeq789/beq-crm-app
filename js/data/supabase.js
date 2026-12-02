@@ -30,7 +30,7 @@ function readLinkInfo() {
 
 // Lange Texte lädt die App erst beim Öffnen. Diese Spalten kommen beim Start ohne sie.
 const LIST_COLUMNS = {
-  meetings: 'id,title,held_at,duration_min,project_id,action_items,extra_names,source,external_id,created_by,created_at,updated_at',
+  meetings: 'id,title,held_at,duration_min,project_id,action_items,extra_names,source,external_id,created_by,created_at,updated_at,privat,teilnehmer_team',
   emails: 'id,message_id,thread_id,mailbox,provider_id,direction,from_email,from_name,to_emails,cc_emails,subject,sent_at,attachments,created_at,snippet,labels,attachment_list,mailboxes',
 }
 // Diese Tabellen sieht ein Gast ohnehin nicht, also gar nicht erst fragen

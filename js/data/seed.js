@@ -697,7 +697,46 @@ export function buildSeed() {
   const intern = seedIntern()
   db.intern_eintraege = intern.rows
   db.intern_dateien = intern.files
+  seedMeetingVisibility(db)
   return db
+}
+
+// Meetings privat oder für alle (49_meeting_sichtbar.sql). Die meisten bleiben für alle, wie nach dem
+// Einspielen in Supabase. Privat sind:
+//   - die Pressearbeit (Anna hat es angelegt, Mira ist dabei)
+//   - das Partnergespräch Brandt (Jonas hat es angelegt, Anna ist dabei)
+//   - ein Einzelgespräch von Jonas mit Mira, das Anna nicht sieht, obwohl sie Admin ist
+// Auch für ältere Demo-Stände ohne diese Angaben (demo.js ruft es beim Laden nach).
+export function seedMeetingVisibility(db) {
+  const byTitle = (title) => db.meetings.find((m) => m.title === title)
+  db.meetings.forEach((m) => {
+    m.privat = false
+    m.teilnehmer_team = []
+  })
+  const presse = byTitle('Abstimmung Pressearbeit Pilotstart')
+  if (presse) Object.assign(presse, { privat: true, created_by: A, teilnehmer_team: [M] })
+  const brandt = byTitle('Partnergespräch Netzwerk Technik Brandt')
+  if (brandt) Object.assign(brandt, { privat: true, created_by: J, teilnehmer_team: [A] })
+  if (!byTitle('Einzelgespräch Jonas und Mira')) {
+    const at = daysAgo(2, 16)
+    db.meetings.push({
+      id: uid(),
+      title: 'Einzelgespräch Jonas und Mira',
+      held_at: at,
+      duration_min: 30,
+      project_id: null,
+      summary: 'Abstimmung zu den Aufgaben der nächsten Wochen.',
+      action_items: null,
+      extra_names: [],
+      source: 'manuell',
+      external_id: null,
+      created_by: J,
+      created_at: at,
+      updated_at: at,
+      privat: true,
+      teilnehmer_team: [M],
+    })
+  }
 }
 
 // Angeheftete Deals (47_angeheftet.sql): Anna heftet drei Deals anderer an, zwei aus Sales-Pipelines

@@ -1851,3 +1851,22 @@ img.avatar-img { display: inline-block; object-fit: cover; padding: 0; backgroun
 .share-dialog .share-hint { font-size: 14px; margin: 14px 0 0; }
 .app-link.deal-link { font-weight: 500; }
 @media (max-width: 520px) { .share-btn-label { display: none; } }
+/* Speichern im Deal-Fenster (App Version 63): ruhig ohne Änderung, grün mit Änderung */
+.save-btn:disabled { opacity: 0.55; cursor: default; }
+.panel .save-btn.btn-primary { box-shadow: none; }
+.panel-head-main { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.unsaved-hint { font-size: 13px; font-weight: 500; color: var(--muted); white-space: nowrap; }
+@media (max-width: 520px) {
+  .save-btn-label { display: none; }
+  /* Am Handy zeigt der grüne Knopf die Änderung, der Inhalt soll beim ersten Tippen nicht springen */
+  .unsaved-hint { display: none; }
+}
+
+/* Meetings privat oder für alle (49_meeting_sichtbar.sql) */
+.row-lock { display: inline-flex; vertical-align: -2px; margin-right: 6px; color: var(--muted); }
+.meeting-visibility .segmented { margin-bottom: 8px; }
+.meeting-visibility > p { margin: 0 0 10px; }
+.meeting-team { margin-top: 4px; }
+.meeting-team .chat-people { max-height: 240px; }
+.visibility-line { display: flex; align-items: flex-start; gap: 8px; margin: 0 0 6px; }
+.visibility-line svg { flex: none; margin-top: 3px; }

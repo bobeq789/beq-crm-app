@@ -20,9 +20,12 @@ import {
   toast,
   ensureFull,
   searchMeetingSummaries,
+  myEmail,
+  memberName,
 } from '../store.js'
 import { navigate, openCard } from '../router.js'
-import { PageHead, Tile, Empty, Dot, Field, ProjectSelect, Notes, LinkText } from './common.js'
+import { PageHead, Tile, Empty, Dot, Field, ProjectSelect, Notes, LinkText, Segmented } from './common.js'
+import { PersonChecks, teamPeople } from './chat.js'
 import { t, isEnglish } from '../i18n.js'
 
 // „Name: Aufgabe“ zerlegen, Aufzählungszeichen am Anfang ignorieren
@@ -38,6 +41,61 @@ export function parseActionItems(text) {
 }
 
 const participantNames = (m) => [...meetingPersons(m.id).map((p) => p.name), ...(m.extra_names || [])]
+
+// ------------------------------------------------------------
+// Privat oder für alle (49_meeting_sichtbar.sql)
+// ------------------------------------------------------------
+// Privat sehen nur, wer das Meeting angelegt hat, und die Teilnehmer aus dem Team. Ändern, wer es
+// sieht, darf nur, wer es angelegt hat. Die Datenbank prüft beides selbst.
+export const isMeetingOwner = (m) => !!m && norm(m.created_by || '') === norm(myEmail())
+const VISIBILITY = [
+  { value: 'privat', label: 'Privat' },
+  { value: 'alle', label: 'Für alle sichtbar' },
+]
+
+// Auswahl beim Anlegen und Bearbeiten: privat oder für alle, bei privat die Teilnehmer aus dem Team
+function VisibilityFields({ privat, team, onChange, idPrefix }) {
+  return html`<div class="meeting-visibility">
+    <${Segmented}
+      label="Wer sieht das Meeting?"
+      options=${VISIBILITY}
+      value=${privat ? 'privat' : 'alle'}
+      onChange=${(v) => onChange({ privat: v === 'privat', team })}
+    />
+    <p class="muted small">
+      ${privat
+        ? t('Nur du und die Teilnehmer aus dem Team sehen das Meeting mit Notizen, auch Admins nicht.')
+        : t('Das ganze Team sieht das Meeting mit Notizen und Teilnehmern.')}
+    </p>
+    ${privat &&
+    html`<div class="meeting-team">
+      <span class="field-label">${t('Teilnehmer aus dem Team')}</span>
+      <${PersonChecks} people=${teamPeople()} value=${team} idPrefix=${idPrefix} onChange=${(list) => onChange({ privat, team: list })} />
+    </div>`}
+  </div>`
+}
+
+// Kachel am Meeting: wer es angelegt hat, schaltet um, alle anderen sehen den Stand als Text
+function Visibility({ meeting }) {
+  const team = meeting.teilnehmer_team || []
+  if (!isMeetingOwner(meeting)) {
+    const owner = memberName(meeting.created_by) || meeting.created_by || t('unbekannt')
+    if (!meeting.privat) return html`<p class="visibility-line"><${Icon} name="users" size=${16} /> ${t('Für alle im Team sichtbar.')}</p>`
+    const names = [owner, ...team.filter((e) => norm(e) !== norm(meeting.created_by || '')).map((e) => memberName(e) || e)]
+    return html`<p class="visibility-line"><${Icon} name="lock" size=${16} /> ${t('Privat. Sehen können es {names}.', { names: names.join(', ') })}</p>
+      <p class="muted small">${t('Nur {name} kann ändern, wer das Meeting sieht.', { name: owner })}</p>`
+  }
+  const save = async ({ privat, team: list }) => {
+    const patch = {}
+    if (privat !== !!meeting.privat) patch.privat = privat
+    if (JSON.stringify([...list].sort()) !== JSON.stringify([...team].sort())) patch.teilnehmer_team = list
+    if (!Object.keys(patch).length) return
+    const saved = await update('meetings', meeting.id, patch)
+    if (saved && 'privat' in patch) toast(privat ? t('Das Meeting ist jetzt privat.') : t('Das Meeting ist jetzt für alle im Team sichtbar.'))
+    else if (saved) toast(t('Teilnehmer aus dem Team gespeichert.'))
+  }
+  return html`<${VisibilityFields} privat=${!!meeting.privat} team=${team} idPrefix="meeting-vis-" onChange=${save} />`
+}
 
 // Für <input type="datetime-local">: Ortszeit ohne Zeitzone
 function toLocalInput(iso) {
@@ -114,7 +172,7 @@ export function MeetingsList() {
                   <span class="row-wd">${fmtDate(m.held_at).split(',')[0]}</span>
                 </span>
                 <span class="row-main">
-                  <span class="row-title">${m.title}</span>
+                  <span class="row-title">${m.privat && html`<span class="row-lock" title=${t('Privat')} aria-label=${t('Privat')}><${Icon} name="lock" size=${14} /></span>`}${m.title}</span>
                   <span class="row-meta">
                     ${fmtTime(m.held_at)}${m.duration_min ? ', ' + t('{n} Min.', { n: m.duration_min }) : ''}
                     ${project && html`<span class="meta-item"><${Dot} color=${project.color} />${project.name}</span>`}
@@ -218,7 +276,12 @@ export function MeetingEditor({ meeting, onDone }) {
     action_items: meeting ? meeting.action_items || '' : '',
     personIds: meeting ? meetingPersons(meeting.id).map((p) => p.id) : [],
     extra_names: meeting ? [...(meeting.extra_names || [])] : [],
+    // Neue Meetings sind privat (Entscheidung vom 02.12.2026)
+    privat: meeting ? !!meeting.privat : true,
+    team: meeting ? [...(meeting.teilnehmer_team || [])] : [],
   }))
+  // Wer sieht das Meeting: wählen nur beim Anlegen und wer es angelegt hat
+  const canChooseVisibility = isNew || isMeetingOwner(meeting)
   const [saving, setSaving] = useState(false)
   const set = (patch) => setForm({ ...form, ...patch })
 
@@ -234,6 +297,10 @@ export function MeetingEditor({ meeting, onDone }) {
       summary: form.summary.trim() || null,
       action_items: form.action_items.trim() || null,
       extra_names: form.extra_names,
+    }
+    if (canChooseVisibility) {
+      row.privat = form.privat
+      row.teilnehmer_team = form.privat ? form.team : []
     }
     let saved
     if (isNew) {
@@ -276,6 +343,10 @@ export function MeetingEditor({ meeting, onDone }) {
         onChange=${(personIds, extra_names) => set({ personIds, extra_names })}
       />
     <//>
+    ${canChooseVisibility &&
+    html`<${Field} label=${t('Wer sieht das Meeting?')}>
+      <${VisibilityFields} privat=${form.privat} team=${form.team} idPrefix="meeting-form-vis-" onChange=${({ privat, team }) => set({ privat, team })} />
+    <//>`}
     <${Field} label=${t('Zusammenfassung')} htmlFor="meeting-summary">
       <textarea id="meeting-summary" rows="6" value=${form.summary} onInput=${(e) => set({ summary: e.target.value })}></textarea>
     <//>
@@ -401,11 +472,13 @@ export function MeetingDetail({ id }) {
       title=${meeting.title}
       back=${{ href: '#/meetings', label: t('Alle Meetings') }}
       actions=${html`<button type="button" class="btn" disabled=${!loaded} onClick=${() => setEditing(true)}><${Icon} name="edit" size=${16} /> ${t('Bearbeiten')}</button>
-        <button type="button" class="btn btn-danger-text" onClick=${del}><${Icon} name="trash" size=${16} /> ${t('Löschen')}</button>`}
+        ${/* Privates Meeting löscht nur, wer es angelegt hat (49_meeting_sichtbar.sql) */ ''}
+        ${(!meeting.privat || isMeetingOwner(meeting)) && html`<button type="button" class="btn btn-danger-text" onClick=${del}><${Icon} name="trash" size=${16} /> ${t('Löschen')}</button>`}`}
     />
     <div class="detail-meta">
       ${meeting.duration_min && html`<span class="meta-item"><${Icon} name="clock" size=${16} /> ${t('{n} Minuten', { n: meeting.duration_min })}</span>`}
       ${project && html`<span class="meta-item"><${Dot} color=${project.color} />${project.name}</span>`}
+      ${meeting.privat && html`<span class="meta-item"><${Icon} name="lock" size=${16} /> ${t('Privat')}</span>`}
       <span class="badge">${meeting.source === 'fireflies' ? t('aus Fireflies') : meeting.source === 'gemini' ? t('aus Notizen von Gemini') : t('von Hand angelegt')}</span>
     </div>
     <div class="detail-grid">
@@ -420,6 +493,7 @@ export function MeetingDetail({ id }) {
         <${Tile} title=${t('Action Items')}><${ActionItems} meeting=${meeting} /><//>
       </div>
       <div class="col-side">
+        <${Tile} title=${t('Wer sieht das Meeting?')}><${Visibility} meeting=${meeting} /><//>
         <${Tile} title=${t('Teilnehmer')}><${Participants} meeting=${meeting} /><//>
         <${Tile} title=${t('Notizen')}><${Notes} field="meeting_id" id=${meeting.id} /><//>
       </div>

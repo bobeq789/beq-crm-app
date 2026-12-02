@@ -1,7 +1,7 @@
 // Demo-Modus: Daten liegen nur in diesem Browser (localStorage). Gleiche Schnittstelle wie supabase.js.
 // Mit ?demo&gast sieht man die App so, wie ein Gast sie sieht.
 import { local, matches, uid } from '../lib/util.js'
-import { buildSeed, seedPins, seedIntern, DEMO_ME, DEMO_GUEST, DEMO_TEAM } from './seed.js'
+import { buildSeed, seedPins, seedIntern, seedMeetingVisibility, DEMO_ME, DEMO_GUEST, DEMO_TEAM } from './seed.js'
 import {
   prepareInsert,
   prepareUpdate,
@@ -41,6 +41,9 @@ import {
   isTeamAddress,
   touchCard,
   internEntryCheck,
+  canSeeMeeting,
+  meetingVisibilityClean,
+  memberView,
 } from './rules.js'
 import * as chat from './chat_rules.js'
 // „tr“ statt „t“, weil hier lokale Variablen „t“ heißen (Teammitglied, Zeitgeber)
@@ -59,7 +62,15 @@ function loadDb() {
   return db
 }
 
-export function createDemoApi({ asGuest = false } = {}) {
+// Mit ?demo&als=jonas (Vorname oder Adresse aus dem Demo-Team) sieht man die App als diese Person
+function demoMember(as) {
+  const a = String(as || '').trim().toLowerCase()
+  if (!a) return null
+  const hit = DEMO_TEAM.find((t) => t.role !== 'gast' && (t.email === a || t.name.toLowerCase().split(' ')[0] === a))
+  return hit ? hit.email : null
+}
+
+export function createDemoApi({ asGuest = false, asMember = null } = {}) {
   let db = loadDb()
   // Angeheftete Deals (47_angeheftet.sql) gab es in älteren Demo-Ständen noch nicht
   if (!Array.isArray(db.deal_angeheftet)) {
@@ -73,7 +84,12 @@ export function createDemoApi({ asGuest = false } = {}) {
     db.intern_dateien = seeded.files
     local.set(KEY, db)
   }
-  const me = asGuest ? DEMO_GUEST : DEMO_ME
+  // Meetings privat oder für alle (49_meeting_sichtbar.sql) gab es in älteren Demo-Ständen noch nicht
+  if (db.meetings.length && db.meetings.every((m) => !('privat' in m))) {
+    seedMeetingVisibility(db)
+    local.set(KEY, db)
+  }
+  const me = asGuest ? DEMO_GUEST : demoMember(asMember) || DEMO_ME
   const save = () => local.set(KEY, db)
   // Was in Supabase nachts der Zeitplan tut (24_archiv.sql), passiert hier beim Laden
   if (archiveOldDone(db)) save()
@@ -158,7 +174,7 @@ export function createDemoApi({ asGuest = false } = {}) {
     },
 
     async loadAll() {
-      const view = clone(asGuest ? guestView(db, me) : db)
+      const view = clone(asGuest ? guestView(db, me) : memberView(db, me))
       // Chat lädt die App getrennt (chatOverview, chatMessages), wie in Supabase
       chat.CHAT_TABLES.forEach((t) => (view[t] = []))
       return view
@@ -308,12 +324,13 @@ export function createDemoApi({ asGuest = false } = {}) {
     },
     async fetchRow(table, id) {
       const row = find(table, id)
+      if (row && table === 'meetings' && !canSeeMeeting(row, me)) return null
       return row ? clone(row) : null
     },
 
     // Meetings, deren Zusammenfassung den Suchtext enthält
     async searchMeetingSummaries(q) {
-      return db.meetings.filter((m) => matches(q, m.summary)).map((m) => m.id)
+      return db.meetings.filter((m) => canSeeMeeting(m, me) && matches(q, m.summary)).map((m) => m.id)
     },
 
     async insert(table, row) {
@@ -332,6 +349,9 @@ export function createDemoApi({ asGuest = false } = {}) {
       }
       checkInsert(db, table, r)
       checkSales(table, r)
+      // Private Meetings (49_meeting_sichtbar.sql): nur wer sie sieht, schreibt Notizen und Teilnehmer dazu
+      if (table === 'meetings') meetingVisibilityClean(db, r, null, me)
+      if ((table === 'notes' || table === 'meeting_persons') && r.meeting_id && !canSeeMeeting(find('meetings', r.meeting_id), me)) throw notAllowed()
       if (table === 'cards') checkHolders(r)
       if (table === 'unteraufgaben') {
         checkSubtask(r)
@@ -380,7 +400,10 @@ export function createDemoApi({ asGuest = false } = {}) {
         else if (table === 'notes' && old.author === me && !old.internal && sharedWithMe(old.card_id)) patch = { content: patch.content ?? old.content, mentions: patch.mentions ?? old.mentions }
         else throw notAllowed()
       }
+      if (table === 'meetings' && !canSeeMeeting(old, me)) throw dbError('PGRST116', 'not found')
+      if (table === 'notes' && old.meeting_id && !canSeeMeeting(find('meetings', old.meeting_id), me)) throw dbError('PGRST116', 'not found')
       const r = prepareUpdate(table, old, patch, me)
+      if (table === 'meetings') meetingVisibilityClean(db, r, old, me)
       if (table === 'cards') checkHolders(r, old)
       if (table === 'unteraufgaben') checkSubtask(r, old)
       checkSales(table, old)
@@ -424,6 +447,10 @@ export function createDemoApi({ asGuest = false } = {}) {
       if (asGuest || table === 'mailboxes') throw notAllowed()
       checkDelete(db, table, id)
       const old = find(table, id)
+      if (old && table === 'meetings' && !canSeeMeeting(old, me)) throw notAllowed()
+      // Privates Meeting löscht nur, wer es angelegt hat (49_meeting_sichtbar.sql)
+      if (old && table === 'meetings' && old.privat && String(old.created_by || '').toLowerCase() !== String(me || '').toLowerCase()) throw notAllowed()
+      if (old && (table === 'notes' || table === 'meeting_persons') && old.meeting_id && !canSeeMeeting(find('meetings', old.meeting_id), me)) throw notAllowed()
       // Aktivitäten löschen nur die eigenen oder Admins (19_aktivitaeten.sql)
       if (table === 'aktivitaeten' && old && old.owner !== me && !isAdmin()) throw notAllowed()
       // Unteraufgaben: wer sie angelegt hat, die Hauptperson der Aufgabe oder Admins (36_meine_pipeline.sql)

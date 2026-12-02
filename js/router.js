@@ -55,8 +55,45 @@ export function closeOverlay(key) {
     setParam(key, null, true)
   }
 }
-export const openCard = (id) => openOverlay('karte', id)
-export const closeCard = () => closeOverlay('karte')
+
+// Ungespeicherte Änderungen im Deal-Fenster (Wunsch vom 02.12.2026, App Version 63): Das offene
+// Fenster meldet eine Wache an ({ id, dirty(), ask(go) }). Schließen, ein anderer Deal und jeder
+// andere Wechsel der Adresse (Navigation, Zurück im Browser) fragen dann erst nach. ask(go) zeigt
+// die Rückfrage und ruft go() nach „Speichern“ oder „Verwerfen“ auf.
+let leaveGuard = null
+export function setLeaveGuard(guard) {
+  leaveGuard = guard
+  return () => {
+    if (leaveGuard === guard) leaveGuard = null
+  }
+}
+function guarded(targetId, go) {
+  const g = leaveGuard
+  if (g && targetId !== g.id && g.dirty()) g.ask(go)
+  else go()
+}
+const hashCard = (hash) => new URLSearchParams(String(hash || '').split('?')[1] || '').get('karte')
+
+// Adresse wechselt von außen (Link, Navigation, Zurück): mit ungespeicherten Änderungen die alte
+// Adresse wiederherstellen und nachfragen. Läuft vor useRoute(), weil es zuerst angemeldet ist.
+let lastHash = location.hash
+window.addEventListener('hashchange', () => {
+  const next = location.hash
+  const g = leaveGuard
+  if (g && next !== lastHash && hashCard(lastHash) === g.id && hashCard(next) !== g.id && g.dirty()) {
+    history.replaceState(null, '', lastHash)
+    // Der Eintrag davor ist jetzt der Deal selbst, Schließen darf nicht mehr zurückgehen
+    openedInApp.karte = false
+    g.ask(() => {
+      location.hash = next
+    })
+    return
+  }
+  lastHash = next
+})
+
+export const openCard = (id) => guarded(id, () => openOverlay('karte', id))
+export const closeCard = () => guarded(null, () => closeOverlay('karte'))
 export const openEvent = (id) => openOverlay('termin', id)
 export const closeEvent = () => closeOverlay('termin')
 

@@ -1,6 +1,6 @@
 // Aufgabe (Detailansicht): öffnet sich über der aktuellen Seite, am Rechner rechts, auf dem Handy bildschirmfüllend.
 // Gäste sehen eine schlanke Fassung: nur Spalte, Dringlichkeit und Fälligkeit änderbar, dazu Notizen.
-import { html, useState, useEffect } from '../lib/preact.js'
+import { html, useState, useEffect, useRef } from '../lib/preact.js'
 import { Icon } from '../lib/icons.js'
 import { fmtDate, fmtDateTime, fmtRelative, norm, telHref, firstName } from '../lib/util.js'
 import {
@@ -31,10 +31,11 @@ import {
   activitiesOfCard,
   answerFor,
   activeMembers,
-  setCoAssignees,
+  saveCardPatch,
 } from '../store.js'
-import { closeCard } from '../router.js'
-import { Field, MultiSelect, PriorityPicker, ProjectSelect, EntityPicker, Notes, Dot, LinkText, brandSafe, LabelPicker, Labels, useOverlay } from './common.js'
+import { closeCard, setLeaveGuard } from '../router.js'
+import { draftFromCard, cardDraftPatch, isDraftDirty, rebaseDraft } from '../lib/draft.js'
+import { Field, MultiSelect, PriorityPicker, ProjectSelect, EntityPicker, Notes, Dot, LinkText, brandSafe, LabelPicker, Labels, useOverlay, Modal } from './common.js'
 import { History } from './history.js'
 import { CardFiles } from './files.js'
 import { CardDeal } from './deal.js'
@@ -76,11 +77,12 @@ function ShareRow({ card }) {
 }
 
 // Zuständig als Klappliste (Wunsch vom 24.11.2026, vorher Knöpfe): „Niemand“, „Ich“, dann das
-// Team, dann Gäste. Eine Auswahl speichert. Gäste sehen nur „Niemand“, „Ich“ und das Team (sie
-// dürfen keinem anderen Gast zuweisen).
-function AssigneePicker({ card, id = 'card-assignee' }) {
+// Team, dann Gäste. Gäste sehen nur „Niemand“, „Ich“ und das Team (sie dürfen keinem anderen Gast
+// zuweisen). Mit onChange schreibt die Auswahl in den Entwurf (Deal-Fenster, App Version 63), ohne
+// speichert sie sofort (Gast-Ansicht).
+function AssigneePicker({ card, id = 'card-assignee', value: draftValue, onChange: onDraft }) {
   const me = norm(myEmail())
-  const current = norm(card.assignee || '')
+  const current = norm((draftValue !== undefined ? draftValue : card.assignee) || '')
   const guestMode = isGuest()
   const byName = (a, b) => a.name.localeCompare(b.name, 'de')
   const others = state.db.team_members.filter((m) => m.active && norm(m.email) !== me)
@@ -91,31 +93,33 @@ function AssigneePicker({ card, id = 'card-assignee' }) {
   const value = !current ? '' : current === me ? me : current
   const onChange = (e) => {
     const v = e.target.value
-    if (norm(v) !== current) assignCard(card, v || null)
+    if (norm(v) === current) return
+    if (onDraft) onDraft(v || null)
+    else assignCard(card, v || null)
   }
   return html`<select id=${id} class="assignee-select" value=${value} onChange=${onChange}>
     <option value="">${t('Niemand')}</option>
     <option value=${me}>${t('Ich')}</option>
     ${team.map((m) => html`<option value=${norm(m.email)}>${m.name}</option>`)}
     ${guests.length > 0 && html`<optgroup label=${t('Gäste')}>${guests.map((m) => html`<option value=${norm(m.email)}>${m.name}</option>`)}</optgroup>`}
-    ${missing && html`<option value=${current}>${memberName(card.assignee)}</option>`}
+    ${missing && html`<option value=${current}>${memberName(current)}</option>`}
   </select>`
 }
 
 // Weitere Zuständige (36_meine_pipeline.sql): nur Teammitglieder, nie Gäste, nie die Hauptperson.
-// Die Aufgabe erscheint dann in der Pipeline aller Zuständigen. Ein Tipp schaltet um.
+// Ein Tipp schaltet um, im Entwurf des Deal-Fensters (gespeichert wird mit „Speichern“).
 const MAX_CO = 10
-function CoAssigneePicker({ card }) {
+function CoAssigneePicker({ value, main: mainEmail, onChange }) {
   const me = norm(myEmail())
-  const main = norm(card.assignee || '')
-  const list = (card.mitzustaendig || []).map(norm)
+  const main = norm(mainEmail || '')
+  const list = (value || []).map(norm)
   const options = activeMembers().filter((m) => norm(m.email) !== main)
   // Wer nicht mehr aktiv ist, bleibt sichtbar, bis jemand ihn austrägt
   list.filter((e) => !options.some((m) => norm(m.email) === e)).forEach((e) => options.push({ email: e, name: memberName(e) }))
   if (!options.length) return null
   const toggle = (e, on) => {
     if (!on && list.length >= MAX_CO) return toast(t('Höchstens {n} weitere Zuständige je Deal.', { n: MAX_CO }), { error: true })
-    setCoAssignees(card, on ? list.filter((x) => x !== e) : [...list, e])
+    onChange(on ? list.filter((x) => x !== e) : [...list, e])
   }
   return html`<${Field} label="Weitere zuständig" htmlFor="card-co-assignees">
     <${MultiSelect}
@@ -148,22 +152,59 @@ function ContactActions({ person }) {
   </div>`
 }
 
-function PanelFrame({ card, project, children }) {
+// save: { dirty, saving, onSave } nur im Deal-Fenster für das Team (App Version 63), Gäste speichern
+// weiter jedes Feld sofort
+function PanelFrame({ card, project, save, children }) {
   return html`<div class="backdrop" onClick=${closeCard}>
     <aside class="panel" role="dialog" aria-modal="true" aria-label=${t('Deal') + ' ' + (card ? card.title : '')} onClick=${(e) => e.stopPropagation()}>
       <div class="panel-head">
-        <div class="kicker">${project && html`<${Dot} color=${project.color} />`}${t('Deal')}${project ? ' · ' : ''}${project ? brandSafe(project.name) : ''}</div>
+        <div class="panel-head-main">
+          <div class="kicker">${project && html`<${Dot} color=${project.color} />`}${t('Deal')}${project ? ' · ' : ''}${project ? brandSafe(project.name) : ''}</div>
+          ${save && save.dirty && html`<span class="unsaved-hint" role="status">${t('Nicht gespeichert')}</span>`}
+        </div>
         <div class="panel-head-actions">
           ${card && html`<button type="button" class="btn btn-small share-btn" title=${t('Deal an Kollegen schicken oder Link kopieren')} aria-label=${t('Teilen')} onClick=${() => openShare(card.id)}>
             <${Icon} name="send" size=${16} /> <span class="share-btn-label">${t('Teilen')}</span>
           </button>`}
           ${card && !isGuest() && html`<${PinButton} card=${card} />`}
-          <button type="button" class="icon-btn" aria-label=${t('Schließen')} onClick=${closeCard}><${Icon} name="x" /></button>
+          ${save && html`<${SaveButton} ...${save} />`}
+          <button type="button" class="icon-btn" aria-label=${t('Schließen')} title=${t('Schließen ohne zu speichern')} onClick=${closeCard}><${Icon} name="x" /></button>
         </div>
       </div>
       <div class="panel-body">${children}</div>
     </aside>
   </div>`
+}
+
+// Speichern (Wunsch vom 02.12.2026): ohne Änderung ruhig und gesperrt, mit Änderung grün mit dem
+// Hinweis „Nicht gespeichert“ unter der Überschrift (PanelFrame). Speichert und schließt das Fenster.
+// Am Handy nur das Symbol.
+function SaveButton({ dirty, saving, onSave }) {
+  return html`<button
+      type="button"
+      class=${'btn btn-small save-btn' + (dirty ? ' btn-primary' : '')}
+      disabled=${!dirty || saving}
+      aria-label=${t('Speichern')}
+      title=${t('Speichern und schließen (Strg+S)')}
+      onClick=${onSave}
+    >
+      <${Icon} name="save" size=${16} /> <span class="save-btn-label">${t('Speichern')}</span>
+    </button>`
+}
+
+// Rückfrage beim Schließen mit ungespeicherten Änderungen. Escape, X und Klick daneben heißen
+// „Weiter bearbeiten“.
+function LeaveDialog({ saving, onSave, onDiscard, onStay }) {
+  return html`<${Modal}
+    title="Änderungen speichern?"
+    cls="leave-dialog"
+    onClose=${onStay}
+    footer=${html`<button type="button" class="btn" onClick=${onStay}>${t('Weiter bearbeiten')}</button>
+      <button type="button" class="btn leave-discard" onClick=${onDiscard}>${t('Verwerfen')}</button>
+      <button type="button" class="btn btn-primary leave-save" disabled=${saving} onClick=${onSave}>${t('Speichern')}</button>`}
+  >
+    <p>${t('Du hast an diesem Deal etwas geändert, das noch nicht gespeichert ist.')}</p>
+  <//>`
 }
 
 // Anheften (47_angeheftet.sql): nur für mich, oben in meinen Pipelines und unter „Team“, wenn es
@@ -218,22 +259,27 @@ function TrackedMailNotice({ card }) {
   </div>`
 }
 
-// Spalte als Klappliste (Wunsch vom 24.11.2026, vorher Knöpfe)
-function StagePicker({ card }) {
-  const stages = stagesOf(card.project_id)
+// Spalte als Klappliste (Wunsch vom 24.11.2026, vorher Knöpfe). Mit onChange in den Entwurf,
+// sonst sofort gespeichert (Gast-Ansicht).
+function StagePicker({ card, projectId, value, onChange }) {
+  const stages = stagesOf(projectId || card.project_id)
+  const current = value !== undefined ? value : card.stage_id
+  const change = onChange || ((v) => v !== card.stage_id && update('cards', card.id, { stage_id: v }))
   return html`<${Field} label="Spalte" htmlFor="card-stage">
-    <select id="card-stage" value=${card.stage_id} onChange=${(e) => e.target.value !== card.stage_id && update('cards', card.id, { stage_id: e.target.value })}>
+    <select id="card-stage" value=${current} onChange=${(e) => e.target.value !== current && change(e.target.value)}>
       ${stages.map((s) => html`<option value=${s.id}>${stageLabel(s.name)}</option>`)}
     </select>
   <//>`
 }
 
-function DueField({ card }) {
+function DueField({ card, value, onChange }) {
+  const current = value !== undefined ? value : card.due_date
+  const change = onChange || ((v) => update('cards', card.id, { due_date: v }))
   return html`<${Field} label="Fällig am" htmlFor="card-due">
     <div class="with-clear">
-      <input id="card-due" type="date" value=${card.due_date || ''} onChange=${(e) => update('cards', card.id, { due_date: e.target.value || null })} />
-      ${card.due_date &&
-      html`<button type="button" class="icon-btn small" aria-label=${t('Fälligkeit entfernen')} onClick=${() => update('cards', card.id, { due_date: null })}>
+      <input id="card-due" type="date" value=${current || ''} onChange=${(e) => change(e.target.value || null)} />
+      ${current &&
+      html`<button type="button" class="icon-btn small" aria-label=${t('Fälligkeit entfernen')} onClick=${() => change(null)}>
         <${Icon} name="x" size=${16} />
       </button>`}
     </div>
@@ -269,14 +315,33 @@ function GuestCard({ card }) {
 
 export function CardPanel({ id }) {
   const card = getCard(id)
-  const [title, setTitle] = useState(card ? card.title : '')
-  const [description, setDescription] = useState(card ? card.description || '' : '')
+  // Entwurf (Wunsch vom 02.12.2026, App Version 63): Titel, Beschreibung und der Abschnitt
+  // „Überblick“ werden erst mit „Speichern“ geschrieben. base ist der gespeicherte Stand, auf dem
+  // der Entwurf beruht. Ändern andere den Deal, übernehmen unveränderte Felder den neuen Stand.
+  const [draftState, setDraft] = useState(() => draftFromCard(card))
+  const base = useRef(draftFromCard(card))
+  const lastCard = useRef(card)
+  const saving = useRef(false)
+  const [busy, setBusy] = useState(false)
+  const [asking, setAsking] = useState(null)
+  const dirtyRef = useRef(false)
+  const guest = isGuest()
+
+  let draft = draftState
+  if (card && card !== lastCard.current && !saving.current) {
+    // Neuer Stand aus dem Store (eigene Änderungen an anderer Stelle, Realtime, Demo-Tab)
+    lastCard.current = card
+    const next = rebaseDraft(base.current, draftState, card)
+    base.current = draftFromCard(card)
+    if (JSON.stringify(next) !== JSON.stringify(draftState)) {
+      draft = next
+      setDraft(next)
+    }
+  }
+  const dirty = !!card && !guest && isDraftDirty(card, draft)
+  dirtyRef.current = dirty
 
   useEffect(() => {
-    if (card) {
-      setTitle(card.title)
-      setDescription(card.description || '')
-    }
     // Öffnen setzt „gesehen“, damit die Marke „Neu“ verschwindet
     markCardSeen(id)
   }, [id])
@@ -284,50 +349,131 @@ export function CardPanel({ id }) {
   // Escape schließt nur das oberste Fenster (B14), zum Beispiel die Aufgabe über dem Archiv
   useOverlay(closeCard)
 
+  // Speichern: ein einziger Patch. Bei Fehler bleibt der Entwurf stehen (update() meldet den Fehler).
+  // extra kommt dazu, zum Beispiel { archived } aus „Archivieren“ (das Fenster bleibt dabei offen).
+  const save = async (extra = null) => {
+    const current = getCard(id)
+    if (!current || saving.current) return false
+    const { patch, error } = cardDraftPatch(current, draft)
+    if (error === 'title') {
+      toast(t('Bitte einen Titel eintragen.'), { error: true })
+      return false
+    }
+    const all = { ...patch, ...(extra || {}) }
+    if (!Object.keys(all).length) return true
+    const sent = draft
+    saving.current = true
+    setBusy(true)
+    const ok = await saveCardPatch(current, all)
+    saving.current = false
+    setBusy(false)
+    const fresh = getCard(id)
+    lastCard.current = fresh
+    base.current = draftFromCard(fresh)
+    if (ok) {
+      // Was während des Speicherns weiter getippt wurde, bleibt Entwurf
+      setDraft((d) => (d === sent ? draftFromCard(fresh) : rebaseDraft(sent, d, fresh)))
+      if (Object.keys(patch).length) toast(t('Gespeichert.'))
+      return true
+    }
+    return false
+  }
+  // „Speichern“ und Strg+S speichern und schließen (Entscheidung vom 02.12.2026). Bei einem Fehler
+  // bleibt das Fenster mit dem Entwurf offen.
+  const saveAndClose = async () => {
+    if (!dirtyRef.current) return
+    if (await save()) {
+      dirtyRef.current = false
+      closeCard()
+    }
+  }
+  const saveRef = useRef(save)
+  saveRef.current = save
+  const closeRef = useRef(saveAndClose)
+  closeRef.current = saveAndClose
+  const askRef = useRef(null)
+  askRef.current = asking
+
+  // Wache für Schließen, anderen Deal und Adresswechsel (router.js)
+  useEffect(() => {
+    if (guest) return undefined
+    return setLeaveGuard({ id, dirty: () => dirtyRef.current, ask: (go) => setAsking({ go }) })
+  }, [id, guest])
+
+  // Strg+S oder Cmd+S speichert, solange das Fenster offen ist. Tab schließen fragt der Browser.
+  useEffect(() => {
+    if (guest) return undefined
+    const onKey = (e) => {
+      if ((e.ctrlKey || e.metaKey) && !e.altKey && String(e.key).toLowerCase() === 's') {
+        e.preventDefault()
+        if (askRef.current) leaveSave()
+        else closeRef.current()
+      }
+    }
+    const onUnload = (e) => {
+      if (!dirtyRef.current) return
+      e.preventDefault()
+      e.returnValue = ''
+    }
+    window.addEventListener('keydown', onKey)
+    window.addEventListener('beforeunload', onUnload)
+    return () => {
+      window.removeEventListener('keydown', onKey)
+      window.removeEventListener('beforeunload', onUnload)
+    }
+  }, [guest])
+
+  const leaveSave = async () => {
+    const pending = askRef.current
+    if (!pending) return
+    if (await saveRef.current()) {
+      dirtyRef.current = false
+      setAsking(null)
+      pending.go()
+    }
+  }
+  const leaveDiscard = () => {
+    const pending = asking
+    dirtyRef.current = false
+    setDraft(base.current)
+    setAsking(null)
+    if (pending) pending.go()
+  }
+
   if (!card) {
     return html`<${PanelFrame} card=${null} project=${null}><p class="empty">${t('Diesen Deal gibt es nicht mehr.')}</p><//>`
   }
-  if (isGuest()) return html`<${GuestCard} card=${card} />`
+  if (guest) return html`<${GuestCard} card=${card} />`
 
   const project = getProject(card.project_id)
-  const stages = stagesOf(card.project_id)
   const meeting = getMeeting(card.meeting_id)
-  const set = (patch) => update('cards', card.id, patch)
+  const edit = (patch) => setDraft((d) => ({ ...d, ...patch }))
 
-  const saveTitle = () => {
-    const text = title.trim()
-    if (!text) setTitle(card.title)
-    else if (text !== card.title) set({ title: text })
-  }
-  const saveDescription = () => {
-    const d = description.trim()
-    if (d !== (card.description || '')) set({ description: d || null })
-  }
-
-  // Projekt wechseln: Spalte gleicher Art im neuen Projekt
+  // Pipeline wechseln: Spalte gleicher Art in der neuen Pipeline
   const changeProject = (projectId) => {
-    if (!projectId || projectId === card.project_id) return
-    const oldStage = stages.find((s) => s.id === card.stage_id)
+    if (!projectId || projectId === draft.project_id) return
+    const oldStage = stagesOf(draft.project_id).find((s) => s.id === draft.stage_id)
     const target = stageOfKind(projectId, oldStage ? oldStage.kind : 'todo')
-    set({ project_id: projectId, stage_id: target && target.id })
+    edit({ project_id: projectId, stage_id: target ? target.id : null })
   }
 
   // Kontakt wählen: Firma des Kontakts übernehmen, wenn noch keine gesetzt ist
   const changePerson = (personId) => {
-    const patch = { person_id: personId }
+    const patch = { person_id: personId || null }
     const person = getPerson(personId)
-    if (person && person.org_id && !card.org_id) patch.org_id = person.org_id
-    set(patch)
+    if (person && person.org_id && !draft.org_id) patch.org_id = person.org_id
+    edit(patch)
   }
 
-  return html`<${PanelFrame} card=${card} project=${project}>
+  const saveProps = { dirty, saving: busy, onSave: saveAndClose }
+
+  return html`<${PanelFrame} card=${card} project=${project} save=${saveProps}>
     <textarea
       class="title-input"
       rows="2"
-      value=${title}
+      value=${draft.title}
       aria-label=${t('Titel')}
-      onInput=${(e) => setTitle(e.target.value)}
-      onBlur=${saveTitle}
+      onInput=${(e) => edit({ title: e.target.value })}
       onKeyDown=${(e) => {
         if (e.key === 'Enter') {
           e.preventDefault()
@@ -347,30 +493,32 @@ export function CardPanel({ id }) {
     <section class="deal-section" aria-labelledby="deal-sec-overview">
       <h3 class="deal-section-title" id="deal-sec-overview">${t('Überblick')}</h3>
       <div class="field-grid">
-        <${StagePicker} card=${card} />
+        <${StagePicker} card=${card} projectId=${draft.project_id} value=${draft.stage_id} onChange=${(v) => edit({ stage_id: v })} />
         <${Field} label="Pipeline" htmlFor="card-project">
-          <${ProjectSelect} id="card-project" value=${card.project_id} onChange=${changeProject} />
+          <${ProjectSelect} id="card-project" value=${draft.project_id} onChange=${changeProject} />
         <//>
-        <${Field} label="Zuständig" htmlFor="card-assignee"><${AssigneePicker} card=${card} /><//>
-        <${CoAssigneePicker} card=${card} />
-        <${DueField} card=${card} />
+        <${Field} label="Zuständig" htmlFor="card-assignee">
+          <${AssigneePicker} card=${card} value=${draft.assignee} onChange=${(v) => edit({ assignee: v })} />
+        <//>
+        <${CoAssigneePicker} value=${draft.mitzustaendig} main=${draft.assignee} onChange=${(v) => edit({ mitzustaendig: v })} />
+        <${DueField} card=${card} value=${draft.due_date} onChange=${(v) => edit({ due_date: v })} />
         <${Field} label="Dringlichkeit">
-          <${PriorityPicker} value=${card.priority} onChange=${(v) => set({ priority: v })} />
+          <${PriorityPicker} value=${draft.priority} onChange=${(v) => edit({ priority: v })} />
         <//>
       </div>
       ${card.vergeben_von && norm(card.vergeben_von) !== norm(card.assignee || '') &&
       html`<p class="muted small handed-by">${norm(card.vergeben_von) === norm(myEmail()) ? t('Vergeben von dir') : t('Vergeben von {name}', { name: memberName(card.vergeben_von) })}</p>`}
       <div class="field-grid">
         <${Field} label="Kontakt" htmlFor="card-person">
-          <${EntityPicker} kind="person" inputId="card-person" value=${card.person_id} onChange=${changePerson} placeholder="Kontakt suchen oder neu anlegen" />
-          <${ContactActions} person=${getPerson(card.person_id)} />
+          <${EntityPicker} kind="person" inputId="card-person" value=${draft.person_id} onChange=${changePerson} placeholder="Kontakt suchen oder neu anlegen" />
+          <${ContactActions} person=${getPerson(draft.person_id)} />
         <//>
         <${Field} label="Firma" htmlFor="card-org">
-          <${EntityPicker} kind="org" inputId="card-org" value=${card.org_id} onChange=${(v) => set({ org_id: v })} placeholder="Firma suchen oder neu anlegen" />
+          <${EntityPicker} kind="org" inputId="card-org" value=${draft.org_id} onChange=${(v) => edit({ org_id: v || null })} placeholder="Firma suchen oder neu anlegen" />
         <//>
       </div>
       <${Field} label="Labels">
-        <${LabelPicker} value=${card.labels} inputId="card-label" onChange=${(labels) => set({ labels })} />
+        <${LabelPicker} value=${draft.labels} inputId="card-label" onChange=${(labels) => edit({ labels: labels || [] })} />
       <//>
       <${ShareRow} card=${card} />
     </section>
@@ -389,10 +537,9 @@ export function CardPanel({ id }) {
         id="card-desc"
         rows="4"
         aria-labelledby="deal-sec-desc"
-        value=${description}
+        value=${draft.description}
         placeholder=${t('Details, Links, nächste Schritte')}
-        onInput=${(e) => setDescription(e.target.value)}
-        onBlur=${saveDescription}
+        onInput=${(e) => edit({ description: e.target.value })}
       ></textarea>
       ${meeting &&
       html`<p class="meeting-origin">
@@ -417,10 +564,11 @@ export function CardPanel({ id }) {
       <span class="muted small">${t('Angelegt von {name} {when}', { name: memberName(card.created_by) || t('unbekannt'), when: fmtRelative(card.created_at) })}</span>
       <div class="panel-actions">
         ${/* Deals nur archivieren, nie löschen (44_deals_nur_archivieren.sql, Wunsch vom 25.11.2026) */ ''}
-        <button type="button" class="btn" onClick=${() => set({ archived: !card.archived })}>
+        <button type="button" class="btn" onClick=${() => save({ archived: !card.archived })}>
           <${Icon} name="archive" size=${16} /> ${card.archived ? t('Aus dem Archiv holen') : t('Archivieren')}
         </button>
       </div>
     </div>
-  <//>`
+  <//>
+  ${asking && html`<${LeaveDialog} saving=${busy} onSave=${leaveSave} onDiscard=${leaveDiscard} onStay=${() => setAsking(null)} />`}`
 }
