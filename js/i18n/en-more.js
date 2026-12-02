@@ -451,7 +451,10 @@ export const EN_MORE = {
   "Anheften": "Pin",
   "Neuigkeiten bei angehefteten Deals": "Updates on pinned deals",
   "Gelöst": "Unpinned",
-  "Angeheftet. Du siehst ihn oben in deinen Pipelines.": "Pinned. You'll see it at the top of your pipelines.",
+  "Angeheftet. Du siehst ihn auch in deiner Pipeline „{name}“.": "Pinned. You'll also see it in your pipeline “{name}”.",
+  "aus {name}": "from {name}",
+  "[unbekannte Pipeline]": "[unknown pipeline]",
+  "Neu seit deinem letzten Öffnen": "New since you last opened it",
   "Höchstens 50 angeheftete Deals. Löse erst einen anderen.": "At most 50 pinned deals. Unpin another one first.",
   "Anheften geht nur angemeldet.": "You need to be signed in to pin.",
 }

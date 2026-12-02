@@ -694,22 +694,37 @@ export function buildSeed() {
   seedChat(db)
   seedInternBoards(db, created)
   db.deal_angeheftet = seedPins(db)
+  const intern = seedIntern()
+  db.intern_eintraege = intern.rows
+  db.intern_dateien = intern.files
   return db
 }
 
-// Angeheftete Deals (47_angeheftet.sql): Anna heftet drei Deals anderer an, aus drei Pipelines.
-// Am ersten hat Jonas vor zwei Stunden eine Notiz geschrieben, er zeigt also „Neuigkeiten“.
+// Angeheftete Deals (47_angeheftet.sql): Anna heftet drei Deals anderer an, zwei aus Sales-Pipelines
+// (stehen als Verweis in „Vertrieb Anna“) und einen aus einer internen Pipeline (steht in „Intern
+// Anna“). Am ersten hat Jonas vor zwei Stunden eine Notiz geschrieben, er zeigt also „Neuigkeiten“.
 // Auch für ältere Demo-Stände ohne diese Liste (demo.js ruft es beim Laden nach).
 export function seedPins(db) {
   const kindOf = Object.fromEntries(db.stages.map((s) => [s.id, s.kind]))
+  const proj = Object.fromEntries(db.projects.map((p) => [p.id, p]))
+  // Deals anderer, die Anna weder hat noch vergeben hat, nicht aus Annas eigenen Pipelines
+  const eligible = (c) =>
+    !c.archived &&
+    kindOf[c.stage_id] !== 'done' &&
+    c.assignee !== A &&
+    !(c.mitzustaendig || []).includes(A) &&
+    c.vergeben_von !== A &&
+    proj[c.project_id] &&
+    !proj[c.project_id].archived &&
+    !/\bAnna\b/.test(proj[c.project_id].name)
   const used = new Set()
-  const picks = db.cards.filter((c) => {
-    // Deals anderer, die Anna weder hat noch vergeben hat
-    if (c.archived || kindOf[c.stage_id] === 'done' || c.assignee === A || (c.mitzustaendig || []).includes(A) || c.vergeben_von === A) return false
-    if (used.has(c.project_id)) return false
+  const sales = db.cards.filter((c) => {
+    if (!eligible(c) || proj[c.project_id].bereich === 'intern' || used.has(c.project_id)) return false
     used.add(c.project_id)
     return true
-  }).slice(0, 3)
+  })
+  const intern = db.cards.find((c) => eligible(c) && proj[c.project_id].bereich === 'intern')
+  const picks = [sales[0], intern, sales[1]].filter(Boolean)
   const at = daysAgo(3)
   picks.forEach((c, i) => {
     db.card_seen = (db.card_seen || []).filter((s) => !(s.card_id === c.id && s.email === A))
@@ -906,4 +921,79 @@ function seedChat(db) {
   const privat = room('direkt', null, { direkt_schluessel: [J, M].sort().join(' '), created_by: J })
   members(privat, [J, M])
   say(privat, J, 'Nur zwischen Jonas und Mira.', daysAgo(1, 9, 0))
+}
+
+// ------------------------------------------------------------
+// Seite „beQ intern“ (48_intern.sql): sechs erfundene Einträge, Links auf example.com.
+// Vorschaubilder als kleine SVG-Grafiken in den Farben der beQ Hub (keine echten Bilder).
+// intern_dateien hält im Demo-Modus nur Größe, Art und bei Bildern den Inhalt (data:-Adresse).
+// ------------------------------------------------------------
+function demoPreview(bg, fg, mark) {
+  const arcs = [60, 100, 140, 180]
+    .map((r, i) => `<circle cx="0" cy="180" r="${r}" fill="none" stroke="${fg}" stroke-width="10" opacity="${(0.9 - i * 0.2).toFixed(1)}"/>`)
+    .join('')
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 320 180"><rect width="320" height="180" fill="${bg}"/>${arcs}<rect x="196" y="56" width="84" height="68" rx="10" fill="${fg}" opacity="0.9"/><text x="238" y="100" font-family="sans-serif" font-size="26" font-weight="700" text-anchor="middle" fill="${bg}">${mark}</text></svg>`
+  return 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(svg)
+}
+
+export function seedIntern() {
+  const rows = []
+  const files = {}
+  const add = (fields, { image, file } = {}) => {
+    const id = uid()
+    const at = daysAgo(fields.tage || 10)
+    const row = {
+      id,
+      titel: fields.titel,
+      beschreibung: fields.beschreibung || null,
+      art: file ? 'datei' : 'link',
+      url: file ? null : fields.url,
+      datei_pfad: null,
+      datei_name: null,
+      datei_groesse: null,
+      datei_typ: null,
+      bild_pfad: null,
+      bereich: fields.bereich,
+      stichworte: fields.stichworte || [],
+      sort: fields.sort ?? null,
+      created_by: A,
+      created_at: at,
+      updated_by: A,
+      updated_at: at,
+    }
+    if (file) {
+      row.datei_pfad = `${id}/${Date.parse(at)}-${file.name}`
+      row.datei_name = file.name
+      row.datei_groesse = file.size
+      row.datei_typ = file.type
+      files[row.datei_pfad] = { size: file.size, type: file.type, data: null }
+    }
+    if (image) {
+      row.bild_pfad = `${id}/bild-${Date.parse(at)}.jpg`
+      files[row.bild_pfad] = { size: 2048, type: 'image/svg+xml', data: demoPreview(...image) }
+    }
+    rows.push(row)
+  }
+  add(
+    { titel: 'Gemeinsamer Datenraum', beschreibung: 'Alle Ordner des Teams: Verträge, Präsentationen, Fotos.', url: 'https://drive.example.com/datenraum', bereich: 'Organisation', stichworte: ['drive', 'ablage', 'ordner'], sort: 1, tage: 40 },
+    { image: ['#0D1822', '#37BA98', 'D'] }
+  )
+  add(
+    { titel: 'Signaturersteller', beschreibung: 'Mail-Signatur im Hausstil erstellen und in Gmail einfügen.', url: 'https://signatur.example.com', bereich: 'Marketing', stichworte: ['signatur', 'mail', 'gmail'], tage: 30 },
+    { image: ['#1B2B37', '#BFEADF', '@'] }
+  )
+  add(
+    { titel: 'Gesprächsleitfaden Erstkontakt', beschreibung: 'Fragen und Ablauf für das erste Gespräch mit Interessenten.', bereich: 'Vertrieb', stichworte: ['leitfaden', 'gespräch', 'akquise'], tage: 3 },
+    { file: { name: 'Gespraechsleitfaden_Erstkontakt.pdf', size: 248 * 1024, type: 'application/pdf' } }
+  )
+  add(
+    { titel: 'Präsentationsvorlage', beschreibung: 'Folienmaster mit Logo, Farben und Schrift.', bereich: 'Vorlagen', stichworte: ['folien', 'präsentation', 'master'], tage: 12 },
+    { image: ['#27836B', '#FFFFFF', 'P'], file: { name: 'Praesentationsvorlage.pptx', size: Math.round(3.4 * 1024 * 1024), type: 'application/vnd.openxmlformats-officedocument.presentationml.presentation' } }
+  )
+  add(
+    { titel: 'Logo-Paket', beschreibung: 'Logos für hellen und dunklen Grund als SVG und PNG.', bereich: 'Marketing', stichworte: ['logo', 'marke'], tage: 60 },
+    { file: { name: 'Logo-Paket.zip', size: Math.round(1.8 * 1024 * 1024), type: 'application/zip' } }
+  )
+  add({ titel: 'IT-Hilfe', beschreibung: 'Ticket für Laptop, Zugänge und Drucker.', url: 'https://hilfe.example.com/ticket', bereich: 'Tools', stichworte: ['it', 'ticket', 'support'], tage: 20 })
+  return { rows, files }
 }

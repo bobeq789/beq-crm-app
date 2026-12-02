@@ -19,6 +19,7 @@ import { SettingsPage } from './ui/prefs.js'
 import { SharedPage } from './ui/shared.js'
 import { SalesPage } from './ui/sales.js'
 import { PostfachPage } from './ui/postfach.js'
+import { InternPage } from './ui/intern.js'
 import { TopSearch } from './ui/search.js'
 import { ChatPage, chatDialogs } from './ui/chat.js'
 import { unreadTotal } from './chat.js'
@@ -63,6 +64,7 @@ function NavMore() {
           <a href=${'#/' + n.key} onClick=${closeDialog}><${Icon} name=${n.icon} size=${22} /> ${t(n.label)}</a>
         </li>`
       )}
+      <li><a href="#/intern" onClick=${closeDialog}><${Icon} name="book" size=${22} /> ${t('beQ intern')}</a></li>
       <li><a href="#/einstellungen" onClick=${closeDialog}><${Icon} name="gear" size=${22} /> ${t('Einstellungen')}</a></li>
     </ul>
   <//>`
@@ -121,6 +123,9 @@ function Page({ route }) {
       return id ? html`<${OrgDetail} id=${id} />` : html`<${OrgsList} />`
     case 'einstellungen':
       return html`<${SettingsPage} />`
+    // Seite „beQ intern“ (48_intern.sql), Gäste nie (oben schon abgefangen)
+    case 'intern':
+      return html`<${InternPage} />`
     default:
       return html`<${Overview} />`
   }
@@ -179,6 +184,16 @@ function Shell({ route }) {
       </nav>
       <div class="topbar-right">
         ${isDemo && html`<span class="demo-badge" title=${t('Alle Daten sind erfunden und liegen nur in diesem Browser')}>${guest ? t('Demo · Gast') : 'Demo'}</span>`}
+        ${!guest &&
+        html`<a
+          class=${'header-btn header-intern' + (section === 'intern' ? ' active' : '')}
+          href="#/intern"
+          aria-label=${t('beQ intern')}
+          title=${t('Links und Dateien für das Team')}
+          aria-current=${section === 'intern' ? 'page' : undefined}
+        >
+          <${Icon} name="book" size=${20} /><span class="header-intern-text">${t('beQ intern')}</span>
+        </a>`}
         <a
           class=${'header-icon' + (section === 'einstellungen' ? ' active' : '')}
           href="#/einstellungen"

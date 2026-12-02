@@ -689,3 +689,41 @@ export function closedDealMove(db, oldDeal, deal) {
   const done = db.stages.filter((s) => s.project_id === card.project_id && s.kind === 'done').sort((a, b) => a.sort - b.sort)[0]
   return done ? { card, stageId: done.id } : null
 }
+
+// ------------------------------------------------------------
+// Seite „beQ intern“ wie tg_intern_pruefen() in 48_intern.sql (für den Demo-Modus)
+// ------------------------------------------------------------
+// Gibt die bereinigte Zeile zurück oder wirft dieselben Meldungen wie die Datenbank.
+export function internEntryCheck(row, old, me) {
+  const r = { ...(old || {}), ...row }
+  r.titel = String(r.titel || '').trim()
+  if (!r.titel) throw dbError('demo', 'Bitte einen Titel eintragen.')
+  if (r.titel.length > 200) throw dbError('demo', 'Der Titel ist zu lang (höchstens 200 Zeichen).')
+  r.beschreibung = String(r.beschreibung || '').trim() || null
+  if ((r.beschreibung || '').length > 2000) throw dbError('demo', 'Die Beschreibung ist zu lang (höchstens 2000 Zeichen).')
+  r.bereich = String(r.bereich || '').trim() || null
+  r.stichworte = [...new Set((r.stichworte || []).map((x) => String(x).trim().toLowerCase()).filter(Boolean))]
+  if (!['link', 'datei'].includes(r.art)) throw dbError('demo', 'Ein Eintrag ist ein Link oder eine Datei.')
+  if (r.art === 'link') {
+    r.url = String(r.url || '').trim()
+    if (!/^https:\/\/[^\s/]+\.[^\s]+$/i.test(r.url)) throw dbError('demo', 'Bitte eine Link-Adresse mit https:// eintragen.')
+    r.datei_pfad = r.datei_name = r.datei_groesse = r.datei_typ = null
+  } else {
+    r.url = null
+    if (!new RegExp('^' + r.id + '/[0-9]{1,20}-[^/]+$').test(r.datei_pfad || '')) throw dbError('demo', 'Die Datei fehlt oder liegt nicht beim Eintrag. Bitte noch einmal hochladen.')
+    r.datei_name = String(r.datei_name || '').trim() || r.datei_pfad.replace(/^[^/]+\/[0-9]+-/, '')
+  }
+  if (r.bild_pfad && !new RegExp('^' + r.id + '/bild-[0-9]{1,20}\\.jpg$').test(r.bild_pfad)) throw dbError('demo', 'Das Vorschaubild liegt nicht beim Eintrag. Bitte noch einmal hochladen.')
+  const now = nowIso()
+  if (!old) {
+    r.created_by = me
+    r.created_at = now
+  } else {
+    r.id = old.id
+    r.created_by = old.created_by
+    r.created_at = old.created_at
+  }
+  r.updated_by = me
+  r.updated_at = now
+  return r
+}

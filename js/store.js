@@ -68,6 +68,9 @@ export const state = {
   dialog: null,
   // Rückfrage „Gibt es diesen Deal schon?“ (createCardChecked), über dem offenen Dialog
   dupCheck: null,
+  // Seite „beQ intern“ (48_intern.sql): Einträge (null bis geladen), missing heißt, die SQL-Datei
+  // fehlt noch, urls sind signierte Links der Vorschaubilder je Pfad mit Ablaufzeit
+  intern: { list: null, missing: false, urls: {} },
 }
 
 export const isGuest = () => state.role === 'gast'
@@ -163,6 +166,8 @@ export function errorText(err) {
   if (/angeheftete Deals|Anheften geht nur/i.test(msg)) return t(msg)
   // Sperre aus 44_deals_nur_archivieren.sql
   if (/nur archivieren/i.test(msg)) return t(msg)
+  // Prüfungen aus 48_intern.sql (Seite „beQ intern“)
+  if (/Titel eintragen|Titel ist zu lang|Beschreibung ist zu lang|Link oder eine Datei|Link-Adresse mit https|Datei fehlt oder liegt|Vorschaubild liegt/i.test(msg)) return t(msg)
   // Meldungen aus 39_kalender_abos.sql ebenso
   if (/Kalender-Link|abonnierte Kalender|Kalender abonnieren|Diesen Kalender gibt es nicht|Namen mit höchstens|Bitte einen Namen/i.test(msg)) return t(msg)
   if (code === '42501' || /row-level security|permission denied/i.test(msg)) return t('Keine Berechtigung für diese Änderung.')
@@ -611,8 +616,8 @@ export const isMentioned = (cardId) => !!(state.flags.get(cardId) || {}).mention
 // ------------------------------------------------------------
 // Angeheftete Deals (47_angeheftet.sql, Wunsch vom 27.11.2026)
 // ------------------------------------------------------------
-// Jede Person heftet für sich an. Gezeigt oben in den eigenen Pipelines und in der Übersicht
-// unter „Team“, wenn es Neues gibt. Ohne die SQL-Datei liefert api.pins() eine leere Liste.
+// Jede Person heftet für sich an. Gezeigt als Verweis in der passenden eigenen Pipeline
+// (pinsInProject()) und in der Übersicht unter „Team“, wenn es Neues gibt. Ohne die SQL-Datei liefert api.pins() eine leere Liste.
 export async function loadPins() {
   if (isGuest() || !api.pins) {
     state.pins = new Map()
@@ -636,7 +641,8 @@ export async function togglePin(cardId) {
   try {
     if (was) await api.unpin(cardId)
     else await api.pin(cardId)
-    toast(was ? t('Gelöst') : t('Angeheftet. Du siehst ihn oben in deinen Pipelines.'))
+    const target = was ? null : pinTargetProject(getCard(cardId))
+    toast(was ? t('Gelöst') : target ? t('Angeheftet. Du siehst ihn auch in deiner Pipeline „{name}“.', { name: target.name }) : t('Angeheftet'))
   } catch (err) {
     const back = new Map(state.pins)
     if (was) back.set(cardId, was)
@@ -657,6 +663,39 @@ export function pinnedCards() {
     .filter(({ card }) => card && (isOpen(card) || now - Date.parse(card.updated_at || 0) < PIN_KEEP_MS))
     .sort((a, b) => String(b.pin.created_at).localeCompare(String(a.pin.created_at)))
     .map(({ card }) => card)
+}
+
+// Wo ein angehefteter Deal zusätzlich steht (Wunsch vom 02.12.2026, ersetzt den Streifen oben):
+// als Verweis in der passenden eigenen Pipeline. Original in einer internen Pipeline: im eigenen
+// „Intern <Name>“. Original in einer Sales-Pipeline: in der eigenen Sales-Pipeline („Vertrieb
+// <Name>“), gibt es keine, im eigenen „Intern <Name>“. Steht das Original schon dort, kein Verweis.
+export function pinTargetProject(card, email = myEmail()) {
+  if (!card || !email) return null
+  const origin = getProject(card.project_id)
+  const words = ownWords(email, memberName(email))
+  const intern = internProjectOf(email)
+  const sales = activeProjects().find((p) => projectArea(p) === 'sales' && isOwnProject(p, words)) || null
+  const target = projectArea(origin) === 'intern' ? intern : sales || intern
+  return target && target.id !== card.project_id ? target : null
+}
+// Spalte in der Ziel-Pipeline: dieselbe Art wie beim Original, sonst die erste Spalte. Wandert das
+// Original weiter, wandert der Verweis mit, weil er nur ein Verweis ist.
+export function pinStageIn(card, projectId) {
+  const list = stagesOf(projectId)
+  const kind = cardKind(card)
+  return list.find((s) => s.kind === kind) || list[0] || null
+}
+// Angeheftete Deals, die in dieser Pipeline als Verweis stehen: [{ card, stage }]. Die 30-Tage-Regel
+// für Erledigtes und Archiviertes gilt wie bisher (pinnedCards()). Gäste haben keine.
+export function pinsInProject(projectId) {
+  if (isGuest() || !projectId) return []
+  return pinnedCards()
+    .filter((card) => {
+      const target = pinTargetProject(card)
+      return target && target.id === projectId
+    })
+    .map((card) => ({ card, stage: pinStageIn(card, projectId) }))
+    .filter((x) => x.stage)
 }
 
 // ------------------------------------------------------------
@@ -831,6 +870,146 @@ export async function deleteCardFile(path) {
   } catch (err) {
     toast(t('Die Datei ließ sich nicht löschen. {err}', { err: errorText(err) }), { error: true })
     return false
+  }
+}
+
+// ------------------------------------------------------------
+// Seite „beQ intern“ (48_intern.sql, Wunsch vom 02.12.2026)
+// ------------------------------------------------------------
+// Links und Dateien für das ganze Team. Lesen alle im Team, pflegen nur Admins (die Datenbank
+// prüft das selbst). Gäste sehen die Seite nicht. Geladen wird erst beim Öffnen der Seite.
+export const INTERN_AREAS = ['Vertrieb', 'Marketing', 'Vorlagen', 'Dateien', 'Tools', 'Organisation']
+const INTERN_IMAGE_SECONDS = 3600
+export async function loadIntern() {
+  if (isGuest() || !api || !api.internList) return
+  try {
+    const list = await api.internList()
+    state.intern = { ...state.intern, list: list || [], missing: list === null }
+    emit()
+    await loadInternImages()
+  } catch (err) {
+    if (!state.intern.list) state.intern = { ...state.intern, list: [] }
+    emit()
+    toast(errorText(err), { error: true })
+  }
+}
+// Signierte Links der Vorschaubilder, eine Stunde gültig. Neu geholt wird nur, was fehlt oder in
+// den nächsten 5 Minuten abläuft, damit die Bilder nicht bei jedem Öffnen neu laden.
+async function loadInternImages() {
+  const now = Date.now()
+  const urls = state.intern.urls
+  const need = (state.intern.list || []).map((e) => e.bild_pfad).filter((p) => p && !(urls[p] && urls[p].until > now + 5 * 60 * 1000))
+  if (!need.length) return
+  try {
+    const got = await api.internUrls([...new Set(need)], INTERN_IMAGE_SECONDS)
+    const until = now + INTERN_IMAGE_SECONDS * 1000
+    const next = { ...state.intern.urls }
+    Object.entries(got).forEach(([p, url]) => (next[p] = { url, until }))
+    state.intern = { ...state.intern, urls: next }
+    emit()
+  } catch {
+    // Ohne Link zeigt die Kachel das Symbol statt des Bildes
+  }
+}
+export const internImageUrl = (path) => (path && state.intern.urls[path] ? state.intern.urls[path].url : null)
+
+function internUploadError(err) {
+  const msg = String((err && err.message) || '')
+  if (/exceeded|too large|413/i.test(msg)) return t('Die Datei ist zu groß.')
+  if (/Bucket not found/i.test(msg)) return t('Der Speicher ist noch nicht eingerichtet (48_intern.sql).')
+  if (/row-level security|403|Unauthorized/i.test(msg)) return t('Dafür fehlt dir die Berechtigung.')
+  return errorText(err)
+}
+
+// Speichern (nur Admins). Erst Datei und Bild hochladen (die Kennung kommt aus der App), dann den
+// Eintrag schreiben. Geht das schief, fliegen die neuen Dateien wieder raus. Danach löscht die App
+// ersetzte Fassungen und ein entferntes Bild. Gibt den gespeicherten Eintrag zurück oder wirft
+// eine Meldung für den Dialog.
+export async function saveInternEntry(entry, { file = null, image = null, removeImage = false } = {}) {
+  const old = entry.id ? (state.intern.list || []).find((x) => x.id === entry.id) || null : null
+  const id = old ? old.id : uid()
+  const stamp = Date.now()
+  const row = {
+    id,
+    titel: entry.titel,
+    beschreibung: entry.beschreibung || null,
+    art: entry.art,
+    url: entry.art === 'link' ? entry.url : null,
+    bereich: entry.bereich || null,
+    stichworte: entry.stichworte || [],
+    sort: entry.sort === '' || entry.sort == null ? null : Number(entry.sort),
+    datei_pfad: old ? old.datei_pfad : null,
+    datei_name: old ? old.datei_name : null,
+    datei_groesse: old ? old.datei_groesse : null,
+    datei_typ: old ? old.datei_typ : null,
+    bild_pfad: old ? old.bild_pfad : null,
+  }
+  const uploaded = []
+  const fail = (text) => Object.assign(new Error(text), { code: 'meldung' })
+  if (entry.art === 'datei' && file && file.size > MAX_FILE_BYTES) throw fail(t('„{name}“ ist größer als 25 MB. Bitte verkleinern oder als Link eintragen.', { name: file.name }))
+  if (entry.art === 'datei' && !file && !row.datei_pfad) throw fail(t('Bitte eine Datei auswählen.'))
+  try {
+    if (entry.art === 'datei' && file) {
+      const path = `${id}/${stamp}-${safeFileName(file.name)}`
+      try {
+        await api.internUpload(path, file, file.type)
+      } catch (err) {
+        throw fail(t('„{name}“ ließ sich nicht hochladen. {err}', { name: file.name, err: internUploadError(err) }))
+      }
+      uploaded.push(path)
+      Object.assign(row, { datei_pfad: path, datei_name: file.name, datei_groesse: file.size, datei_typ: file.type || null })
+    }
+    if (entry.art === 'link') Object.assign(row, { datei_pfad: null, datei_name: null, datei_groesse: null, datei_typ: null })
+    if (image) {
+      const path = `${id}/bild-${stamp}.jpg`
+      try {
+        await api.internUpload(path, image, 'image/jpeg')
+      } catch (err) {
+        throw fail(t('Das Vorschaubild ließ sich nicht hochladen. {err}', { err: internUploadError(err) }))
+      }
+      uploaded.push(path)
+      row.bild_pfad = path
+    } else if (removeImage) row.bild_pfad = null
+    const saved = await api.internSave(row, !old)
+    // Ersetzte Fassung und altes Bild löschen (klappt das nicht, bleiben sie nur im Speicher liegen)
+    const stale = old ? [old.datei_pfad, old.bild_pfad].filter((p) => p && p !== saved.datei_pfad && p !== saved.bild_pfad) : []
+    if (stale.length) api.internRemoveFiles(stale).catch(() => {})
+    const list = state.intern.list || []
+    state.intern = { ...state.intern, list: old ? list.map((x) => (x.id === saved.id ? saved : x)) : [...list, saved] }
+    emit()
+    loadInternImages()
+    return saved
+  } catch (err) {
+    if (uploaded.length) api.internRemoveFiles(uploaded).catch(() => {})
+    throw err
+  }
+}
+
+// Löschen (nur Admins): erst den Eintrag, dann Datei und Bild
+export async function deleteInternEntry(entry) {
+  await api.internDelete(entry.id)
+  const paths = [entry.datei_pfad, entry.bild_pfad].filter(Boolean)
+  if (paths.length) api.internRemoveFiles(paths).catch(() => {})
+  state.intern = { ...state.intern, list: (state.intern.list || []).filter((x) => x.id !== entry.id) }
+  emit()
+}
+
+// Datei öffnen über einen signierten Link, 10 Minuten gültig. Das Fenster öffnet sofort beim
+// Tippen, der Link kommt danach (sonst stoppt der Popup-Blocker auf dem iPhone das Fenster).
+export async function openInternFile(entry) {
+  if (isDemo) {
+    toast(t('Im Demo-Modus haben Dateien keinen Inhalt.'))
+    return
+  }
+  const win = window.open('', '_blank')
+  if (win) win.opener = null
+  try {
+    const url = await api.internFileUrl(entry.datei_pfad, entry.datei_name, entry.datei_typ)
+    if (win) win.location.href = url
+    else window.location.href = url
+  } catch (err) {
+    if (win) win.close()
+    toast(t('Die Datei ließ sich nicht öffnen. {err}', { err: errorText(err) }), { error: true })
   }
 }
 

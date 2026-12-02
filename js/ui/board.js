@@ -43,7 +43,7 @@ import {
   lastOfKindHint,
   answerFor,
   cardHolders,
-  pinnedCards,
+  pinsInProject,
   isNew,
 } from '../store.js'
 import { navigate, openCard } from '../router.js'
@@ -392,7 +392,7 @@ function NewStageColumn({ onCreate, onCancel }) {
   </form>`
 }
 
-function Column({ stage, cards, onDropCard, onAdd, draggable, canEdit, renaming, onRename, onRenameDone, onAddAt, archiveCount = 0, onArchive }) {
+function Column({ stage, cards, pins = [], onDropCard, onAdd, draggable, canEdit, renaming, onRename, onRenameDone, onAddAt, archiveCount = 0, onArchive }) {
   const [over, setOver] = useState(false)
   const [adding, setAdding] = useState(false)
   const [showAll, setShowAll] = useState(false)
@@ -438,6 +438,7 @@ function Column({ stage, cards, onDropCard, onAdd, draggable, canEdit, renaming,
       onCancel=${() => setAdding(false)}
     />`}
     <ul class="column-cards">
+      ${pins.map((c) => html`<${PinnedCard} card=${c} key=${'pin-' + c.id} />`)}
       ${shown.map((c) => html`<${BoardCard} card=${c} key=${c.id} draggable=${draggable} />`)}
     </ul>
     ${isDone &&
@@ -445,7 +446,7 @@ function Column({ stage, cards, onDropCard, onAdd, draggable, canEdit, renaming,
     html`<button type="button" class="link-btn" onClick=${() => setShowAll(!showAll)}>
       ${showAll ? t('Weniger anzeigen') : t('Alle {n} anzeigen', { n: cards.length })}
     </button>`}
-    ${!cards.length && !adding && html`<p class="column-empty">${t('Keine Deals')}</p>`}
+    ${!cards.length && !pins.length && !adding && html`<p class="column-empty">${t('Keine Deals')}</p>`}
     ${isDone &&
     archiveCount > 0 &&
     html`<a class="archive-link" href=${'#/board/' + stage.project_id + '/archiv'} onClick=${(e) => (e.preventDefault(), onArchive())}>
@@ -539,28 +540,29 @@ function ArchiveWindow({ project, initialQuery }) {
   <//>`
 }
 
-// Angeheftete Deals (47_angeheftet.sql, Wunsch vom 27.11.2026): schmaler Streifen oben in den
-// eigenen Pipelines („Intern <Name>“ und „Vertrieb <Name>“), waagerecht scrollbar. Je Deal Titel,
-// Pipeline und Spalte, grüner Punkt bei Neuem seit dem letzten Öffnen. Ohne Pins kein Streifen.
-function PinnedStrip() {
-  const cards = pinnedCards()
-  if (!cards.length) return null
-  return html`<section class="pinned-strip" aria-label=${t('Angeheftet')}>
-    <h2 class="pinned-title"><${Icon} name="pin" size=${16} /> ${t('Angeheftet')} <span class="count">${cards.length}</span></h2>
-    <ul class="pinned-list">
-      ${cards.map((c) => {
-        const p = getProject(c.project_id)
-        const st = getStage(c.stage_id)
-        const fresh = isNew(c.id)
-        return html`<li key=${c.id}>
-          <button type="button" class="pinned-card" onClick=${() => openCard(c.id)} aria-label=${c.title + (fresh ? ', ' + t('neu') : '')}>
-            <span class="pinned-card-title">${fresh && html`<span class="pin-new" aria-hidden="true"></span>`}${c.title}</span>
-            <span class="pinned-card-meta">${p && html`<${Dot} color=${p.color} />`}${p ? p.name : ''}${st ? ' · ' + stageLabel(st.name) : ''}${c.archived ? ' · ' + t('archiviert') : ''}</span>
-          </button>
-        </li>`
-      })}
-    </ul>
-  </section>`
+// Angeheftete Deals (47_angeheftet.sql, Umbau vom 02.12.2026): kein Streifen mehr, sondern je
+// Deal ein Verweis in der passenden eigenen Pipeline, in der Spalte gleicher Art wie das Original
+// (pinsInProject() in store.js). Der Verweis ist keine eigene Karte: nicht ziehbar, nicht
+// verschiebbar, zählt nicht in Anzahl, Summe und Sales mit. Ein Klick öffnet das Original.
+// Kennzeichen: Stecknadel, „aus <Pipeline>“, grüner Punkt bei Neuem seit dem letzten Öffnen.
+export function PinnedCard({ card }) {
+  const origin = getProject(card.project_id)
+  const fresh = isNew(card.id)
+  const person = getPerson(card.person_id)
+  const org = getOrg(card.org_id)
+  const from = t('aus {name}', { name: origin ? origin.name : t('[unbekannte Pipeline]') })
+  return html`<li class="board-card pin-card" data-pin=${card.id}>
+    <button
+      type="button"
+      class="board-card-btn"
+      onClick=${() => openCard(card.id)}
+      aria-label=${[t('Angeheftet'), card.title, from, fresh ? t('neu') : ''].filter(Boolean).join(', ')}
+    >
+      <span class="pin-from"><${Icon} name="pin" size=${14} /> ${from}${card.archived ? ' · ' + t('archiviert') : ''}</span>
+      <span class="bc-title">${fresh && html`<span class="pin-new" title=${t('Neu seit deinem letzten Öffnen')}></span>`}${card.title}</span>
+      ${(person || org) && html`<span class="bc-sub">${[person && person.name, org && org.name].filter(Boolean).join(' · ')}</span>`}
+    </button>
+  </li>`
 }
 
 export function Board({ projectId, archiveOpen = false, archiveQuery = '' }) {
@@ -595,9 +597,8 @@ export function Board({ projectId, archiveOpen = false, archiveQuery = '' }) {
   }
 
   const stages = stagesOf(current.id)
-  const filtered = state.db.cards.filter((c) => {
-    if (c.project_id !== current.id) return false
-    if (c.archived) return false
+  // Suche und Filter gelten für Deals dieser Pipeline und für angeheftete Verweise gleich
+  const passes = (c) => {
     if (assignee === '__none' && c.assignee) return false
     if (assignee && assignee !== '__none' && (c.assignee || '').toLowerCase() !== assignee.toLowerCase()) return false
     if (label) {
@@ -612,7 +613,11 @@ export function Board({ projectId, archiveOpen = false, archiveQuery = '' }) {
       if (!matches(query, c.title, person && person.name, org && org.name)) return false
     }
     return true
-  })
+  }
+  const filtered = state.db.cards.filter((c) => c.project_id === current.id && !c.archived && passes(c))
+  // Angeheftete Deals aus anderen Pipelines als Verweis (nur in eigenen Pipelines, sonst leer)
+  const pins = pinsInProject(current.id).filter((x) => passes(x.card))
+  const pinsOf = (stage) => pins.filter((x) => x.stage.id === stage.id).map((x) => x.card)
   // Archiv: Zahl für den Link unter „Erledigt“ und Treffer der Board-Suche im Archiv
   const archived = archivedOf(current.id)
   const archiveHits = query.trim() ? archived.filter((c) => cardMatches(c, query)).length : 0
@@ -625,9 +630,10 @@ export function Board({ projectId, archiveOpen = false, archiveQuery = '' }) {
           : String(b.updated_at).localeCompare(String(a.updated_at))
       )
 
+  // Nur Deals dieser Pipeline lassen sich hier verschieben, nie das Original eines Verweises
   const moveCard = (cardId, stageId) => {
     const card = state.db.cards.find((c) => c.id === cardId)
-    if (card && card.stage_id !== stageId) update('cards', cardId, { stage_id: stageId })
+    if (card && card.project_id === current.id && card.stage_id !== stageId) update('cards', cardId, { stage_id: stageId })
   }
   const addCard = (title, stageId) =>
     createCardChecked({
@@ -652,6 +658,7 @@ export function Board({ projectId, archiveOpen = false, archiveQuery = '' }) {
   const columnProps = (s) => ({
     stage: s,
     cards: cardsOf(s),
+    pins: pinsOf(s),
     onDropCard: moveCard,
     onAdd: addCard,
     canEdit,
@@ -724,9 +731,8 @@ export function Board({ projectId, archiveOpen = false, archiveQuery = '' }) {
       </a>
     </p>`}
 
-    ${!isGuest() && isOwnProject(current, ownWords(myEmail(), memberName(myEmail()))) && html`<${PinnedStrip} />`}
     ${view === 'liste'
-      ? html`<${CardTable} cards=${filtered} />
+      ? html`<${CardTable} cards=${filtered} pins=${pins} />
           ${mobile &&
           html`<button
             type="button"

@@ -1,7 +1,7 @@
 // Demo-Modus: Daten liegen nur in diesem Browser (localStorage). Gleiche Schnittstelle wie supabase.js.
 // Mit ?demo&gast sieht man die App so, wie ein Gast sie sieht.
 import { local, matches, uid } from '../lib/util.js'
-import { buildSeed, seedPins, DEMO_ME, DEMO_GUEST, DEMO_TEAM } from './seed.js'
+import { buildSeed, seedPins, seedIntern, DEMO_ME, DEMO_GUEST, DEMO_TEAM } from './seed.js'
 import {
   prepareInsert,
   prepareUpdate,
@@ -40,6 +40,7 @@ import {
   subtaskEventsFor,
   isTeamAddress,
   touchCard,
+  internEntryCheck,
 } from './rules.js'
 import * as chat from './chat_rules.js'
 // „tr“ statt „t“, weil hier lokale Variablen „t“ heißen (Teammitglied, Zeitgeber)
@@ -63,6 +64,13 @@ export function createDemoApi({ asGuest = false } = {}) {
   // Angeheftete Deals (47_angeheftet.sql) gab es in älteren Demo-Ständen noch nicht
   if (!Array.isArray(db.deal_angeheftet)) {
     db.deal_angeheftet = seedPins(db)
+    local.set(KEY, db)
+  }
+  // Seite „beQ intern“ (48_intern.sql) gab es in älteren Demo-Ständen noch nicht
+  if (!Array.isArray(db.intern_eintraege)) {
+    const seeded = seedIntern()
+    db.intern_eintraege = seeded.rows
+    db.intern_dateien = seeded.files
     local.set(KEY, db)
   }
   const me = asGuest ? DEMO_GUEST : DEMO_ME
@@ -560,6 +568,57 @@ export function createDemoApi({ asGuest = false } = {}) {
       const source = asGuest ? guestView(db, me) : db
       const self = db.team_members.find((t) => t.email === me)
       return cardFlags(source, me, self && self.created_at)
+    },
+
+    // ---------- Seite „beQ intern“ wie 48_intern.sql ----------
+    // Lesen alle im Team, Gäste nie. Schreiben, hochladen und löschen nur Admins. Dateien haben
+    // keinen Inhalt, Vorschaubilder liegen als data:-Adresse in intern_dateien.
+    async internList() {
+      if (asGuest) return []
+      return clone(db.intern_eintraege)
+    },
+    async internSave(row, isNew) {
+      if (asGuest || !isAdmin()) throw notAllowed()
+      const old = isNew ? null : db.intern_eintraege.find((x) => x.id === row.id)
+      if (!isNew && !old) throw notAllowed()
+      if (isNew && db.intern_eintraege.some((x) => x.id === row.id)) throw dbError('23505', 'duplicate')
+      const saved = internEntryCheck(row, old, me)
+      db.intern_eintraege = isNew ? [...db.intern_eintraege, saved] : db.intern_eintraege.map((x) => (x.id === saved.id ? saved : x))
+      save()
+      return clone(saved)
+    },
+    async internDelete(id) {
+      if (asGuest || !isAdmin() || !db.intern_eintraege.some((x) => x.id === id)) throw notAllowed()
+      db.intern_eintraege = db.intern_eintraege.filter((x) => x.id !== id)
+      save()
+    },
+    async internUpload(path, blob, contentType) {
+      if (asGuest || !isAdmin()) throw notAllowed()
+      if (!/^[0-9a-f-]{36}\/([0-9]{1,20}-[^/]+|bild-[0-9]{1,20}\.jpg)$/.test(path)) throw notAllowed()
+      if (db.intern_dateien[path]) throw dbError('23505', 'The resource already exists')
+      let data = null
+      if (/\/bild-/.test(path)) {
+        data = await new Promise((resolve, reject) => {
+          const r = new FileReader()
+          r.onload = () => resolve(r.result)
+          r.onerror = reject
+          r.readAsDataURL(blob)
+        })
+      }
+      db.intern_dateien[path] = { size: blob.size, type: contentType || blob.type || '', data }
+      save()
+    },
+    async internRemoveFiles(paths) {
+      if (asGuest || !isAdmin()) throw notAllowed()
+      paths.forEach((p) => delete db.intern_dateien[p])
+      save()
+    },
+    async internFileUrl() {
+      throw dbError('demo', tr('Im Demo-Modus haben Dateien keinen Inhalt.'))
+    },
+    async internUrls(paths) {
+      if (asGuest) return {}
+      return Object.fromEntries(paths.filter((p) => db.intern_dateien[p] && db.intern_dateien[p].data).map((p) => [p, db.intern_dateien[p].data]))
     },
 
     // Dateien: nur Name, Größe und Datum, ohne Inhalt. Hochladen wird nur im Browser vorgemerkt.

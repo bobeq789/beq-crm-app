@@ -518,6 +518,58 @@ export async function createSupabaseApi(config) {
     async cardFlags() {
       return check(await client.rpc('my_card_flags'))
     },
+    // ---------- Seite „beQ intern“ (48_intern.sql) ----------
+    // Lesen alle im Team, schreiben nur Admins (Regeln in der Datenbank). Fehlt die SQL-Datei noch,
+    // gibt internList() null zurück, dann zeigt die Seite einen Hinweis.
+    async internList() {
+      const { data, error } = await client.from('intern_eintraege').select('*').limit(1000)
+      if (error) {
+        if (error.code === '42P01' || error.code === 'PGRST205') return null
+        throw error
+      }
+      return data || []
+    },
+    async internSave(row, isNew) {
+      if (isNew) return check(await client.from('intern_eintraege').insert(row).select().single())
+      const { id, ...patch } = row
+      return check(await client.from('intern_eintraege').update(patch).eq('id', id).select().single())
+    },
+    async internDelete(id) {
+      const { data, error } = await client.from('intern_eintraege').delete().eq('id', id).select('id')
+      if (error) throw error
+      // Ohne Recht löscht Supabase still nichts
+      if (!data || !data.length) {
+        const e = new Error('permission denied')
+        e.code = '42501'
+        throw e
+      }
+    },
+    // Privater Bucket „intern“, Pfad <Eintrag-ID>/<Zeit>-<Name> oder <Eintrag-ID>/bild-<Zeit>.jpg
+    async internUpload(path, blob, contentType) {
+      const { error } = await client.storage.from('intern').upload(path, blob, { contentType: contentType || 'application/octet-stream', upsert: false })
+      if (error) throw error
+    },
+    async internRemoveFiles(paths) {
+      if (!paths.length) return
+      const { error } = await client.storage.from('intern').remove(paths)
+      if (error) throw error
+    },
+    // Datei öffnen: signierter Link, 10 Minuten gültig. PDF, Bilder und Text zeigt der Browser
+    // selbst, alles andere lädt er unter dem ursprünglichen Namen herunter.
+    async internFileUrl(path, name, type) {
+      const inline = /^(application\/pdf|image\/|text\/plain)/.test(type || '')
+      const { data, error } = await client.storage.from('intern').createSignedUrl(path, 600, inline || !name ? undefined : { download: name })
+      if (error) throw error
+      return data.signedUrl
+    },
+    // Signierte Links: { Pfad: Link }. Ohne Recht fehlt der Pfad in der Antwort.
+    async internUrls(paths, seconds) {
+      if (!paths.length) return {}
+      const { data, error } = await client.storage.from('intern').createSignedUrls(paths, seconds)
+      if (error) throw error
+      return Object.fromEntries((data || []).filter((x) => x.signedUrl && !x.error).map((x) => [x.path, x.signedUrl]))
+    },
+
     // ---------- Dateien (07_dateien.sql) ----------
     async listFiles(cardId) {
       const { data, error } = await client.storage
