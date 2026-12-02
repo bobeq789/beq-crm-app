@@ -260,12 +260,42 @@ export function meetingVisibilityClean(db, r, old, me) {
   return r
 }
 
+// Transkript wie tg_meeting_transkript() in 50_meeting_transkript.sql: leer heißt keins, höchstens
+// 2 Millionen Zeichen, Länge, Herkunft und Zeit setzt die Datenbank. Von Hand geändert heißt
+// „manuell“, außer der Import setzt die Herkunft ausdrücklich neu.
+export const MAX_TRANSCRIPT = 2000000
+export function meetingTranscriptClean(r, old) {
+  if (typeof r.transkript === 'string' && !r.transkript.trim()) r.transkript = null
+  if (r.transkript === undefined) r.transkript = null
+  if (String(r.transkript || '').length > MAX_TRANSCRIPT) throw dbError('22023', 'Das Transkript ist zu lang (höchstens 2 Millionen Zeichen). Bitte kürzen.')
+  r.transkript_laenge = r.transkript ? r.transkript.length : 0
+  const changed = !old || r.transkript !== (old.transkript ?? null)
+  if (!r.transkript) {
+    r.transkript_quelle = null
+    r.transkript_at = null
+  } else if (changed) {
+    if (old && (r.transkript_quelle ?? null) === (old.transkript_quelle ?? null)) r.transkript_quelle = 'manuell'
+    r.transkript_quelle = r.transkript_quelle || 'manuell'
+    r.transkript_at = new Date().toISOString()
+  } else {
+    r.transkript_quelle = old.transkript_quelle ?? null
+    r.transkript_at = old.transkript_at ?? null
+  }
+  return r
+}
+// Wie die App Meetings bekommt: ohne das Transkript selbst (das lädt sie erst beim Aufklappen)
+export const withoutTranscript = (m) => {
+  if (!m) return m
+  const { transkript, ...rest } = m
+  return { ...rest, transkript_laenge: m.transkript_laenge || 0, transkript_quelle: m.transkript_quelle ?? null, transkript_at: m.transkript_at ?? null }
+}
+
 // Was ein Teammitglied von den Meetings sieht: private anderer samt Notizen und Teilnehmern nicht
 export function memberView(db, me) {
   const visible = new Set(db.meetings.filter((m) => canSeeMeeting(m, me)).map((m) => m.id))
   return {
     ...db,
-    meetings: db.meetings.filter((m) => visible.has(m.id)),
+    meetings: db.meetings.filter((m) => visible.has(m.id)).map(withoutTranscript),
     meeting_persons: db.meeting_persons.filter((x) => visible.has(x.meeting_id)),
     notes: db.notes.filter((n) => !n.meeting_id || visible.has(n.meeting_id)),
   }

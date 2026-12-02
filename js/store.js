@@ -7,6 +7,7 @@ import { setLang, t } from './i18n.js'
 import { uid, local, todayStr, addDays, fmtDate, firstName, initials, norm, safeFileName } from './lib/util.js'
 import { prepareInsert, prepareUpdate, afterInsert, afterUpdate, cascadeDelete, emptyDb, recalcDeal, isClosedDeal, activityAreaSuggestion, touchCard } from './data/rules.js'
 import { parseGeminiMail, sameTitle } from './lib/gemini.js'
+import { firefliesId } from './lib/fireflies.js'
 import { similarDeals } from './lib/dupes.js'
 import { createDemoApi } from './data/demo.js'
 import { createSupabaseApi } from './data/supabase.js'
@@ -58,6 +59,10 @@ export const state = {
   prefs: {},
   // Weitere Kalender je Postfach (35_weitere_kalender.sql), geladen in den Einstellungen
   mailboxCalendars: [],
+  // Quellen für Transkripte (50_meeting_transkript.sql): Fireflies verbunden (true, false, null =
+  // unbekannt oder SQL fehlt) und je eigenem Postfach „Gemini-Transkripte lesen“. Geladen von
+  // loadTranscriptSources() auf der Seite Meetings und in den Einstellungen, nie für Gäste.
+  transcriptSources: { loaded: false, fireflies: null, rights: [] },
   // Chat (30_chat.sql, js/chat.js): available heißt, die SQL-Datei ist da. rooms aus
   // chat_uebersicht(), messages je Raum (alt nach neu), active ist der gerade offene Raum.
   // threads: Antworten je erster Nachricht, thread: gerade offener Verlauf, reactions: je Nachricht
@@ -172,6 +177,8 @@ export function errorText(err) {
   if (/Titel eintragen|Titel ist zu lang|Beschreibung ist zu lang|Link oder eine Datei|Link-Adresse mit https|Datei fehlt oder liegt|Vorschaubild liegt/i.test(msg)) return t(msg)
   // Meldungen aus 39_kalender_abos.sql ebenso
   if (/Kalender-Link|abonnierte Kalender|Kalender abonnieren|Diesen Kalender gibt es nicht|Namen mit höchstens|Bitte einen Namen/i.test(msg)) return t(msg)
+  // Meldungen aus 50_meeting_transkript.sql (Transkript, Fireflies-Schlüssel, Gemini-Recht)
+  if (/Transkript ist zu lang|Transkript ändert Claude|Fireflies-API-Schlüssel|Fireflies verbinden können|Fireflies-Schlüssel|nur an deinem eigenen Postfach/i.test(msg)) return t(msg)
   if (code === '42501' || /row-level security|permission denied/i.test(msg)) return t('Keine Berechtigung für diese Änderung.')
   if (code === '23503') return t('Das geht nicht, weil noch Einträge daran hängen.')
   if (code === '23505') return t('Diesen Eintrag gibt es schon.')
@@ -1304,6 +1311,8 @@ export async function importGeminiMeeting(mail) {
   const minutes = ev && ev.end_at ? Math.round((Date.parse(ev.end_at) - Date.parse(ev.start_at)) / 60000) : null
   const self = norm(myEmail())
   const team = [...new Set(people.filter((a) => a !== self && member(a) && member(a).role !== 'gast'))]
+  // Transkript aus dem verlinkten Google-Dokument, wenn die Person es am Postfach erlaubt hat
+  const fetched = await fetchImport('gemini', mail)
   const meeting = await insert('meetings', {
     title: parsed.title,
     held_at: ev ? ev.start_at : mail.sent_at || new Date().toISOString(),
@@ -1315,11 +1324,186 @@ export async function importGeminiMeeting(mail) {
     external_id: geminiExternalId(mail),
     privat: true,
     teilnehmer_team: team,
+    transkript: fetched.transkript || null,
+    transkript_quelle: fetched.transkript ? 'gemini' : null,
   })
   if (!meeting) return { error: t('Das Meeting ließ sich nicht anlegen. Bitte gleich noch einmal versuchen.') }
   for (const personId of persons) await insert('meeting_persons', { meeting_id: meeting.id, person_id: personId })
-  return { meeting, event: ev }
+  return { meeting, event: ev, transkript: !!fetched.transkript, hinweis: fetched.hinweis || null, fehler: fetched.fehler || null }
 }
+
+// ------------------------------------------------------------
+// Transkripte (50_meeting_transkript.sql, Dienst „meeting-import“)
+// ------------------------------------------------------------
+// Das Transkript lädt die App erst beim Aufklappen und merkt es sich je Meeting und Stand
+// (transkript_at). Fireflies: eigener API-Schlüssel je Person, nie wieder angezeigt.
+// Gemini: zusätzliches Google-Recht je eigenem Postfach. Gespeichert wird immer hier in der App,
+// damit Zugriffsregeln, created_by und „privat“ greifen. Neue Meetings sind privat.
+const transcriptCache = new Map()
+export async function loadTranscript(meeting) {
+  if (!meeting || !meeting.transkript_laenge) return ''
+  const hit = transcriptCache.get(meeting.id)
+  if (hit && hit.at === meeting.transkript_at) return hit.text
+  try {
+    const text = await api.fetchTranscript(meeting.id)
+    if (text === null) return null
+    transcriptCache.set(meeting.id, { at: meeting.transkript_at, text })
+    return text
+  } catch (err) {
+    toast(errorText(err), { error: true })
+    return null
+  }
+}
+// Von Hand einfügen, ändern oder leeren (leer heißt kein Transkript)
+export async function saveTranscript(meeting, text) {
+  const value = String(text || '').trim() ? String(text) : null
+  const saved = await update('meetings', meeting.id, { transkript: value })
+  if (saved) transcriptCache.set(saved.id, { at: saved.transkript_at, text: value || '' })
+  return saved
+}
+
+export async function loadTranscriptSources() {
+  if (isGuest() || !api.firefliesConnected) return
+  const [fireflies, rights] = await Promise.all([api.firefliesConnected(), api.mailboxRights()])
+  state.transcriptSources = { loaded: true, fireflies, rights: rights || [] }
+  emit()
+}
+export const geminiRightFor = (address) => (state.transcriptSources.rights || []).some((r) => r.gemini && norm(r.address) === norm(address))
+
+// Fireflies-Schlüssel speichern. Gibt null zurück oder den Fehlertext für das Feld.
+export async function saveFirefliesKey(key) {
+  try {
+    await api.setFirefliesKey(String(key || '').trim())
+  } catch (err) {
+    return errorText(err)
+  }
+  await loadTranscriptSources()
+  toast(t('Fireflies ist verbunden. Den Schlüssel zeigt das CRM nicht mehr an.'))
+  return null
+}
+export async function removeFirefliesKey() {
+  try {
+    await api.removeFirefliesKey()
+    toast(t('Fireflies ist getrennt. Der Schlüssel ist gelöscht.'))
+  } catch (err) {
+    toast(errorText(err), { error: true })
+  }
+  await loadTranscriptSources()
+}
+// „Gemini-Transkripte lesen“: Google fragt nach der Zustimmung für Dokumente und schickt zurück
+export async function enableGeminiTranscripts(address) {
+  try {
+    const url = await api.connectMailbox({ gemini: true, address })
+    if (isDemo) await reload()
+    location.href = url
+  } catch (err) {
+    toast(errorText(err), { error: true })
+  }
+}
+export async function disableGeminiTranscripts(address) {
+  try {
+    await api.geminiOff(address)
+    toast(t('Gemini-Transkripte für {box} sind aus. Bei Google entziehst du das Recht unter „Drittanbieter-Apps und -Dienste“.', { box: address }))
+  } catch (err) {
+    toast(errorText(err), { error: true })
+  }
+  await loadTranscriptSources()
+}
+
+// Dienst „meeting-import“ fragen. Fehler kommen als { fehler: Text }, damit das Übernehmen weitergeht.
+async function fetchImport(action, mail) {
+  try {
+    return (await api.meetingImport(action, mail.id)) || {}
+  } catch (err) {
+    return { fehler: errorText(err) }
+  }
+}
+
+// Hinweise des Dienstes als Text für die Person
+const TRANSCRIPT_HINTS = {
+  'kein-schluessel': 'Transkript nicht geholt: Fireflies ist noch nicht verbunden. Den API-Schlüssel trägst du in den Einstellungen ein.',
+  'schluessel-ungueltig': 'Transkript nicht geholt: Fireflies hat deinen API-Schlüssel abgelehnt. Bitte in den Einstellungen einen neuen eintragen.',
+  'nicht-gefunden': 'Transkript nicht geholt: Fireflies kennt dieses Meeting unter deinem Schlüssel nicht. Vielleicht gehört es zu einem anderen Fireflies-Konto.',
+  'kein-recht': 'Transkript nicht geholt, in den Einstellungen erlauben oder einfügen.',
+  'kein-zugriff-dokument': 'Transkript nicht geholt: Google lässt dieses Dokument mit deinem Postfach nicht lesen. Du kannst es am Meeting einfügen.',
+  'dokument-fehlt': 'Transkript nicht geholt: Das Google-Dokument gibt es nicht mehr. Du kannst es am Meeting einfügen.',
+  'kein-transkript': 'Transkript nicht geholt: Dazu gibt es noch kein Transkript. Du kannst es später holen oder am Meeting einfügen.',
+  'kein-link': 'In der Mail steht kein Link zum Meeting.',
+}
+export const transcriptHint = (code) => (code && TRANSCRIPT_HINTS[code] ? t(TRANSCRIPT_HINTS[code]) : null)
+// Führt der Hinweis zu den Einstellungen?
+export const hintNeedsSettings = (code) => ['kein-schluessel', 'schluessel-ungueltig', 'kein-recht'].includes(code)
+
+// Meeting aus einer Fireflies-Mail (Link app.fireflies.ai/view/…)
+export const firefliesMeetingOf = (mail) => {
+  const link = mail && firefliesId(mail.body)
+  return link ? (state.db.meetings || []).find((m) => m.external_id === 'fireflies:' + link.id) || null : null
+}
+const ownMail = (mail) => [mail.mailbox, ...(mail.mailboxes || [])].some((b) => b && isOwnMailbox(b))
+
+// Vorhandenes Meeting nur dort ergänzen, wo noch nichts steht (Transkript, Zusammenfassung, Action Items)
+async function fillMeeting(meeting, data, source) {
+  await ensureFull('meetings', meeting.id)
+  const m = getMeeting(meeting.id) || meeting
+  const patch = {}
+  if (data.transkript && !m.transkript_laenge) {
+    patch.transkript = data.transkript
+    patch.transkript_quelle = source
+  }
+  if (data.zusammenfassung && !m.summary) patch.summary = data.zusammenfassung
+  if (data.action_items && !m.action_items) patch.action_items = data.action_items
+  if (!Object.keys(patch).length) return { meeting: m, unchanged: true, hinweis: data.hinweis || null, fehler: data.fehler || null }
+  const saved = await update('meetings', m.id, patch)
+  if (!saved) return { error: t('Das Meeting ließ sich nicht ergänzen. Bitte gleich noch einmal versuchen.') }
+  return { meeting: saved, filled: true, transkript: !!patch.transkript, hinweis: data.hinweis || null }
+}
+
+export async function importFirefliesMeeting(mail) {
+  if (!ownMail(mail)) return { error: t('Übernehmen geht nur aus deinem eigenen Postfach.') }
+  const data = await fetchImport('fireflies', mail)
+  if (data.fehler) return { error: data.fehler }
+  if (!data.external_id) return { error: transcriptHint('kein-link') }
+  const existing = (state.db.meetings || []).find((m) => m.external_id === data.external_id)
+  if (existing) return fillMeeting(existing, data, 'fireflies')
+  const self = norm(myEmail())
+  const people = [...new Set((data.teilnehmer || []).map(norm).filter(Boolean))]
+  const persons = [...new Set(people.map((a) => personByEmail(a)).filter(Boolean).map((p) => p.id))]
+  const team = people.filter((a) => a !== self && member(a) && member(a).role !== 'gast')
+  const extra = people.filter((a) => !personByEmail(a) && !member(a))
+  const meeting = await insert('meetings', {
+    title: data.titel || t('Meeting'),
+    held_at: data.datum || mail.sent_at || new Date().toISOString(),
+    duration_min: data.dauer_min || null,
+    summary: data.zusammenfassung || null,
+    action_items: data.action_items || null,
+    extra_names: extra,
+    source: 'fireflies',
+    external_id: data.external_id,
+    privat: true,
+    teilnehmer_team: team,
+    transkript: data.transkript || null,
+    transkript_quelle: data.transkript ? 'fireflies' : null,
+  })
+  if (!meeting) return { error: t('Das Meeting ließ sich nicht anlegen. Bitte gleich noch einmal versuchen.') }
+  for (const personId of persons) await insert('meeting_persons', { meeting_id: meeting.id, person_id: personId })
+  return { meeting, transkript: !!data.transkript, hinweis: data.hinweis || null }
+}
+
+// Transkript zu einem schon übernommenen Meeting nachholen (Fireflies an der Mail, Gemini auch am Meeting)
+export async function fetchTranscriptFor(meeting, mail) {
+  const source = meeting.source === 'fireflies' ? 'fireflies' : 'gemini'
+  const box = mail || (source === 'gemini' && geminiMailOf(meeting))
+  if (!box || !ownMail(box)) return { error: t('Die Mail dazu liegt nicht in deinem Postfach. Du kannst das Transkript am Meeting einfügen.') }
+  const data = await fetchImport(source, box)
+  if (data.fehler) return { error: data.fehler }
+  if (!data.transkript) return { hinweis: data.hinweis || 'kein-transkript' }
+  return fillMeeting(meeting, data, source)
+}
+// Mail von Gemini zu einem übernommenen Meeting (external_id = gemini:<Message-ID>)
+export const geminiMailOf = (meeting) =>
+  meeting && meeting.source === 'gemini' && meeting.external_id
+    ? (state.db.emails || []).find((m) => geminiExternalId(m) === meeting.external_id && ownMail(m)) || null
+    : null
 
 // Eigene Postfächer sofort abgleichen
 export async function syncNow() {

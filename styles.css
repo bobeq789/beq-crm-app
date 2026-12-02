@@ -1879,3 +1879,31 @@ img.avatar-img { display: inline-block; object-fit: cover; padding: 0; backgroun
 .beq-shortcut { margin-top: 8px; }
 .visibility-line { display: flex; align-items: flex-start; gap: 8px; margin: 0 0 6px; }
 .visibility-line svg { flex: none; margin-top: 3px; }
+
+/* Transkripte (50_meeting_transkript.sql, App Version 66) */
+.transcript-sources { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; background: var(--surface); border-radius: var(--radius-sm); padding: 8px 12px; margin-bottom: 14px; }
+.source-pill { display: inline-flex; align-items: center; gap: 6px; font-weight: 600; font-size: 15px; }
+.source-pill.is-on svg { color: var(--accent-text); }
+.source-gemini { display: inline-flex; align-items: center; flex-wrap: wrap; gap: 4px 8px; margin-left: auto; }
+.source-gemini .link-btn { font-size: 14px; }
+.source-status { display: flex; align-items: center; gap: 8px; font-weight: 600; margin: 0 0 8px; }
+.source-status.is-on svg { color: var(--accent-text); }
+.fireflies-form { margin-top: 10px; }
+.fireflies-form input[type='password'] { font-family: inherit; }
+.gemini-switch { flex-basis: 100%; margin-top: 4px; }
+.gemini-switch > p { margin: 2px 0 0; }
+.transcript-meta { margin: 0 0 6px; }
+.transcript-tools { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 6px 0 8px; }
+.transcript-tools .search { flex: 1 1 200px; }
+.transcript-text { max-height: 420px; overflow: auto; background: var(--raised); border-radius: var(--radius-sm); padding: 10px 12px; font-size: 14px; line-height: 1.5; overflow-wrap: anywhere; }
+.transcript-text p { margin: 0 0 4px; white-space: pre-wrap; }
+.transcript-text mark { background: var(--green-light); color: var(--navy); border-radius: 3px; padding: 0 1px; }
+.transcript-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
+.transcript-input { font-size: 14px; min-height: 180px; }
+@media (max-width: 599px) {
+  .transcript-sources { padding: 4px 10px; gap: 0 10px; }
+  .source-pill { font-size: 14px; }
+  .source-gemini { margin-left: 0; flex-basis: 100%; }
+  .transcript-text { max-height: 60vh; }
+}
+.transcript-sources .btn { background: var(--raised); }

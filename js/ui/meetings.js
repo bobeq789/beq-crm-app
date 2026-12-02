@@ -22,11 +22,13 @@ import {
   searchMeetingSummaries,
   myEmail,
   memberName,
+  loadTranscript,
 } from '../store.js'
 import { navigate, openCard } from '../router.js'
 import { PageHead, Tile, Empty, Dot, Field, ProjectSelect, Notes, LinkText, Segmented, Avatar } from './common.js'
 import { teamPeople } from './chat.js'
 import { t, isEnglish } from '../i18n.js'
+import { TranscriptSources, TranscriptTile, TranscriptField } from './transcripts.js'
 
 // „Name: Aufgabe“ zerlegen, Aufzählungszeichen am Anfang ignorieren
 export function parseActionItems(text) {
@@ -172,6 +174,7 @@ export function MeetingsList() {
       title=${t('Meetings')}
       actions=${html`<a class="btn btn-primary" href="#/meetings/neu"><${Icon} name="plus" size=${18} /> ${t('Neues Meeting')}</a>`}
     />
+    <${TranscriptSources} />
     <div class="list-filters">
       <label class="search">
         <${Icon} name="search" size=${18} />
@@ -200,6 +203,7 @@ export function MeetingsList() {
                     ${names.length > 0 && html`<span class="meta-item muted">${names.slice(0, 3).join(', ')}${names.length > 3 ? ` +${names.length - 3}` : ''}</span>`}
                     ${m.source === 'fireflies' && html`<span class="badge">Fireflies</span>`}
                     ${m.source === 'gemini' && html`<span class="badge">Gemini</span>`}
+                    ${m.transkript_laenge > 0 && html`<span class="badge">${t('Transkript')}</span>`}
                   </span>
                 </span>
                 <${Icon} name="chevron" size=${18} cls="row-chevron" />
@@ -364,7 +368,23 @@ export function MeetingEditor({ meeting, onDone }) {
     // Neue Meetings sind privat (Entscheidung vom 02.12.2026)
     privat: meeting ? !!meeting.privat : true,
     team: meeting ? [...(meeting.teilnehmer_team || [])] : [],
+    transkript: '',
   }))
+  // Transkript (50_meeting_transkript.sql) erst laden, dann bearbeiten. Geschrieben wird es nur, wenn
+  // es sich geändert hat, sonst bliebe die Herkunft (Fireflies, Gemini) nicht stehen.
+  const [transcript, setTranscript] = useState({ loaded: !meeting || !meeting.transkript_laenge, original: '' })
+  useEffect(() => {
+    if (!meeting || !meeting.transkript_laenge) return
+    let stale = false
+    loadTranscript(meeting).then((text) => {
+      if (stale || text === null) return
+      setTranscript({ loaded: true, original: text })
+      setForm((f) => ({ ...f, transkript: text }))
+    })
+    return () => {
+      stale = true
+    }
+  }, [])
   // Wer sieht das Meeting: wählen nur beim Anlegen und wer es angelegt hat
   const canChooseVisibility = isNew || isMeetingOwner(meeting)
   const [saving, setSaving] = useState(false)
@@ -383,6 +403,7 @@ export function MeetingEditor({ meeting, onDone }) {
       action_items: form.action_items.trim() || null,
       extra_names: form.extra_names,
     }
+    if (transcript.loaded && form.transkript !== transcript.original) row.transkript = form.transkript.trim() ? form.transkript : null
     // Sichtbarkeit und Teilnehmer aus dem Team schreibt nur, wer das Meeting angelegt hat (sonst lehnt
     // die Datenbank mit 42501 ab). Die Teilnehmer bleiben auch bei „für alle“ stehen (Wunsch vom 02.12.2026).
     if (canChooseVisibility) {
@@ -443,6 +464,7 @@ export function MeetingEditor({ meeting, onDone }) {
     <${Field} label=${t('Action Items')} htmlFor="meeting-actions" hint=${t('Eine pro Zeile, gern im Format „Name: To-do“')}>
       <textarea id="meeting-actions" rows="5" value=${form.action_items} placeholder=${t('Anna: Angebot schicken')} onInput=${(e) => set({ action_items: e.target.value })}></textarea>
     <//>
+    <${TranscriptField} value=${form.transkript} loading=${!transcript.loaded} onInput=${(v) => setForm((f) => ({ ...f, transkript: v }))} />
     <div class="form-actions">
       ${isNew ? html`<a class="btn" href="#/meetings">${t('Abbrechen')}</a>` : html`<button type="button" class="btn" onClick=${onDone}>${t('Abbrechen')}</button>`}
       <button type="submit" class="btn btn-primary" disabled=${!form.title.trim() || saving}>${isNew ? t('Meeting anlegen') : t('Speichern')}</button>
@@ -583,6 +605,7 @@ export function MeetingDetail({ id }) {
               : html`<${Empty}>${t('Keine Zusammenfassung.')}<//>`}
         <//>
         <${Tile} title=${t('Action Items')}><${ActionItems} meeting=${meeting} /><//>
+        <${Tile} title=${t('Transkript')} cls="transcript-tile"><${TranscriptTile} meeting=${meeting} canEdit=${true} /><//>
       </div>
       <div class="col-side">
         <${Tile} title=${t('Wer sieht das Meeting?')}><${Visibility} meeting=${meeting} /><//>

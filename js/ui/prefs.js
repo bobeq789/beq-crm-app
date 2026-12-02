@@ -32,7 +32,7 @@ import {
 } from '../store.js'
 import { PageHead, Tile, Segmented, Field, Avatar } from './common.js'
 import { squareJpeg } from '../lib/image.js'
-import { MailboxTile, CalendarSubTile } from './mailboxes.js'
+import { MailboxTile, CalendarSubTile, FirefliesTile } from './mailboxes.js'
 import { ClaudeTile } from './claude.js'
 import { t, getLang } from '../i18n.js'
 import { canPromptInstall, promptInstall, installHowTo, justInstalled } from '../install.js'
@@ -479,6 +479,7 @@ export function SettingsPage() {
     ${state.chat.available && html`<${PushTile} key=${state.prefsLoaded ? 'geladen' : 'leer'} />`}
     ${!isGuest() && html`<${MailboxTile} />`}
     ${!isGuest() && html`<${CalendarSubTile} />`}
+    ${!isGuest() && html`<${FirefliesTile} />`}
     ${!isGuest() && html`<${TerminlinkTile} key=${state.prefsLoaded ? 'geladen' : 'leer'} />`}
     ${!isGuest() && html`<${ClaudeTile} />`}
     ${isAdmin() && html`<${TeamAdmin} />`}

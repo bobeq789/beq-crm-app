@@ -2,7 +2,9 @@
 import { html, useState, useEffect } from '../lib/preact.js'
 import { Icon } from '../lib/icons.js'
 import { fmtDateTime, fmtSize, htmlToText, splitQuoted, gmailUrl } from '../lib/util.js'
-import { state, emailsOfPersons, ensureFull, personByEmail, memberName, member, isOwnMailbox, canOpenAttachments, openMailAttachment, spurFor, confirmDialog, toast, importGeminiMeeting, geminiMeetingOf } from '../store.js'
+import { state, emailsOfPersons, ensureFull, personByEmail, memberName, member, isOwnMailbox, canOpenAttachments, openMailAttachment, spurFor, confirmDialog, toast, importGeminiMeeting, geminiMeetingOf, fetchTranscriptFor, geminiRightFor, loadTranscriptSources } from '../store.js'
+import { FirefliesImport, hintToast } from './transcripts.js'
+import { isFirefliesMail } from '../lib/fireflies.js'
 import { isGeminiMail, parseGeminiMail } from '../lib/gemini.js'
 import { navigate } from '../router.js'
 import { Empty, LinkText } from './common.js'
@@ -54,23 +56,46 @@ function shortLink(url) {
 }
 const times = (n) => (n === 1 ? t('einmal') : `${n}×`)
 
+// Mails von Gemini oder Fireflies als Meeting übernehmen (Postfach und Mails bei Kontakten)
+export function MeetingImport({ mail }) {
+  if (isGeminiMail(mail)) return html`<${GeminiImport} mail=${mail} />`
+  if (isFirefliesMail(mail)) return html`<${FirefliesImport} mail=${mail} />`
+  return null
+}
+
 // Notizen von Gemini: „Als Meeting übernehmen“ (41_meeting_gemini.sql). Nur in eigenen Postfächern,
 // nur wenn der Text geladen ist und eine Zusammenfassung enthält. Schon übernommen: Link zum Meeting.
+// Mit „Gemini-Transkripte lesen“ am Postfach kommt das Transkript mit (50_meeting_transkript.sql).
 export function GeminiImport({ mail }) {
   const [busy, setBusy] = useState(false)
+  useEffect(() => {
+    if (!state.transcriptSources.loaded) loadTranscriptSources()
+  }, [])
   if (!isGeminiMail(mail) || !isOwnMailbox(mail.mailbox) || !state.full.emails.has(mail.id)) return null
   const done = geminiMeetingOf(mail)
+  const fetchLater = async () => {
+    setBusy(true)
+    const res = await fetchTranscriptFor(done, mail)
+    setBusy(false)
+    if (res.error) return toast(res.error, { error: true })
+    if (res.transkript) return toast(t('Transkript geholt.'), { action: { label: t('Öffnen'), run: () => navigate('/meetings/' + done.id) } })
+    hintToast('', res.hinweis || 'kein-transkript')
+  }
   if (done)
     return html`<div class="gemini-box">
       <${Icon} name="check" size=${16} />
-      <span>${t('Als Meeting übernommen.')}</span>
+      <span>${t('Als Meeting übernommen.')}${done.transkript_laenge ? ' ' + t('Mit Transkript.') : ''}</span>
       <a class="link-btn" href=${'#/meetings/' + done.id}>${t('Meeting öffnen')}</a>
+      ${!done.transkript_laenge && html`<button type="button" class="btn btn-small" disabled=${busy} onClick=${fetchLater}>${busy ? t('Wird geholt …') : t('Transkript holen')}</button>`}
     </div>`
   if (!parseGeminiMail(mail)) return null
+  const withTranscript = geminiRightFor(mail.mailbox)
   const run = async () => {
     const ok = await confirmDialog({
       title: t('Als Meeting übernehmen?'),
-      text: t('Zusammenfassung und nächste Schritte von Gemini werden ein Meeting im CRM. Es ist erst einmal privat: Du und die Teilnehmer aus dem Team sehen es. Für alle freigeben kannst du es am Meeting. Die Mail selbst bleibt privat.'),
+      text: withTranscript
+        ? t('Zusammenfassung, nächste Schritte und das komplette Transkript aus dem Google-Dokument von Gemini werden ein Meeting im CRM. Es ist erst einmal privat: Nur du und die Teilnehmer aus dem Team sehen es mit dem Transkript. Für alle freigeben kannst du es am Meeting. Die Mail selbst bleibt privat.')
+        : t('Zusammenfassung und nächste Schritte von Gemini werden ein Meeting im CRM. Es ist erst einmal privat: Nur du und die Teilnehmer aus dem Team sehen es. Für alle freigeben kannst du es am Meeting. Die Mail selbst bleibt privat. Das Transkript kommt nur mit, wenn du „Gemini-Transkripte lesen“ in den Einstellungen erlaubst. Du kannst es auch am Meeting einfügen.'),
       confirmLabel: t('Übernehmen'),
     })
     if (!ok) return
@@ -78,7 +103,10 @@ export function GeminiImport({ mail }) {
     const res = await importGeminiMeeting(mail)
     setBusy(false)
     if (res.error) return toast(res.error, { error: true })
-    toast(res.event ? t('Meeting angelegt, mit Zeit und Teilnehmern aus dem Termin.') : t('Meeting angelegt.'), {
+    const first = res.event ? t('Meeting angelegt, mit Zeit und Teilnehmern aus dem Termin.') : t('Meeting angelegt.')
+    if (res.fehler) return toast(first + ' ' + t('Das Transkript ließ sich nicht holen: {err}', { err: res.fehler }), { duration: 9000 })
+    if (res.hinweis) return hintToast(first, res.hinweis)
+    toast(res.transkript ? first + ' ' + t('Mit Transkript.') : first, {
       action: { label: t('Öffnen'), run: () => navigate('/meetings/' + res.meeting.id) },
     })
   }
@@ -159,7 +187,7 @@ function EmailRow({ mail }) {
                 ${showQuoted ? t('Zitierten Verlauf ausblenden') : t('Zitierten Verlauf anzeigen')}
               </button>
               ${showQuoted && html`<div class="prose quoted"><${LinkText} text=${parts.quoted} /></div>`}`}`}
-      <${GeminiImport} mail=${mail} />
+      <${MeetingImport} mail=${mail} />
       <${MailAttachments} mail=${mail} />
       <${SpurBox} mail=${mail} />
       <div class="mail-foot">

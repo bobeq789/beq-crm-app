@@ -1,7 +1,8 @@
 // Demo-Modus: Daten liegen nur in diesem Browser (localStorage). Gleiche Schnittstelle wie supabase.js.
 // Mit ?demo&gast sieht man die App so, wie ein Gast sie sieht.
 import { local, matches, uid } from '../lib/util.js'
-import { buildSeed, seedPins, seedIntern, seedMeetingVisibility, DEMO_ME, DEMO_GUEST, DEMO_TEAM } from './seed.js'
+import { buildSeed, seedPins, seedIntern, seedMeetingVisibility, seedTranscripts, DEMO_FIREFLIES, DEMO_DOCS, DEMO_ME, DEMO_GUEST, DEMO_TEAM } from './seed.js'
+import { firefliesId, parseFirefliesMail, formatSentences } from '../lib/fireflies.js'
 import {
   prepareInsert,
   prepareUpdate,
@@ -44,6 +45,8 @@ import {
   canSeeMeeting,
   meetingVisibilityClean,
   memberView,
+  meetingTranscriptClean,
+  withoutTranscript,
 } from './rules.js'
 import * as chat from './chat_rules.js'
 // „tr“ statt „t“, weil hier lokale Variablen „t“ heißen (Teammitglied, Zeitgeber)
@@ -87,6 +90,11 @@ export function createDemoApi({ asGuest = false, asMember = null } = {}) {
   // Meetings privat oder für alle (49_meeting_sichtbar.sql) gab es in älteren Demo-Ständen noch nicht
   if (db.meetings.length && db.meetings.every((m) => !('privat' in m))) {
     seedMeetingVisibility(db)
+    local.set(KEY, db)
+  }
+  // Transkripte (50_meeting_transkript.sql) gab es in älteren Demo-Ständen noch nicht
+  if (!Array.isArray(db.fireflies_demo) || !db.emails.some((m) => m.provider_id === 'demo-fireflies')) {
+    seedTranscripts(db)
     local.set(KEY, db)
   }
   const me = asGuest ? DEMO_GUEST : demoMember(asMember) || DEMO_ME
@@ -325,7 +333,90 @@ export function createDemoApi({ asGuest = false, asMember = null } = {}) {
     async fetchRow(table, id) {
       const row = find(table, id)
       if (row && table === 'meetings' && !canSeeMeeting(row, me)) return null
+      if (row && table === 'meetings') return clone(withoutTranscript(row))
       return row ? clone(row) : null
+    },
+
+    // ---------- Transkripte wie 50_meeting_transkript.sql und „meeting-import“ ----------
+    async fetchTranscript(id) {
+      const m = find('meetings', id)
+      if (!m || asGuest || !canSeeMeeting(m, me)) return null
+      return m.transkript || ''
+    },
+    // Der Schlüssel selbst wird in der Demo gar nicht gespeichert, nur dass einer da ist
+    async firefliesConnected() {
+      return !asGuest && db.fireflies_demo.some((r) => r.email === me)
+    },
+    async setFirefliesKey(key) {
+      if (asGuest) throw dbError('42501', 'Fireflies verbinden können nur Teammitglieder.')
+      const k = String(key || '').trim()
+      if (!/^[A-Za-z0-9._-]+$/.test(k) || k.length < 16 || k.length > 512) {
+        throw dbError('22023', 'Das sieht nicht nach einem Fireflies-API-Schlüssel aus. Bitte den Schlüssel aus Fireflies vollständig einfügen.')
+      }
+      // Ein Schlüssel, der mit „falsch“ beginnt, spielt einen abgelehnten Schlüssel nach
+      db.fireflies_demo = [...db.fireflies_demo.filter((r) => r.email !== me), { email: me, gesetzt_at: new Date().toISOString(), ungueltig: /^falsch/i.test(k) }]
+      save()
+    },
+    async removeFirefliesKey() {
+      if (asGuest) throw dbError('42501', 'Fireflies verbinden können nur Teammitglieder.')
+      db.fireflies_demo = db.fireflies_demo.filter((r) => r.email !== me)
+      save()
+    },
+    async mailboxRights() {
+      if (asGuest) return []
+      return db.mailboxes
+        .filter((b) => b.owner === me && b.status === 'aktiv')
+        .map((b) => ({ mailbox_id: b.id, address: b.address, gemini: db.postfach_rechte_demo.includes(b.address) }))
+    },
+    async geminiOff(address) {
+      const box = db.mailboxes.find((b) => b.address === address && b.owner === me)
+      if (asGuest || !box) throw dbError('42501', 'Das geht nur an deinem eigenen Postfach.')
+      db.postfach_rechte_demo = db.postfach_rechte_demo.filter((a) => a !== address)
+      save()
+    },
+    // Wie die Edge Function: nur Mails aus eigenen aktiven Postfächern, Daten erfunden (seed.js)
+    async meetingImport(action, emailId) {
+      if (asGuest) throw dbError('meldung', tr('Das dürfen nur Teammitglieder mit zweitem Faktor.'))
+      const mail = db.emails.find((m) => m.id === emailId)
+      const own = db.mailboxes.filter((b) => b.owner === me && b.status === 'aktiv').map((b) => b.address)
+      if (!mail || ![mail.mailbox, ...(mail.mailboxes || [])].some((a) => own.includes(a))) {
+        throw dbError('meldung', tr('Meetings übernimmst du nur aus Mails deiner eigenen, verbundenen Postfächer.'))
+      }
+      const empty = { titel: null, datum: null, dauer_min: null, teilnehmer: [], zusammenfassung: null, action_items: null, transkript: null, gekuerzt: false, hinweis: null }
+      if (action === 'fireflies') {
+        const link = firefliesId(mail.body)
+        if (!link) return { ...empty, quelle: 'fireflies', external_id: null, hinweis: 'kein-link' }
+        const parsed = parseFirefliesMail(mail) || {}
+        const out = { ...empty, quelle: 'fireflies', external_id: 'fireflies:' + link.id, titel: parsed.title || link.title, datum: mail.sent_at, zusammenfassung: parsed.summary, action_items: parsed.actionItems }
+        const key = db.fireflies_demo.find((r) => r.email === me)
+        if (!key) return { ...out, hinweis: 'kein-schluessel' }
+        if (key.ungueltig) return { ...out, hinweis: 'schluessel-ungueltig' }
+        const ff = DEMO_FIREFLIES[link.id]
+        if (!ff) return { ...out, hinweis: 'nicht-gefunden' }
+        const start = new Date(new Date(mail.sent_at).getTime() - (ff.duration + 15) * 60000).toISOString()
+        return {
+          ...out,
+          titel: ff.title,
+          datum: start,
+          dauer_min: ff.duration,
+          teilnehmer: ff.participants,
+          zusammenfassung: ff.overview,
+          action_items: ff.actionItems,
+          transkript: formatSentences(ff.sentences.map(([speaker_name, start_time, text]) => ({ speaker_name, start_time, text }))),
+        }
+      }
+      if (action === 'gemini') {
+        const out = { ...empty, quelle: 'gemini', external_id: 'gemini:' + (mail.message_id || mail.id) }
+        const id = (String(mail.body || '').match(/docs\.google\.com\/document\/d\/([A-Za-z0-9_-]{20,128})/) || [])[1]
+        if (!id) return { ...out, hinweis: 'kein-link' }
+        if (!db.postfach_rechte_demo.some((a) => [mail.mailbox, ...(mail.mailboxes || [])].includes(a) && own.includes(a))) return { ...out, hinweis: 'kein-recht' }
+        const doc = DEMO_DOCS[id]
+        if (!doc) return { ...out, hinweis: 'dokument-fehlt' }
+        const tab = doc.tabs.find(([name]) => /^(transkript|transcript)$/i.test(name))
+        if (!tab) return { ...out, hinweis: 'kein-transkript' }
+        return { ...out, titel: doc.title, transkript: tab[1] }
+      }
+      throw dbError('meldung', tr('Unbekannte Aktion.'))
     },
 
     // Meetings, deren Zusammenfassung den Suchtext enthält
@@ -351,6 +442,7 @@ export function createDemoApi({ asGuest = false, asMember = null } = {}) {
       checkSales(table, r)
       // Private Meetings (49_meeting_sichtbar.sql): nur wer sie sieht, schreibt Notizen und Teilnehmer dazu
       if (table === 'meetings') meetingVisibilityClean(db, r, null, me)
+      if (table === 'meetings') meetingTranscriptClean(r, null)
       if ((table === 'notes' || table === 'meeting_persons') && r.meeting_id && !canSeeMeeting(find('meetings', r.meeting_id), me)) throw notAllowed()
       if (table === 'cards') checkHolders(r)
       if (table === 'unteraufgaben') {
@@ -378,7 +470,7 @@ export function createDemoApi({ asGuest = false, asMember = null } = {}) {
         if (!asGuest) db.card_shares.push(...mentionSharesFor(db, r).map((s) => ({ ...s, created_by: me })))
       }
       save()
-      return clone(r)
+      return clone(table === 'meetings' ? withoutTranscript(r) : r)
     },
 
     async update(table, id, patch) {
@@ -404,6 +496,7 @@ export function createDemoApi({ asGuest = false, asMember = null } = {}) {
       if (table === 'notes' && old.meeting_id && !canSeeMeeting(find('meetings', old.meeting_id), me)) throw dbError('PGRST116', 'not found')
       const r = prepareUpdate(table, old, patch, me)
       if (table === 'meetings') meetingVisibilityClean(db, r, old, me)
+      if (table === 'meetings') meetingTranscriptClean(r, old)
       if (table === 'cards') checkHolders(r, old)
       if (table === 'unteraufgaben') checkSubtask(r, old)
       checkSales(table, old)
@@ -429,7 +522,7 @@ export function createDemoApi({ asGuest = false, asMember = null } = {}) {
       const share = table === 'cards' && !asGuest && autoShareFor(db, old, r)
       if (share) db.card_shares.push(share)
       save()
-      return clone(r)
+      return clone(table === 'meetings' ? withoutTranscript(r) : r)
     },
 
     // Aufgaben einer Spalte zählen, auch archivierte (B3)
@@ -675,8 +768,16 @@ export function createDemoApi({ asGuest = false, asMember = null } = {}) {
 
     // Postfach verbinden: Google gibt es in der Demo nicht. Die Demo legt ein erfundenes
     // Postfach an und springt zurück wie nach der Zustimmung bei Google.
-    async connectMailbox() {
+    async connectMailbox(opts = {}) {
       if (asGuest) throw dbError('meldung', tr('Postfächer verbinden dürfen nur Teammitglieder.'))
+      // „Gemini-Transkripte lesen“ (50_meeting_transkript.sql): Recht dazu wie nach der Zustimmung bei Google
+      if (opts.gemini) {
+        const box = db.mailboxes.find((b) => b.address === opts.address && b.owner === me && b.status === 'aktiv')
+        if (!box) throw dbError('meldung', tr('Das geht nur an deinem eigenen Postfach.'))
+        db.postfach_rechte_demo = [...db.postfach_rechte_demo.filter((a) => a !== box.address), box.address]
+        save()
+        return `${location.pathname}${location.search}#/einstellungen?postfach=ok&adresse=${encodeURIComponent(box.address)}&gemini=1`
+      }
       const taken = new Set(db.mailboxes.filter((b) => b.status !== 'getrennt').map((b) => b.address))
       let n = 2
       while (taken.has(`postfach${n}@example.com`)) n++

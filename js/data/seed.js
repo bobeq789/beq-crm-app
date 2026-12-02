@@ -698,6 +698,7 @@ export function buildSeed() {
   db.intern_eintraege = intern.rows
   db.intern_dateien = intern.files
   seedMeetingVisibility(db)
+  seedTranscripts(db)
   return db
 }
 
@@ -1035,4 +1036,121 @@ export function seedIntern() {
   )
   add({ titel: 'IT-Hilfe', beschreibung: 'Ticket für Laptop, Zugänge und Drucker.', url: 'https://hilfe.example.com/ticket', bereich: 'Tools', stichworte: ['it', 'ticket', 'support'], tage: 20 })
   return { rows, files }
+}
+
+// ------------------------------------------------------------
+// Transkripte (50_meeting_transkript.sql), alles erfunden
+// ------------------------------------------------------------
+// Ein Meeting hat schon ein eingefügtes Transkript, in Annas Postfach liegt eine Mail von Fireflies
+// mit Link auf ein Meeting, die Mail von Gemini bekommt einen Link auf ihr Dokument. Was Fireflies
+// und Google dazu liefern würden, steht in DEMO_FIREFLIES und DEMO_DOCS (liest nur demo.js).
+export const DEMO_FIREFLIES_ID = 'DEMOFF0000NORDLICHT0001'
+export const DEMO_DOC_ID = '1DemoGeminiAuentalNotizen0000000'
+export const DEMO_FIREFLIES = {
+  [DEMO_FIREFLIES_ID]: {
+    title: 'Pilot-Abstimmung Nordlicht',
+    duration: 34,
+    participants: [A, 'petra.lindner@example.com', J],
+    sentences: [
+      ['Anna Berger', 4, 'Hallo Petra, schön, dass es heute klappt.'],
+      ['Petra Lindner', 9, 'Hallo zusammen. Ich habe die Grundrisse der beiden Filialen dabei.'],
+      ['Anna Berger', 17, 'Sehr gut. Wir würden mit der Filiale Hafenstraße anfangen.'],
+      ['Jonas Keller', 41, 'Für die Montage brauchen wir einen Vormittag, am besten vor der Öffnung.'],
+      ['Petra Lindner', 58, 'Das lässt sich einrichten. Die Haustechnik ist informiert.'],
+      ['Petra Lindner', 66, 'Wie lange läuft der Pilot?'],
+      ['Anna Berger', 72, 'Acht Wochen, danach schauen wir gemeinsam auf die Zahlen.'],
+      ['Jonas Keller', 118, 'Ich schicke bis Freitag das angepasste Angebot.'],
+      ['Petra Lindner', 131, 'Prima, dann stimme ich den Termin intern ab.'],
+    ],
+    overview: 'Start des Piloten in der Filiale Hafenstraße. Montage an einem Vormittag vor der Öffnung, Laufzeit acht Wochen mit gemeinsamer Auswertung.',
+    actionItems: 'Jonas Keller: angepasstes Angebot bis Freitag schicken\nPetra Lindner: Montagetermin intern abstimmen',
+  },
+}
+export const DEMO_DOCS = {
+  [DEMO_DOC_ID]: {
+    title: 'Pilotplanung Klinikverbund Auental, Notizen von Gemini',
+    tabs: [
+      ['Notizen', 'Zusammenfassung\nAnna Berger, Jonas Keller und das Team des Klinikverbunds planten den Pilot auf Station 3.'],
+      [
+        'Transkript',
+        [
+          '00:00:00',
+          '',
+          'Anna Berger: Guten Morgen zusammen, danke für die Zeit.',
+          'Dr. Sabine Wolf: Guten Morgen. Wir haben Station 3 für den Pilot vorgesehen.',
+          'Jonas Keller: Die Montagepunkte haben wir nach dem Grundriss geplant, sechs Sensoren pro Flur.',
+          '',
+          '00:05:00',
+          '',
+          'Dr. Sabine Wolf: Beim Datenschutz brauchen wir vor dem Start eine Freigabe.',
+          'Anna Berger: Die Unterlagen schicke ich Ihnen diese Woche.',
+          'Jonas Keller: Dann können wir Mitte Januar starten.',
+        ].join('\n'),
+      ],
+    ],
+  },
+}
+
+const FIREFLIES_MAIL_BODY = [
+  'Hi Anna,',
+  '',
+  'your meeting recap is ready.',
+  '',
+  'Overview',
+  'Start des Piloten in der Filiale Hafenstraße. Montage an einem Vormittag vor der Öffnung.',
+  '',
+  'Action Items',
+  'Jonas Keller: angepasstes Angebot bis Freitag schicken',
+  'Petra Lindner: Montagetermin intern abstimmen',
+  '',
+  `View full meeting <https://app.fireflies.ai/view/Pilot-Abstimmung-Nordlicht::${DEMO_FIREFLIES_ID}>`,
+  '',
+  'You are receiving this email because you use Fireflies.ai (Demo).',
+].join('\n')
+
+const MANUAL_TRANSCRIPT = [
+  '[00:00:12] Anna Berger: Für die Fachmesse brauchen wir bis Ende des Monats das Budget.',
+  '[00:00:31] Katrin Roth: Die Agentur schlägt einen offenen Stand mit Demo-Ecke vor, etwa 24 Quadratmeter.',
+  '[00:01:05] Jonas Keller: Dann buche ich den Stand, sobald das Budget steht.',
+  '[00:01:40] Katrin Roth: Den Standentwurf schicke ich nächste Woche.',
+].join('\n')
+
+// Auch für ältere Demo-Stände (demo.js ruft es beim Laden nach, wenn die Mail von Fireflies fehlt)
+export function seedTranscripts(db) {
+  const messe = db.meetings.find((m) => m.title === 'Planung Fachmesse')
+  if (messe && !messe.transkript) {
+    Object.assign(messe, { transkript: MANUAL_TRANSCRIPT, transkript_quelle: 'manuell', transkript_laenge: MANUAL_TRANSCRIPT.length, transkript_at: messe.held_at })
+  }
+  db.meetings.forEach((m) => {
+    if (!('transkript_laenge' in m)) Object.assign(m, { transkript: null, transkript_quelle: null, transkript_at: null, transkript_laenge: 0 })
+  })
+  const gemini = db.emails.find((m) => m.provider_id === 'demo-gemini')
+  if (gemini && !gemini.body.includes('docs.google.com')) {
+    gemini.body = gemini.body.replace('Besprechungsnotizen öffnen', `Besprechungsnotizen öffnen <https://docs.google.com/document/d/${DEMO_DOC_ID}/edit?usp=meet_tnfm>`)
+  }
+  if (!db.emails.some((m) => m.provider_id === 'demo-fireflies')) {
+    db.emails.push({
+      id: uid(),
+      message_id: '<demo-fireflies@example.com>',
+      thread_id: 'tf1',
+      mailbox: A,
+      provider_id: 'demo-fireflies',
+      direction: 'in',
+      from_email: 'fred@fireflies.ai',
+      from_name: 'Fireflies.ai Notetaker',
+      to_emails: [A],
+      cc_emails: [],
+      subject: 'Your meeting recap - Pilot-Abstimmung Nordlicht',
+      sent_at: daysAgo(0, 8, 40),
+      body: FIREFLIES_MAIL_BODY,
+      attachments: [],
+      attachment_list: [],
+      snippet: 'Overview Start des Piloten in der Filiale Hafenstraße. Montage an einem Vormittag vor der Öffnung.',
+      labels: ['INBOX'],
+      mailboxes: [A],
+      created_at: daysAgo(0, 8, 41),
+    })
+  }
+  if (!Array.isArray(db.fireflies_demo)) db.fireflies_demo = []
+  if (!Array.isArray(db.postfach_rechte_demo)) db.postfach_rechte_demo = []
 }

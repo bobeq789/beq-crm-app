@@ -30,9 +30,13 @@ function readLinkInfo() {
 
 // Lange Texte lädt die App erst beim Öffnen. Diese Spalten kommen beim Start ohne sie.
 const LIST_COLUMNS = {
-  meetings: 'id,title,held_at,duration_min,project_id,action_items,extra_names,source,external_id,created_by,created_at,updated_at,privat,teilnehmer_team',
+  meetings: 'id,title,held_at,duration_min,project_id,action_items,extra_names,source,external_id,created_by,created_at,updated_at,privat,teilnehmer_team,transkript_quelle,transkript_at,transkript_laenge',
   emails: 'id,message_id,thread_id,mailbox,provider_id,direction,from_email,from_name,to_emails,cc_emails,subject,sent_at,attachments,created_at,snippet,labels,attachment_list,mailboxes',
 }
+// Ein Meeting ganz, aber ohne Transkript (das kann bis 2 Millionen Zeichen haben und kommt erst beim
+// Aufklappen über fetchTranscript(), 50_meeting_transkript.sql)
+const MEETING_FULL = LIST_COLUMNS.meetings + ',summary'
+const rowColumns = (table) => (table === 'meetings' ? MEETING_FULL : '*')
 // Diese Tabellen sieht ein Gast ohnehin nicht, also gar nicht erst fragen
 const TEAM_ONLY = new Set(['meetings', 'meeting_persons', 'events', 'event_persons', 'emails', 'email_persons'])
 
@@ -264,7 +268,45 @@ export async function createSupabaseApi(config) {
       check(await client.from('deal_angeheftet').delete().eq('card_id', cardId))
     },
     async fetchRow(table, id) {
-      return check(await client.from(table).select('*').eq('id', id).maybeSingle())
+      return check(await client.from(table).select(rowColumns(table)).eq('id', id).maybeSingle())
+    },
+    // ---------- Transkripte (50_meeting_transkript.sql, Edge Function „meeting-import“) ----------
+    // Transkript eines Meetings ('' wenn keins). Die Zugriffsregel von meetings gilt.
+    async fetchTranscript(id) {
+      const row = check(await client.from('meetings').select('transkript').eq('id', id).maybeSingle())
+      return row ? row.transkript || '' : null
+    },
+    // Fireflies verbunden? Nur ja oder nein, der Schlüssel kommt nie zurück. null: SQL fehlt noch.
+    async firefliesConnected() {
+      try {
+        return !!check(await client.rpc('fireflies_verbunden'))
+      } catch {
+        return null
+      }
+    },
+    async setFirefliesKey(key) {
+      check(await client.rpc('fireflies_schluessel_setzen', { p_schluessel: key }))
+    },
+    async removeFirefliesKey() {
+      check(await client.rpc('fireflies_schluessel_entfernen'))
+    },
+    // Eigene aktive Postfächer mit „Gemini-Transkripte lesen“ ja oder nein
+    async mailboxRights() {
+      try {
+        return check(await client.rpc('postfach_rechte')) || []
+      } catch {
+        return null
+      }
+    },
+    async geminiOff(address) {
+      check(await client.rpc('postfach_gemini_aus', { p_address: address }))
+    },
+    // Meeting-Daten aus Fireflies oder Gemini zu einer eigenen Mail (gespeichert wird in der App)
+    async meetingImport(action, emailId) {
+      const res = await callFunction('meeting-import', { action, email_id: emailId })
+      const body = await res.json().catch(() => ({}))
+      if (!res.ok) throw functionError(res, body)
+      return body
     },
     async searchMeetingSummaries(q) {
       const pattern = '%' + q.replace(/[%_\\]/g, (c) => '\\' + c) + '%'
@@ -614,7 +656,8 @@ export async function createSupabaseApi(config) {
         res = await fetch(config.supabaseUrl + '/functions/v1/google-verbinden', {
           method: 'POST',
           headers: { Authorization: 'Bearer ' + data.session.access_token, apikey: config.supabaseKey, 'Content-Type': 'application/json' },
-          body: JSON.stringify({ action: 'start', login_hint: opts.loginHint || undefined }),
+          // gemini: zusätzliches Recht „Gemini-Transkripte lesen“ für ein eigenes Postfach (50_meeting_transkript.sql)
+          body: JSON.stringify(opts.gemini ? { action: 'start', gemini: true, adresse: opts.address } : { action: 'start', login_hint: opts.loginHint || undefined }),
         })
       } catch {
         throw new Error('Failed to fetch')
@@ -693,10 +736,10 @@ export async function createSupabaseApi(config) {
       return check(await client.from('card_shares').select('*').eq('card_id', cardId))
     },
     async insert(table, row) {
-      return check(await client.from(table).insert(row).select().single())
+      return check(await client.from(table).insert(row).select(rowColumns(table)).single())
     },
     async update(table, id, patch) {
-      return check(await client.from(table).update(patch).eq('id', id).select().single())
+      return check(await client.from(table).update(patch).eq('id', id).select(rowColumns(table)).single())
     },
     async remove(table, id) {
       check(await client.from(table).delete().eq('id', id))

@@ -7,7 +7,8 @@ import { html, useEffect } from '../lib/preact.js'
 import { Icon } from '../lib/icons.js'
 import { fmtRelative, norm } from '../lib/util.js'
 import { useRoute } from '../router.js'
-import { state, isSuperAdmin, myEmail, memberName, update, toast, confirmDialog, connectMailbox, disconnectMailbox, mailboxDataCounts, syncNow, loadMailboxCalendars, toggleMailboxCalendar, promptDialog, addCalendarSub, changeCalendarSub, removeCalendarSub } from '../store.js'
+import { state, isSuperAdmin, myEmail, memberName, update, toast, confirmDialog, connectMailbox, disconnectMailbox, mailboxDataCounts, syncNow, loadMailboxCalendars, toggleMailboxCalendar, promptDialog, addCalendarSub, changeCalendarSub, removeCalendarSub, loadTranscriptSources } from '../store.js'
+import { GeminiSwitch, FirefliesPanel } from './transcripts.js'
 import { useState } from '../lib/preact.js'
 import { Tile, Field } from './common.js'
 import { t } from '../i18n.js'
@@ -21,11 +22,15 @@ const FAILURES = {
   adresse: () => t('Google hat keine bestätigte E-Mail-Adresse geschickt. Bitte mit einem beQ-Konto anmelden.'),
   'keine-rechte': (a) => t('Für {box} wurden weder Mails noch Kalender freigegeben. Bitte noch einmal verbinden und alle Häkchen setzen.', { box: a || t('dieses Postfach') }),
   speichern: () => t('Der Zugang ließ sich nicht speichern. Bitte gleich noch einmal versuchen.'),
+  'gemini-abgelehnt': (a) => t('Google hat das Recht für Dokumente bei {box} nicht erteilt. Gemini-Transkripte bleiben aus.', { box: a || t('diesem Postfach') }),
   'anderes-konto': (a) => t('Bei Google war {account} gewählt. Weitere Postfächer verbindest du hier mit „Postfach verbinden“.', { account: a || t('ein anderes Konto') }),
 }
 
 function resultText(params) {
   const address = params.get('adresse') || ''
+  if (params.get('postfach') === 'ok' && params.get('gemini') === '1') {
+    return { text: t('Gemini-Transkripte für {box} sind erlaubt. Beim Übernehmen einer Mail von Gemini kommt das Transkript jetzt mit.', { box: address }), error: false }
+  }
   if (params.get('postfach') === 'ok') {
     const mail = params.get('mail') !== '0'
     const calendar = params.get('kalender') !== '0'
@@ -44,6 +49,8 @@ function useConnectResult() {
     if (!result) return
     const { text, error } = resultText(route.params)
     toast(text, { error, duration: 9000 })
+    // Neues Recht für Gemini-Transkripte gleich anzeigen (im Demo-Modus lädt die Seite nicht neu)
+    if (route.params.get('gemini') === '1') loadTranscriptSources()
     history.replaceState(null, '', location.pathname + location.search + '#/einstellungen')
     window.dispatchEvent(new HashChangeEvent('hashchange'))
   }, [result])
@@ -110,6 +117,7 @@ function MailboxRow({ box }) {
       ${mine && box.status === 'fehler' && html`<button type="button" class="btn btn-small" onClick=${connectMailbox}>${t('Neu verbinden')}</button>`}
       ${canManage && html`<button type="button" class="btn btn-small" onClick=${() => askDisconnect(box)}>${t('Trennen')}</button>`}
     </span>
+    ${mine && active && box.sync_mail && html`<${GeminiSwitch} box=${box} />`}
     ${mine && active && box.sync_calendar && html`<${MoreCalendars} box=${box} />`}
   </li>`
 }
@@ -171,6 +179,7 @@ export function MailboxTile() {
   useConnectResult()
   useEffect(() => {
     loadMailboxCalendars()
+    loadTranscriptSources()
   }, [])
   const me = norm(myEmail())
   // Fremde Postfächer sieht nur der Super-Admin (26_super_admin.sql, in Supabase regelt das die Datenbank)
@@ -304,4 +313,12 @@ export function CalendarSubTile() {
         </div>`}
     ${list.length >= 10 && html`<p class="muted small">${t('Du hast schon 10 Kalender abonniert, mehr geht nicht.')}</p>`}
   <//>`
+}
+
+// ------------------------------------------------------------
+// Fireflies (50_meeting_transkript.sql): eigener API-Schlüssel je Person. Inhalt in FirefliesPanel
+// (ui/transcripts.js), dasselbe öffnet die Seite Meetings als Dialog.
+// ------------------------------------------------------------
+export function FirefliesTile() {
+  return html`<${Tile} title="Fireflies"><${FirefliesPanel} /><//>`
 }
