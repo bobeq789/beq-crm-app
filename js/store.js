@@ -63,6 +63,8 @@ export const state = {
   // unbekannt oder SQL fehlt) und je eigenem Postfach „Gemini-Transkripte lesen“. Geladen von
   // loadTranscriptSources() auf der Seite Meetings und in den Einstellungen, nie für Gäste.
   transcriptSources: { loaded: false, fireflies: null, rights: [] },
+  // E-Mail bei neuen Deals (51_mail_hinweis.sql): null heißt noch nicht geladen oder SQL fehlt
+  mailNotice: null,
   // Chat (30_chat.sql, js/chat.js): available heißt, die SQL-Datei ist da. rooms aus
   // chat_uebersicht(), messages je Raum (alt nach neu), active ist der gerade offene Raum.
   // threads: Antworten je erster Nachricht, thread: gerade offener Verlauf, reactions: je Nachricht
@@ -179,6 +181,8 @@ export function errorText(err) {
   if (/Kalender-Link|abonnierte Kalender|Kalender abonnieren|Diesen Kalender gibt es nicht|Namen mit höchstens|Bitte einen Namen/i.test(msg)) return t(msg)
   // Meldungen aus 50_meeting_transkript.sql (Transkript, Fireflies-Schlüssel, Gemini-Recht)
   if (/Transkript ist zu lang|Transkript ändert Claude|Fireflies-API-Schlüssel|Fireflies verbinden können|Fireflies-Schlüssel|nur an deinem eigenen Postfach/i.test(msg)) return t(msg)
+  // Meldungen aus 51_mail_hinweis.sql (E-Mail bei neuen Deals)
+  if (/Es wartet keine Adresse|Der Code ist abgelaufen|Zu viele Codes|E-Mail-Adresse sieht nicht|nur für Teammitglieder im CRM/i.test(msg)) return t(msg)
   if (code === '42501' || /row-level security|permission denied/i.test(msg)) return t('Keine Berechtigung für diese Änderung.')
   if (code === '23503') return t('Das geht nicht, weil noch Einträge daran hängen.')
   if (code === '23505') return t('Diesen Eintrag gibt es schon.')
@@ -1371,6 +1375,37 @@ export async function loadTranscriptSources() {
   // Gerade verbunden (Fireflies oder Gemini an einem weiteren Postfach): Transkripte gleich nachholen
   const geminiCount = (list) => (list || []).filter((r) => r.gemini).length
   if (before.loaded && ((fireflies === true && before.fireflies !== true) || geminiCount(rights) > geminiCount(before.rights))) autoImportMeetings()
+}
+// ---------- E-Mail bei neuen Deals (51_mail_hinweis.sql, Edge Function „mail-hinweis“) ----------
+export async function loadMailNotice() {
+  if (isGuest() || !api.mailNoticeStatus) return
+  state.mailNotice = await api.mailNoticeStatus()
+  emit()
+}
+// Führt eine Änderung aus, lädt danach den Stand neu. Gibt true oder false zurück.
+async function mailNoticeRun(fn, done) {
+  try {
+    const out = await fn()
+    if (done) toast(done)
+    return out === undefined ? true : out
+  } catch (err) {
+    toast(errorText(err), { error: true })
+    return false
+  } finally {
+    await loadMailNotice()
+  }
+}
+export const switchMailNotice = (on) =>
+  mailNoticeRun(() => api.mailNoticeSwitch(on), on ? t('Du bekommst ab jetzt eine E-Mail, wenn dir jemand einen Deal gibt.') : t('Keine E-Mails mehr bei neuen Deals.'))
+export const mailNoticeOwnAddress = () => mailNoticeRun(() => api.mailNoticeOwn(), t('Die E-Mails gehen wieder an deine beQ-Adresse.'))
+export const discardMailNoticeAddress = () => mailNoticeRun(() => api.mailNoticeDiscard())
+export const sendMailNoticeCode = (address) =>
+  mailNoticeRun(() => api.mailNoticeSendCode(String(address || '').trim()), isDemo ? t('Im Demo-Modus geht keine Mail raus. Der Code ist 123456.') : t('Code ist unterwegs. Schau in das Postfach dieser Adresse.'))
+// true: bestätigt, false: Code falsch (Meldung kommt hier), null: Fehler
+export async function confirmMailNotice(code) {
+  const ok = await mailNoticeRun(() => api.mailNoticeConfirm(code))
+  if (ok === true) toast(t('Adresse bestätigt. Die E-Mails bei neuen Deals gehen ab jetzt dorthin.'))
+  return ok
 }
 export const geminiRightFor = (address) => (state.transcriptSources.rights || []).some((r) => r.gemini && norm(r.address) === norm(address))
 

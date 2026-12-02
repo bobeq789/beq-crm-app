@@ -56,12 +56,45 @@ const FF_HEADINGS = [
   ['actions', /^(action items|aufgaben|to-?dos|next steps|nächste schritte)\s*:?$/i],
   ['skip', /^(outline|notes|notizen|shorthand bullet|keywords|stichworte|transcript|transkript|topics|themen|meeting notes)\s*:?$/i],
 ]
-const FF_FOOTER = /^(view (the )?(full )?(meeting|transcript|notes)|open in fireflies|share (this )?(meeting|recap)|unsubscribe|abmelden|you('| a)re receiving|sie erhalten diese|powered by fireflies|fireflies\.ai, inc|manage (your )?(email|notification))/i
+const FF_FOOTER = /^(view (the )?(full |complete )?(meeting|transcript|notes|recap)|see more insights|supercharge your|get ai meeting assistant|how fireflies works|sign up (and|for)|meeting notes taken on behalf|open in fireflies|share (this )?(meeting|recap)|unsubscribe|abmelden|you('| a)re receiving|sie erhalten diese|powered by fireflies|fireflies\.ai, inc|manage (your )?(email|notification))/i
 
 function cleanText(lines) {
   return lines
     .join('\n')
     .replace(/[ \t]+\n/g, '\n')
+    .replace(/\n{3,}/g, '\n\n')
+    .trim()
+}
+
+// Mails, die nur als HTML gespeichert sind (Fireflies schickt manchmal keinen Textteil): in Zeilen
+// umwandeln, damit die Überschriften wie „Meeting Overview“ auf eigener Zeile stehen.
+const looksHtml = (s) => /^\s*<(!doctype|html|head|body|table|div)\b/i.test(s) || /<\/(html|body)\s*>/i.test(s)
+const ENTITIES = {
+  nbsp: ' ', amp: '&', lt: '<', gt: '>', quot: '"', apos: "'", bull: '•', hellip: '…', middot: '·', euro: '€', copy: '©',
+  auml: 'ä', ouml: 'ö', uuml: 'ü', Auml: 'Ä', Ouml: 'Ö', Uuml: 'Ü', szlig: 'ß', eacute: 'é', egrave: 'è',
+  ndash: '-', mdash: '-', lsquo: "'", rsquo: "'", sbquo: "'", ldquo: '"', rdquo: '"', bdquo: '"', laquo: '"', raquo: '"',
+}
+function entity(match, name) {
+  if (name[0] === '#') {
+    const code = name[1] === 'x' || name[1] === 'X' ? parseInt(name.slice(2), 16) : parseInt(name.slice(1), 10)
+    return Number.isFinite(code) && code > 0 && code < 0x110000 ? String.fromCodePoint(code) : match
+  }
+  const hit = ENTITIES[name] ?? ENTITIES[name.toLowerCase()]
+  return hit === undefined ? match : hit
+}
+export function htmlText(html) {
+  return String(html || '')
+    .replace(/<(style|script|head|title)\b[^>]*>[\s\S]*?<\/\1\s*>/gi, '')
+    .replace(/<!--[\s\S]*?-->/g, '')
+    .replace(/<li\b[^>]*>/gi, '\n• ')
+    .replace(/<(br|hr)\b[^>]*>/gi, '\n')
+    .replace(/<\/(p|div|tr|td|th|li|ul|ol|table|h[1-6]|section|blockquote)\s*>/gi, '\n')
+    .replace(/<[^>]+>/g, '')
+    .replace(/&(#x[0-9a-f]+|#\d+|[a-z]+);/gi, entity)
+    .replace(/\r\n?/g, '\n')
+    .split('\n')
+    .map((l) => l.replace(/[ \t\xa0]+/g, ' ').trim())
+    .join('\n')
     .replace(/\n{3,}/g, '\n\n')
     .trim()
 }
@@ -73,7 +106,8 @@ export function parseFirefliesMail(mail) {
   if (!link) return null
   const parts = { overview: [], actions: [], skip: [] }
   let current = null
-  for (const raw of String(mail.body || '').replace(/\r\n?/g, '\n').split('\n')) {
+  const body = String(mail.body || '')
+  for (const raw of (looksHtml(body) ? htmlText(body) : body).replace(/\r\n?/g, '\n').split('\n')) {
     const line = raw.trim().replace(/^[#*_]+\s*|\s*[*_]+$/g, '')
     const heading = FF_HEADINGS.find(([, re]) => re.test(line))
     if (heading) {

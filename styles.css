@@ -1558,6 +1558,9 @@ body.search-sheet-open .topbar { z-index: 70; }
 .push-status { margin: 4px 0 10px; font-weight: 500; }
 .push-status.on { color: var(--accent-text); }
 .push-prefs { margin-top: 16px; display: grid; gap: 14px; }
+.mail-notice-to { margin: 12px 0 0; overflow-wrap: anywhere; }
+.mail-notice-form { margin-top: 12px; display: grid; gap: 10px; }
+.mail-notice-form .settings-actions { margin-top: 0; }
 .push-kinds { border: 0; padding: 0; margin: 0; display: grid; gap: 6px; min-width: 0; }
 .push-kinds legend { font-size: 13px; font-weight: 500; color: var(--muted); margin-bottom: 6px; padding: 0; }
 .push-kinds .check-label { display: flex; justify-content: flex-start; gap: 10px; min-height: 40px; white-space: normal; overflow-wrap: anywhere; font-size: 15px; }

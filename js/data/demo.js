@@ -362,6 +362,45 @@ export function createDemoApi({ asGuest = false, asMember = null } = {}) {
       db.fireflies_demo = db.fireflies_demo.filter((r) => r.email !== me)
       save()
     },
+    // ---------- E-Mail bei neuen Deals wie 51_mail_hinweis.sql (Demo: Code ist immer 123456) ----------
+    async mailNoticeStatus() {
+      if (asGuest) return null
+      const h = (db.mail_hinweis_demo || {})[me] || {}
+      return { an: !!h.an, adresse: h.adresse || me, neu_adresse: h.neu_adresse || null }
+    },
+    async mailNoticeSwitch(on) {
+      if (asGuest) throw dbError('42501', 'Das geht nur für Teammitglieder im CRM.')
+      db.mail_hinweis_demo = { ...(db.mail_hinweis_demo || {}), [me]: { ...((db.mail_hinweis_demo || {})[me] || {}), an: !!on } }
+      save()
+    },
+    async mailNoticeOwn() {
+      if (asGuest) throw dbError('42501', 'Das geht nur für Teammitglieder im CRM.')
+      const h = (db.mail_hinweis_demo || {})[me] || {}
+      db.mail_hinweis_demo = { ...(db.mail_hinweis_demo || {}), [me]: { an: !!h.an } }
+      save()
+    },
+    async mailNoticeDiscard() {
+      const h = (db.mail_hinweis_demo || {})[me] || {}
+      db.mail_hinweis_demo = { ...(db.mail_hinweis_demo || {}), [me]: { an: !!h.an, adresse: h.adresse || null } }
+      save()
+    },
+    async mailNoticeConfirm(code) {
+      const h = (db.mail_hinweis_demo || {})[me] || {}
+      if (!h.neu_adresse) throw dbError('22023', 'Es wartet keine Adresse auf einen Code. Bitte die Adresse noch einmal eingeben.')
+      if (String(code || '').replace(/\D/g, '') !== '123456') return false
+      db.mail_hinweis_demo = { ...(db.mail_hinweis_demo || {}), [me]: { an: true, adresse: h.neu_adresse } }
+      save()
+      return true
+    },
+    async mailNoticeSendCode(address) {
+      if (asGuest) throw dbError('42501', 'Das geht nur für Teammitglieder im CRM.')
+      const a = String(address || '').trim().toLowerCase()
+      if (!/^[^@\s<>",;]+@[^@\s<>",;]+\.[a-z]{2,}$/.test(a)) throw dbError('22023', 'Diese E-Mail-Adresse sieht nicht richtig aus.')
+      const h = (db.mail_hinweis_demo || {})[me] || {}
+      db.mail_hinweis_demo = { ...(db.mail_hinweis_demo || {}), [me]: { ...h, neu_adresse: a } }
+      save()
+      return { gesendet: true }
+    },
     async mailboxRights() {
       if (asGuest) return []
       return db.mailboxes

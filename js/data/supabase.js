@@ -290,6 +290,36 @@ export async function createSupabaseApi(config) {
     async removeFirefliesKey() {
       check(await client.rpc('fireflies_schluessel_entfernen'))
     },
+    // ---------- E-Mail bei neuen Deals (51_mail_hinweis.sql, Edge Function „mail-hinweis“) ----------
+    // { an, adresse, neu_adresse } oder null, wenn die SQL-Datei noch fehlt
+    async mailNoticeStatus() {
+      try {
+        const rows = check(await client.rpc('mail_hinweis_status')) || []
+        return rows[0] || null
+      } catch {
+        return null
+      }
+    },
+    async mailNoticeSwitch(on) {
+      check(await client.rpc('mail_hinweis_schalten', { p_an: !!on }))
+    },
+    async mailNoticeOwn() {
+      check(await client.rpc('mail_hinweis_eigene'))
+    },
+    async mailNoticeDiscard() {
+      check(await client.rpc('mail_hinweis_verwerfen'))
+    },
+    // true, wenn der Code stimmt, sonst false (abgelaufen: Fehler mit Meldung)
+    async mailNoticeConfirm(code) {
+      return !!check(await client.rpc('mail_hinweis_bestaetigen', { p_code: code }))
+    },
+    // Code an eine andere Adresse schicken (der Dienst sendet über das Absender-Postfach)
+    async mailNoticeSendCode(address) {
+      const res = await callFunction('mail-hinweis', { action: 'code', adresse: address })
+      const body = await res.json().catch(() => ({}))
+      if (!res.ok) throw functionError(res, body)
+      return body
+    },
     // Eigene aktive Postfächer mit „Gemini-Transkripte lesen“ ja oder nein
     async mailboxRights() {
       try {

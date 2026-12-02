@@ -28,6 +28,12 @@ import {
   terminSatz,
   normalizeLink,
   myActiveMailboxes,
+  loadMailNotice,
+  switchMailNotice,
+  mailNoticeOwnAddress,
+  discardMailNoticeAddress,
+  sendMailNoticeCode,
+  confirmMailNotice,
   DEFAULT_TERMINSATZ,
 } from '../store.js'
 import { PageHead, Tile, Segmented, Field, Avatar } from './common.js'
@@ -392,6 +398,89 @@ function PushTile() {
   <//>`
 }
 
+// E-Mail bei neuen Deals (51_mail_hinweis.sql, Wunsch vom 02.12.2026): Schalter, Standard aus.
+// Ziel ist die eigene beQ-Adresse oder eine andere, die erst nach einem Code gilt (Dienst
+// „mail-hinweis“ schickt ihn über backoffice@beq.com). Gäste nicht.
+function MailNoticeTile() {
+  const s = state.mailNotice
+  const [busy, setBusy] = useState(false)
+  const [editing, setEditing] = useState(false)
+  const [address, setAddress] = useState('')
+  const [code, setCode] = useState('')
+  const [codeError, setCodeError] = useState('')
+  useEffect(() => {
+    loadMailNotice()
+  }, [])
+  if (!s) return null
+  const me = norm(myEmail())
+  const own = norm(s.adresse) === me
+  const waiting = s.neu_adresse
+  const run = async (fn) => {
+    setBusy(true)
+    const out = await fn()
+    setBusy(false)
+    return out
+  }
+  const sendCode = async (e) => {
+    e.preventDefault()
+    const a = address.trim().toLowerCase()
+    if (a === me) {
+      if (await run(mailNoticeOwnAddress)) setEditing(false)
+      return
+    }
+    if (await run(() => sendMailNoticeCode(a))) {
+      setEditing(false)
+      setCode('')
+      setCodeError('')
+    }
+  }
+  const confirm = async (e) => {
+    e.preventDefault()
+    setCodeError('')
+    const ok = await run(() => confirmMailNotice(code))
+    if (ok === false && state.mailNotice && state.mailNotice.neu_adresse) setCodeError(t('Der Code stimmt nicht. Bitte noch einmal prüfen.'))
+    if (ok === true) setCode('')
+  }
+  return html`<${Tile} title=${t('Mitteilungen per E-Mail')}>
+    <label class="check-label">
+      <input type="checkbox" checked=${s.an} disabled=${busy} onChange=${(e) => run(() => switchMailNotice(e.target.checked))} />
+      ${t('E-Mail, wenn dir jemand einen Deal gibt')}
+    </label>
+    <p class="muted small">${t('In der Mail stehen nur Titel, Pipeline, wer ihn dir gegeben hat und der Link ins CRM. Kontakte, Firmen und Beträge nie. Absender ist backoffice@beq.com.')}</p>
+    ${s.an &&
+    html`<p class="mail-notice-to">${t('Geht an:')} <strong>${s.adresse}</strong></p>
+      ${!waiting && !editing &&
+      html`<div class="settings-actions">
+        <button type="button" class="btn" disabled=${busy} onClick=${() => { setAddress(''); setEditing(true) }}>${t('Andere Adresse')}</button>
+        ${!own && html`<button type="button" class="btn" disabled=${busy} onClick=${() => run(mailNoticeOwnAddress)}>${t('Zurück zu meiner beQ-Adresse')}</button>`}
+      </div>`}`}
+    ${s.an && editing && !waiting &&
+    html`<form class="mail-notice-form" onSubmit=${sendCode}>
+      <${Field} label="Andere E-Mail-Adresse" htmlFor="mail-notice-address">
+        <input id="mail-notice-address" type="email" required autocomplete="email" maxlength="254" value=${address} placeholder=${t('name@beispiel.de')} onInput=${(e) => setAddress(e.target.value)} />
+      <//>
+      <p class="muted small">${t('An diese Adresse schicken wir einen Code. Erst wenn du ihn hier eingibst, gehen die Mails dorthin.')}</p>
+      <div class="settings-actions">
+        <button type="submit" class="btn btn-primary" disabled=${busy || !address.trim()}>${t('Code schicken')}</button>
+        <button type="button" class="btn" disabled=${busy} onClick=${() => setEditing(false)}>${t('Abbrechen')}</button>
+      </div>
+    </form>`}
+    ${waiting &&
+    html`<form class="mail-notice-form" onSubmit=${confirm}>
+      <p class="push-status" role="status">${t('Code an {adresse} geschickt. Er gilt 30 Minuten.', { adresse: waiting })}</p>
+      <${Field} label="Code aus der Mail" htmlFor="mail-notice-code">
+        <input id="mail-notice-code" inputmode="numeric" autocomplete="one-time-code" maxlength="7" required value=${code} placeholder="123456" onInput=${(e) => { setCode(e.target.value); setCodeError('') }} />
+      <//>
+      ${codeError && html`<p class="form-error" role="alert">${codeError}</p>`}
+      <div class="settings-actions">
+        <button type="submit" class="btn btn-primary" disabled=${busy || code.replace(/\D/g, '').length !== 6}>${t('Bestätigen')}</button>
+        <button type="button" class="btn" disabled=${busy} onClick=${() => run(() => sendMailNoticeCode(waiting))}>${t('Neuen Code schicken')}</button>
+        <button type="button" class="btn" disabled=${busy} onClick=${() => { setCodeError(''); run(discardMailNoticeAddress) }}>${t('Abbrechen')}</button>
+      </div>
+    </form>`}
+  <//>`
+}
+
 // Profilfoto (38_profilfotos.sql): Bild auswählen, die App schneidet quadratisch zu und
 // verkleinert auf 256 Pixel (ohne Zusatzdaten wie Aufnahmeort), dann hochladen. Gäste nicht.
 function ProfilePhotoTile() {
@@ -477,6 +566,7 @@ export function SettingsPage() {
     ${!isGuest() && html`<${ProfilePhotoTile} />`}
     <${InstallTile} />
     ${state.chat.available && html`<${PushTile} key=${state.prefsLoaded ? 'geladen' : 'leer'} />`}
+    ${!isGuest() && html`<${MailNoticeTile} />`}
     ${!isGuest() && html`<${MailboxTile} />`}
     ${!isGuest() && html`<${CalendarSubTile} />`}
     ${!isGuest() && html`<${FirefliesTile} />`}
