@@ -3,6 +3,7 @@
 import { html } from '../lib/preact.js'
 import { splitLinks, norm } from '../lib/util.js'
 import { state, myEmail, isGuest, getCard, guestSeesCard, memberName } from '../store.js'
+import { LinkPart } from './applink.js'
 
 const LETTER = /[\p{L}\p{N}]/u
 
@@ -94,7 +95,5 @@ export function NoteText({ text, mentions }) {
 }
 
 function linkParts(text) {
-  return splitLinks(text).map((p) =>
-    typeof p === 'string' ? p : html`<a href=${p.href} title=${p.title || p.href} target="_blank" rel="noopener noreferrer">${p.text}</a>`
-  )
+  return splitLinks(text).map(LinkPart)
 }

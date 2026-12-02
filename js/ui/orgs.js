@@ -129,7 +129,7 @@ export function OrgDetail({ id }) {
     <div class="detail-meta">
       ${o.industry && html`<span>${o.industry}</span>`}
       ${o.website && html`<a class="meta-item" href=${webHref(o.website)} target="_blank" rel="noopener noreferrer"><${Icon} name="globe" size=${16} /> ${webLabel(o.website)}</a>`}
-      ${o.address && html`<a class="meta-item" href=${mapsHref(o.address)} target="_blank" rel="noopener noreferrer"><${Icon} name="pin" size=${16} /> ${o.address}</a>`}
+      ${o.address && html`<a class="meta-item" href=${mapsHref(o.address)} target="_blank" rel="noopener noreferrer"><${Icon} name="place" size=${16} /> ${o.address}</a>`}
     </div>
     <div class="detail-labels">
       ${isGuest()

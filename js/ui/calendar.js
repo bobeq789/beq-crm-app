@@ -442,7 +442,7 @@ export function EventPanel({ id }) {
         html`<p class="muted small">${t('Aus einem abonnierten Kalender. Das CRM liest ihn nur, ändern kannst du den Termin dort, wo der Kalender herkommt.')}</p>`}
         ${ev.location &&
         html`<p class="event-where">
-          <${Icon} name="pin" size=${18} />
+          <${Icon} name="place" size=${18} />
           ${/^https?:\/\//.test(ev.location)
             ? html`<a href=${ev.location} target="_blank" rel="noopener noreferrer">${ev.location}</a>`
             : html`<a href=${mapsHref(ev.location)} target="_blank" rel="noopener noreferrer">${ev.location}</a>`}

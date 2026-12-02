@@ -791,7 +791,7 @@ function EditBox({ m, room, onDone }) {
 // ------------------------------------------------------------
 // Dialoge: Kanal anlegen oder bearbeiten, neue Nachricht, Personen
 // ------------------------------------------------------------
-function PersonChecks({ people, value, onChange, idPrefix }) {
+export function PersonChecks({ people, value, onChange, idPrefix }) {
   const set = new Set(value)
   const toggle = (email) => onChange(set.has(email) ? value.filter((e) => e !== email) : [...value, email])
   if (!people.length) return html`<p class="muted">${t('Niemand zur Auswahl.')}</p>`
@@ -808,7 +808,7 @@ function PersonChecks({ people, value, onChange, idPrefix }) {
   </ul>`
 }
 
-const teamPeople = () => activeMembers().filter((t) => norm(t.email) !== me()).map((t) => ({ email: norm(t.email), name: t.name, guest: false }))
+export const teamPeople = () => activeMembers().filter((t) => norm(t.email) !== me()).map((t) => ({ email: norm(t.email), name: t.name, guest: false }))
 const guestPeople = () => activeGuests().map((t) => ({ email: norm(t.email), name: t.name, guest: true }))
 
 function ChannelDialog({ d }) {

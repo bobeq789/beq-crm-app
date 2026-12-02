@@ -1839,3 +1839,15 @@ img.avatar-img { display: inline-block; object-fit: cover; padding: 0; backgroun
   .intern-desc { -webkit-line-clamp: 2; }
   .intern-image-edit .intern-thumb { width: 160px; }
 }
+
+/* Deal teilen (ui/share.js, ui/applink.js) */
+.share-dialog .share-title { margin: 0 0 14px; }
+.share-dialog .share-head { font-size: 14px; font-weight: 600; margin: 0 0 8px; color: var(--text); }
+.share-dialog .share-send { padding-bottom: 14px; margin-bottom: 14px; border-bottom: 1px solid var(--line); }
+.share-dialog .share-search { width: 100%; margin-bottom: 8px; }
+.share-dialog .share-send textarea { width: 100%; resize: vertical; }
+.share-dialog .share-link-actions { display: flex; gap: 8px; flex-wrap: wrap; }
+.share-dialog .share-url { width: 100%; margin-top: 10px; }
+.share-dialog .share-hint { font-size: 14px; margin: 14px 0 0; }
+.app-link.deal-link { font-weight: 500; }
+@media (max-width: 520px) { .share-btn-label { display: none; } }

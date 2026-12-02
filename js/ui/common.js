@@ -37,6 +37,7 @@ import {
   activeGuests,
 } from '../store.js'
 import { mentionPeople, parseMentions, NoteText } from './mentions.js'
+import { LinkPart } from './applink.js'
 import { openCard } from '../router.js'
 import { t, stageLabel } from '../i18n.js'
 
@@ -152,9 +153,7 @@ export function Labels({ labels }) {
 
 // Text mit anklickbaren Links und Zeilenumbrüchen, ohne HTML
 export function LinkText({ text }) {
-  return html`<span class="linktext">${splitLinks(text).map((p) =>
-    typeof p === 'string' ? p : html`<a href=${p.href} title=${p.title || p.href} target="_blank" rel="noopener noreferrer">${p.text}</a>`
-  )}</span>`
+  return html`<span class="linktext">${splitLinks(text).map(LinkPart)}</span>`
 }
 
 export function Segmented({ options, value, onChange, label }) {

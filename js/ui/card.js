@@ -38,6 +38,7 @@ import { Field, MultiSelect, PriorityPicker, ProjectSelect, EntityPicker, Notes,
 import { History } from './history.js'
 import { CardFiles } from './files.js'
 import { CardDeal } from './deal.js'
+import { openShare } from './share.js'
 import { ActivitySection } from './activities.js'
 import { openReply, openNewMail } from './postfach.js'
 import { wroteWhen } from './overview.js'
@@ -153,6 +154,9 @@ function PanelFrame({ card, project, children }) {
       <div class="panel-head">
         <div class="kicker">${project && html`<${Dot} color=${project.color} />`}${t('Deal')}${project ? ' · ' : ''}${project ? brandSafe(project.name) : ''}</div>
         <div class="panel-head-actions">
+          ${card && html`<button type="button" class="btn btn-small share-btn" title=${t('Deal an Kollegen schicken oder Link kopieren')} aria-label=${t('Teilen')} onClick=${() => openShare(card.id)}>
+            <${Icon} name="send" size=${16} /> <span class="share-btn-label">${t('Teilen')}</span>
+          </button>`}
           ${card && !isGuest() && html`<${PinButton} card=${card} />`}
           <button type="button" class="icon-btn" aria-label=${t('Schließen')} onClick=${closeCard}><${Icon} name="x" /></button>
         </div>
