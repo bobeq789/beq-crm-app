@@ -1793,14 +1793,29 @@ img.avatar-img { display: inline-block; object-fit: cover; padding: 0; backgroun
 @media (min-width: 760px) and (max-width: 1279px) { .header-intern-text { display: none; } .header-intern { padding: 0 8px; } }
 @media (max-width: 759px) { .header-intern { display: none; } }
 
-.intern-group .section-title:first-child { margin-top: 8px; }
-.intern-grid {
-  list-style: none; margin: 0 0 8px; padding: 0;
-  display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 16px;
+/* Bereiche nebeneinander, damit man nicht so weit scrollen muss (Wunsch vom 03.12.2026) */
+/* Spalten statt Raster: jeder Bereich rutscht direkt unter den vorigen, ohne Lücken */
+.intern-groups { column-width: 400px; column-gap: 24px; margin-top: 8px; }
+.intern-group { min-width: 0; break-inside: avoid; padding-bottom: 24px; }
+/* Überschrift als Balken in Navy wie die Gruppen der Pipeline-Auswahl */
+.intern-group-head {
+  display: flex; align-items: center; justify-content: space-between; gap: 8px;
+  margin: 0 0 10px; padding: 8px 12px; border-radius: 6px;
+  background: var(--navy); color: var(--white);
+  font-size: 13px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.06em;
 }
+.intern-group-name { overflow-wrap: anywhere; min-width: 0; }
+.intern-group-count {
+  flex: none; min-width: 24px; padding: 1px 8px; border-radius: 999px; text-align: center;
+  background: var(--green); color: var(--navy); font-size: 12px; letter-spacing: 0;
+}
+:root[data-theme="dark"] .intern-group-head { background: var(--navy-3); }
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) .intern-group-head { background: var(--navy-3); } }
+/* Einträge als kompakte Zeilen: Bild links klein, Text daneben */
+.intern-grid { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; }
 .intern-tile { position: relative; background: var(--surface); border-radius: var(--radius); box-shadow: var(--card-ring); min-width: 0; }
 .intern-open {
-  display: flex; flex-direction: column; width: 100%; height: 100%; padding: 0; border: 0; border-radius: var(--radius);
+  display: flex; flex-direction: row; align-items: stretch; width: 100%; height: 100%; padding: 0; border: 0; border-radius: var(--radius);
   background: transparent; color: var(--text); text-align: left; font: inherit; cursor: pointer; overflow: hidden;
 }
 .intern-open:hover { text-decoration: none; background: var(--hover); }
@@ -1809,14 +1824,17 @@ img.avatar-img { display: inline-block; object-fit: cover; padding: 0; backgroun
   aspect-ratio: 16 / 9; width: 100%; display: flex; align-items: center; justify-content: center;
   background: var(--border); color: var(--muted); overflow: hidden;
 }
+.intern-open .intern-thumb { width: 120px; flex: none; aspect-ratio: auto; min-height: 68px; }
+.intern-open .intern-thumb .icon { width: 28px; height: 28px; }
 .intern-thumb img { width: 100%; height: 100%; object-fit: cover; display: block; }
-.intern-body { display: flex; flex-direction: column; gap: 4px; padding: 12px 14px 14px; min-width: 0; }
+.intern-body { display: flex; flex-direction: column; gap: 2px; padding: 10px 14px 10px 12px; min-width: 0; flex: 1; }
+.intern-tile.can-edit .intern-body { padding-right: 52px; }
 .intern-title { font-weight: 700; overflow-wrap: anywhere; }
 .intern-desc {
   color: var(--muted); font-size: 14px; overflow-wrap: anywhere;
-  display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden;
+  display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden;
 }
-.intern-meta { display: flex; align-items: flex-start; gap: 6px; color: var(--muted); font-size: 13px; margin-top: 4px; }
+.intern-meta { display: flex; align-items: flex-start; gap: 6px; color: var(--muted); font-size: 13px; margin-top: 2px; }
 .intern-meta .icon { flex: none; margin-top: 2px; }
 .intern-meta-text { overflow-wrap: anywhere; min-width: 0; }
 .intern-edit { position: absolute; top: 8px; right: 8px; background: var(--raised); color: var(--text); border-radius: 999px; }
@@ -1832,14 +1850,11 @@ img.avatar-img { display: inline-block; object-fit: cover; padding: 0; backgroun
 .intern-image-edit .intern-thumb { width: 192px; border-radius: var(--radius-sm); }
 .intern-image-actions { display: flex; gap: 8px; flex-wrap: wrap; }
 .intern-delete { margin-right: auto; }
-/* Am Handy: Bild links klein, Text daneben, damit mehr Einträge auf den Schirm passen */
 @media (max-width: 599px) {
-  .intern-grid { grid-template-columns: minmax(0, 1fr); gap: 10px; }
-  .intern-open { flex-direction: row; align-items: stretch; }
-  .intern-open .intern-thumb { width: 112px; flex: none; aspect-ratio: auto; min-height: 63px; }
-  .intern-open .intern-thumb .icon { width: 28px; height: 28px; }
-  .intern-body { padding: 10px 52px 10px 12px; }
-  .intern-desc { -webkit-line-clamp: 2; }
+  .intern-group { padding-bottom: 20px; }
+  .intern-open .intern-thumb { width: 72px; min-height: 60px; }
+  .intern-open .intern-thumb .icon { width: 24px; height: 24px; }
+  .intern-body { padding: 10px 12px; }
   .intern-image-edit .intern-thumb { width: 160px; }
 }
 

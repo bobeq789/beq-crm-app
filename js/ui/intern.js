@@ -100,14 +100,17 @@ export function InternPage() {
     </div>`
   else if (!shown.length) body = html`<${Empty}>${t('Nichts gefunden. Probier ein anderes Wort oder „Alle Bereiche“.')}<//>`
   else
-    body = groups.map(
-      (g) => html`<section class="intern-group" key=${g.area}>
-        <h2 class="section-title">${g.area === NO_AREA ? t('Ohne Bereich') : g.area} <span class="count">${g.items.length}</span></h2>
-        <ul class="intern-grid">
-          ${g.items.map((e) => html`<${InternTile} key=${e.id} entry=${e} admin=${admin} onEdit=${() => setEditing(e)} />`)}
-        </ul>
-      </section>`
-    )
+    // Bereiche nebeneinander (am Rechner zwei oder drei Spalten), Überschrift als Navy-Balken
+    body = html`<div class="intern-groups">
+      ${groups.map(
+        (g) => html`<section class="intern-group" key=${g.area}>
+          <h2 class="intern-group-head"><span class="intern-group-name">${g.area === NO_AREA ? t('Ohne Bereich') : g.area}</span> <span class="intern-group-count">${g.items.length}</span></h2>
+          <ul class="intern-grid">
+            ${g.items.map((e) => html`<${InternTile} key=${e.id} entry=${e} admin=${admin} onEdit=${() => setEditing(e)} />`)}
+          </ul>
+        </section>`
+      )}
+    </div>`
 
   return html`<div class="page intern-page">
     <${PageHead} kicker=${t('Links und Dateien')} title=${t('beQ intern')} actions=${all.length > 0 ? addButton : null} />
@@ -156,7 +159,7 @@ function InternTile({ entry, admin, onEdit }) {
           : html`<${Icon} name="file" size=${14} /> <span class="intern-meta-text">${fileMeta(entry)}</span>`}
       </span>
     </div>`
-  return html`<li class="intern-tile">
+  return html`<li class=${admin ? 'intern-tile can-edit' : 'intern-tile'}>
     ${isLink
       ? html`<a class="intern-open" href=${entry.url} target="_blank" rel="noopener noreferrer" title=${t('Öffnet in einem neuen Tab')}>${inner}</a>`
       : html`<button type="button" class="intern-open" onClick=${() => openInternFile(entry)} title=${t('Datei öffnen')}>${inner}</button>`}
