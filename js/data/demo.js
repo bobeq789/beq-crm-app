@@ -129,6 +129,7 @@ export function createDemoApi({ asGuest = false, asMember = null } = {}) {
     db.card_events.push(...cardEventsFor(db, 'update', hit.card, moved, me))
   }
   const isAdmin = () => db.team_members.some((t) => t.email === me && t.active && t.role === 'admin')
+  const isSuperAdmin = () => db.team_members.some((t) => t.email === me && t.active && t.role === 'admin' && t.super_admin)
   // Wartespalte: Wiedervorlage wie tg_cards_wiedervorlage() in 19_aktivitaeten.sql
   const waitingFollowUp = (oldCard, card) => {
     const act = waitingFollowUpFor(db, oldCard, card, me)
@@ -730,14 +731,14 @@ export function createDemoApi({ asGuest = false, asMember = null } = {}) {
     },
 
     // ---------- Seite „beQ intern“ wie 48_intern.sql ----------
-    // Lesen alle im Team, Gäste nie. Schreiben, hochladen und löschen nur Admins. Dateien haben
+    // Lesen alle im Team, Gäste nie. Schreiben, hochladen und löschen nur Super-Admins (52). Dateien haben
     // keinen Inhalt, Vorschaubilder liegen als data:-Adresse in intern_dateien.
     async internList() {
       if (asGuest) return []
       return clone(db.intern_eintraege)
     },
     async internSave(row, isNew) {
-      if (asGuest || !isAdmin()) throw notAllowed()
+      if (asGuest || !isSuperAdmin()) throw notAllowed()
       const old = isNew ? null : db.intern_eintraege.find((x) => x.id === row.id)
       if (!isNew && !old) throw notAllowed()
       if (isNew && db.intern_eintraege.some((x) => x.id === row.id)) throw dbError('23505', 'duplicate')
@@ -747,12 +748,12 @@ export function createDemoApi({ asGuest = false, asMember = null } = {}) {
       return clone(saved)
     },
     async internDelete(id) {
-      if (asGuest || !isAdmin() || !db.intern_eintraege.some((x) => x.id === id)) throw notAllowed()
+      if (asGuest || !isSuperAdmin() || !db.intern_eintraege.some((x) => x.id === id)) throw notAllowed()
       db.intern_eintraege = db.intern_eintraege.filter((x) => x.id !== id)
       save()
     },
     async internUpload(path, blob, contentType) {
-      if (asGuest || !isAdmin()) throw notAllowed()
+      if (asGuest || !isSuperAdmin()) throw notAllowed()
       if (!/^[0-9a-f-]{36}\/([0-9]{1,20}-[^/]+|bild-[0-9]{1,20}\.jpg)$/.test(path)) throw notAllowed()
       if (db.intern_dateien[path]) throw dbError('23505', 'The resource already exists')
       let data = null
@@ -768,7 +769,7 @@ export function createDemoApi({ asGuest = false, asMember = null } = {}) {
       save()
     },
     async internRemoveFiles(paths) {
-      if (asGuest || !isAdmin()) throw notAllowed()
+      if (asGuest || !isSuperAdmin()) throw notAllowed()
       paths.forEach((p) => delete db.intern_dateien[p])
       save()
     },

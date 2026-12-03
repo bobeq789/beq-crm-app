@@ -21,7 +21,7 @@ export const EN_INTERN = {
   "„{name}“ ist größer als 25 MB. Bitte verkleinern oder als Link eintragen.": "“{name}” is larger than 25 MB. Please make it smaller or add it as a link.",
   "Diese Seite ist noch nicht eingerichtet (48_intern.sql). Bitte beim Admin melden.": "This page is not set up yet (48_intern.sql). Please contact your admin.",
   "Leg Links und Dateien an, nach denen oft gefragt wird, zum Beispiel den gemeinsamen Datenraum oder den Signaturersteller.": "Add links and files people often ask for, for example the shared data room or the signature generator.",
-  "Sobald ein Admin Links oder Dateien einträgt, stehen sie hier.": "As soon as an admin adds links or files, they appear here.",
+  "Sobald Links oder Dateien eingetragen sind, stehen sie hier.": "As soon as links or files are added, they appear here.",
   "Nichts gefunden. Probier ein anderes Wort oder „Alle Bereiche“.": "Nothing found. Try another word or “All areas”.",
   "aktualisiert am {date}": "updated {date}",
   "Öffnet in einem neuen Tab": "Opens in a new tab",

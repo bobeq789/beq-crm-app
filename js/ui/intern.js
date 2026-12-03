@@ -10,7 +10,7 @@ import { fitJpeg } from '../lib/image.js'
 import { PageHead, Segmented, Modal, Field, Empty } from './common.js'
 import {
   state,
-  isAdmin,
+  isSuperAdmin,
   loadIntern,
   internImageUrl,
   saveInternEntry,
@@ -66,7 +66,8 @@ export function InternPage() {
   const [area, setArea] = useState('')
   const [art, setArt] = useState(local.get(ART_KEY, 'alle'))
   const [editing, setEditing] = useState(null)
-  const admin = isAdmin()
+  // Schreiben nur Super-Admins (52_intern_super_admin.sql), alle anderen im Team lesen
+  const admin = isSuperAdmin()
   const { list, missing } = state.intern
 
   useEffect(() => {
@@ -95,7 +96,7 @@ export function InternPage() {
     body = html`<div class="intern-empty">
       <${Icon} name="book" size=${36} />
       <p><strong>${t('Noch keine Einträge.')}</strong></p>
-      <p>${admin ? t('Leg Links und Dateien an, nach denen oft gefragt wird, zum Beispiel den gemeinsamen Datenraum oder den Signaturersteller.') : t('Sobald ein Admin Links oder Dateien einträgt, stehen sie hier.')}</p>
+      <p>${admin ? t('Leg Links und Dateien an, nach denen oft gefragt wird, zum Beispiel den gemeinsamen Datenraum oder den Signaturersteller.') : t('Sobald Links oder Dateien eingetragen sind, stehen sie hier.')}</p>
       ${addButton}
     </div>`
   else if (!shown.length) body = html`<${Empty}>${t('Nichts gefunden. Probier ein anderes Wort oder „Alle Bereiche“.')}<//>`
