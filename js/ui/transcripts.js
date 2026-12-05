@@ -17,8 +17,8 @@ import { isFirefliesMail } from '../lib/fireflies.js'
 import {
   state,
   isGuest,
-  myActiveMailboxes,
-  isOwnMailbox,
+  myOwnedMailboxes,
+  isOwnedMailbox,
   loadTranscriptSources,
   geminiRightFor,
   saveFirefliesKey,
@@ -197,7 +197,7 @@ export function GeminiSwitch({ box }) {
 
 // Gemini verbinden: je eigenem Postfach mit Mailabgleich der Schalter „Gemini-Transkripte lesen“
 // (Fenster von der Seite Meetings, dieselbe GeminiSwitch wie in den Einstellungen)
-const geminiBoxes = () => myActiveMailboxes().filter((b) => b.sync_mail)
+const geminiBoxes = () => myOwnedMailboxes().filter((b) => b.sync_mail)
 
 export function GeminiPanel() {
   useEffect(() => {
@@ -269,7 +269,7 @@ export function FirefliesImport({ mail }) {
   useEffect(() => {
     if (!state.transcriptSources.loaded) loadTranscriptSources()
   }, [])
-  const own = [mail.mailbox, ...(mail.mailboxes || [])].some((b) => b && isOwnMailbox(b))
+  const own = [mail.mailbox, ...(mail.mailboxes || [])].some((b) => b && isOwnedMailbox(b))
   if (isGuest() || !own || !state.full.emails.has(mail.id) || !isFirefliesMail(mail)) return null
   const done = firefliesMeetingOf(mail)
   const connected = state.transcriptSources.fireflies === true

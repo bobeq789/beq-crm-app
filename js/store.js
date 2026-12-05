@@ -9,6 +9,7 @@ import { prepareInsert, prepareUpdate, afterInsert, afterUpdate, cascadeDelete, 
 import { parseGeminiMail, sameTitle, isGeminiMail } from './lib/gemini.js'
 import { firefliesId, isFirefliesMail, firefliesTitle } from './lib/fireflies.js'
 import { similarDeals } from './lib/dupes.js'
+import { templateValues, sortTemplates } from './lib/templates.js'
 import { createDemoApi } from './data/demo.js'
 import { createSupabaseApi } from './data/supabase.js'
 
@@ -80,6 +81,8 @@ export const state = {
   // Seite „beQ intern“ (48_intern.sql): Einträge (null bis geladen), missing heißt, die SQL-Datei
   // fehlt noch, urls sind signierte Links der Vorschaubilder je Pfad mit Ablaufzeit
   intern: { list: null, missing: false, urls: {} },
+  // Mail-Vorlagen (59_mail_vorlagen.sql), geladen beim ersten Mailfenster oder in den Einstellungen
+  templates: { list: null, missing: false },
 }
 
 export const isGuest = () => state.role === 'gast'
@@ -895,6 +898,57 @@ export async function deleteCardFile(path) {
 }
 
 // ------------------------------------------------------------
+// Mail-Vorlagen (59_mail_vorlagen.sql, Wunsch vom 05.12.2026)
+// ------------------------------------------------------------
+// Eigene Vorlagen sieht und pflegt nur, wem sie gehören. Gemeinsame lesen alle im Team, pflegen nur
+// Admins (die Datenbank prüft das selbst). Gäste haben keine. Geladen wird beim ersten Bedarf.
+export async function loadTemplates({ force = false } = {}) {
+  if (isGuest() || !api || !api.templatesList) return
+  if (state.templates.list && !force) return
+  try {
+    const list = await api.templatesList()
+    state.templates = { list: sortTemplates(list || []), missing: list === null }
+  } catch (err) {
+    if (!state.templates.list) state.templates = { list: [], missing: false }
+    toast(errorText(err), { error: true })
+  }
+  emit()
+}
+// Speichern: neu oder geändert. Gibt die gespeicherte Vorlage zurück oder wirft den Fehler weiter
+// (der Dialog zeigt ihn an).
+export async function saveTemplate(tpl) {
+  const isNew = !tpl.id
+  const row = { titel: tpl.titel, betreff: tpl.betreff || '', text: tpl.text || '', gemeinsam: !!tpl.gemeinsam }
+  if (!isNew) row.id = tpl.id
+  const saved = await api.templateSave(row, isNew)
+  const list = state.templates.list || []
+  state.templates = { ...state.templates, list: sortTemplates(isNew ? [...list, saved] : list.map((x) => (x.id === saved.id ? saved : x))) }
+  emit()
+  return saved
+}
+export async function deleteTemplate(tpl) {
+  try {
+    await api.templateDelete(tpl.id)
+    state.templates = { ...state.templates, list: (state.templates.list || []).filter((x) => x.id !== tpl.id) }
+    emit()
+    toast(t('Vorlage gelöscht.'))
+    return true
+  } catch (err) {
+    toast(t('Die Vorlage ließ sich nicht löschen. {err}', { err: errorText(err) }), { error: true })
+    return false
+  }
+}
+// Werte für die Platzhalter: Kontakt und Firma zur ersten Empfängeradresse, Terminlink des
+// Absender-Postfachs, eigener Name aus dem Team
+export function templateContext(toAddresses, fromBox) {
+  const first = String(toAddresses || '').split(/[,;]/).map((a) => a.trim()).find(Boolean) || ''
+  const person = first ? personByEmail(first) : null
+  const org = person && person.org_id ? getOrg(person.org_id) : null
+  const self = (state.db.team_members || []).find((m) => norm(m.email) === norm(myEmail()))
+  return { person, values: templateValues({ person, org, terminlink: terminLinkFor(fromBox), myName: (self && self.name) || '' }) }
+}
+
+// ------------------------------------------------------------
 // Seite „beQ intern“ (48_intern.sql, Wunsch vom 02.12.2026)
 // ------------------------------------------------------------
 // Links und Dateien für das ganze Team. Lesen alle im Team, pflegen nur Admins (die Datenbank
@@ -1103,12 +1157,35 @@ export async function disconnectMailbox(box, deleteData = false) {
 // ------------------------------------------------------------
 // Postfach (14_postfach.sql, Dienste „google-mail“ und „google-abgleich“)
 // ------------------------------------------------------------
-// Eigene, aktiv verbundene Postfächer: nur daraus darf gesendet und gelöscht werden
+// Aktiv verbundene Postfächer, die ich nutze: eigene und gemeinsame mit Zugriff (mailboxes.zugriff,
+// 58_postfach_geteilt.sql). Daraus darf gelesen und gesendet werden.
+export const hasMailboxAccess = (b) => !!b && (norm(b.owner) === norm(myEmail()) || (b.zugriff || []).map(norm).includes(norm(myEmail())))
 export function myActiveMailboxes() {
+  return (state.db.mailboxes || []).filter((b) => b.status === 'aktiv' && hasMailboxAccess(b))
+}
+export const isOwnMailbox = (address) => myActiveMailboxes().some((b) => b.address === norm(address))
+// Nur selbst verbundene Postfächer: Löschen, Gemini und Fireflies bleiben beim Besitzer
+export function myOwnedMailboxes() {
   const me = norm(myEmail())
   return (state.db.mailboxes || []).filter((b) => norm(b.owner) === me && b.status === 'aktiv')
 }
-export const isOwnMailbox = (address) => myActiveMailboxes().some((b) => b.address === norm(address))
+export const isOwnedMailbox = (address) => myOwnedMailboxes().some((b) => b.address === norm(address))
+export const isSharedMailbox = (address) => {
+  const b = (state.db.mailboxes || []).find((x) => x.address === norm(address))
+  return !!b && norm(b.owner) !== norm(myEmail()) && hasMailboxAccess(b)
+}
+// Wer außer dem Besitzer ein Postfach nutzt. Setzen nur Besitzer oder Super-Admin (postfach_zugriff_setzen()).
+export async function setMailboxAccess(box, emails) {
+  try {
+    await api.setMailboxAccess(box.id, emails)
+    toast(emails.length ? t('Zugriff gespeichert.') : t('Das Postfach nutzt jetzt nur noch, wer es verbunden hat.'))
+  } catch (err) {
+    toast(errorText(err), { error: true })
+    return false
+  }
+  await reload()
+  return true
+}
 
 // Mail senden. payload: von, an, cc, bcc, betreff, text, antwort_auf, dateien [{ name, mime, data }],
 // verfolgen (Mail-Verfolgung, standardmäßig aus)
@@ -1302,7 +1379,7 @@ export function geminiEventFor(mail, title) {
 }
 
 export async function importGeminiMeeting(mail, opts = {}) {
-  if (!isOwnMailbox(mail.mailbox)) return { error: t('Übernehmen geht nur aus deinem eigenen Postfach.') }
+  if (!isOwnedMailbox(mail.mailbox)) return { error: t('Übernehmen geht nur aus deinem eigenen Postfach.') }
   const existing = geminiMeetingOf(mail)
   if (existing) return { meeting: existing }
   const parsed = parseGeminiMail(mail)
@@ -1478,7 +1555,8 @@ export const firefliesMeetingOf = (mail) => {
   const link = mail && firefliesId(mail.body)
   return link ? (state.db.meetings || []).find((m) => m.external_id === 'fireflies:' + link.id) || null : null
 }
-const ownMail = (mail) => [mail.mailbox, ...(mail.mailboxes || [])].some((b) => b && isOwnMailbox(b))
+// Meetings übernimmt nur, wer das Postfach selbst verbunden hat (meeting-import prüft dasselbe)
+const ownMail = (mail) => [mail.mailbox, ...(mail.mailboxes || [])].some((b) => b && isOwnedMailbox(b))
 
 // Vorhandenes Meeting nur dort ergänzen, wo noch nichts steht (Transkript, Zusammenfassung, Action Items)
 async function fillMeeting(meeting, data, source) {
@@ -1668,7 +1746,7 @@ export async function autoImportMeetings() {
     const src = state.transcriptSources
     const me = norm(myEmail())
     // Darf das Transkript gerade geholt werden? Sonst gar nicht erst fragen.
-    const canFetch = (source, mail) => (source === 'fireflies' ? src.fireflies === true : mailBoxes(mail).some((b) => isOwnMailbox(b) && geminiRightFor(b)))
+    const canFetch = (source, mail) => (source === 'fireflies' ? src.fireflies === true : mailBoxes(mail).some((b) => isOwnedMailbox(b) && geminiRightFor(b)))
     // Älteste zuerst, damit die Liste der Meetings in der richtigen Reihenfolge wächst
     const mails = (state.db.emails || [])
       .filter((m) => ownMail(m) && (isGeminiMail(m) || isFirefliesSender(m)))

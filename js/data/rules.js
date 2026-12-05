@@ -639,8 +639,9 @@ export function guestView(db, email) {
 // ------------------------------------------------------------
 // Follow-up wie 20_follow_up.sql (für den Demo-Modus). Nur eigene aktive Postfächer.
 // ------------------------------------------------------------
+// Eigene und gemeinsame mit Zugriff (58_postfach_geteilt.sql)
 export function myBoxes(db, me) {
-  return (db.mailboxes || []).filter((b) => b.owner === me && b.status === 'aktiv').map((b) => b.address)
+  return (db.mailboxes || []).filter((b) => (b.owner === me || (b.zugriff || []).includes(me)) && b.status === 'aktiv').map((b) => b.address)
 }
 const inBoxes = (m, boxes) => [m.mailbox, ...(m.mailboxes || [])].some((b) => boxes.includes(b))
 const low = (s) => String(s || '').trim().toLowerCase()

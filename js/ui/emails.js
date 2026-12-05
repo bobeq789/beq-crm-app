@@ -2,7 +2,7 @@
 import { html, useState, useEffect } from '../lib/preact.js'
 import { Icon } from '../lib/icons.js'
 import { fmtDateTime, fmtSize, htmlToText, splitQuoted, gmailUrl } from '../lib/util.js'
-import { state, emailsOfPersons, ensureFull, personByEmail, memberName, member, isOwnMailbox, canOpenAttachments, openMailAttachment, spurFor, confirmDialog, toast, importGeminiMeeting, geminiMeetingOf, fetchTranscriptFor, geminiRightFor, loadTranscriptSources } from '../store.js'
+import { state, emailsOfPersons, ensureFull, personByEmail, memberName, member, isOwnMailbox, isOwnedMailbox, canOpenAttachments, openMailAttachment, spurFor, confirmDialog, toast, importGeminiMeeting, geminiMeetingOf, fetchTranscriptFor, geminiRightFor, loadTranscriptSources } from '../store.js'
 import { FirefliesImport, hintToast } from './transcripts.js'
 import { isFirefliesMail } from '../lib/fireflies.js'
 import { isGeminiMail, parseGeminiMail } from '../lib/gemini.js'
@@ -71,7 +71,7 @@ export function GeminiImport({ mail }) {
   useEffect(() => {
     if (!state.transcriptSources.loaded) loadTranscriptSources()
   }, [])
-  if (!isGeminiMail(mail) || !isOwnMailbox(mail.mailbox) || !state.full.emails.has(mail.id)) return null
+  if (!isGeminiMail(mail) || !isOwnedMailbox(mail.mailbox) || !state.full.emails.has(mail.id)) return null
   const done = geminiMeetingOf(mail)
   const fetchLater = async () => {
     setBusy(true)

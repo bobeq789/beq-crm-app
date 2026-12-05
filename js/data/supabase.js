@@ -590,6 +590,32 @@ export async function createSupabaseApi(config) {
     async cardFlags() {
       return check(await client.rpc('my_card_flags'))
     },
+    // ---------- Mail-Vorlagen (59_mail_vorlagen.sql) ----------
+    // Eigene und gemeinsame, die Regeln stehen in der Datenbank. Fehlt die SQL-Datei noch, gibt
+    // templatesList() null zurück.
+    async templatesList() {
+      const { data, error } = await client.from('mail_vorlagen').select('*').limit(1000)
+      if (error) {
+        if (error.code === '42P01' || error.code === 'PGRST205') return null
+        throw error
+      }
+      return data || []
+    },
+    async templateSave(row, isNew) {
+      if (isNew) return check(await client.from('mail_vorlagen').insert(row).select().single())
+      const { id, ...patch } = row
+      return check(await client.from('mail_vorlagen').update(patch).eq('id', id).select().single())
+    },
+    async templateDelete(id) {
+      const { data, error } = await client.from('mail_vorlagen').delete().eq('id', id).select('id')
+      if (error) throw error
+      // Ohne Recht löscht Supabase still nichts
+      if (!data || !data.length) {
+        const e = new Error('permission denied')
+        e.code = '42501'
+        throw e
+      }
+    },
     // ---------- Seite „beQ intern“ (48_intern.sql) ----------
     // Lesen alle im Team, schreiben nur Admins (Regeln in der Datenbank). Fehlt die SQL-Datei noch,
     // gibt internList() null zurück, dann zeigt die Seite einen Hinweis.
@@ -739,6 +765,10 @@ export async function createSupabaseApi(config) {
     },
     async calendarSubRemove(id) {
       check(await client.rpc('kalender_abo_entfernen', { p_id: id }))
+    },
+    // Gemeinsames Postfach (58_postfach_geteilt.sql): nur Besitzer oder Super-Admin
+    async setMailboxAccess(id, emails) {
+      return check(await client.rpc('postfach_zugriff_setzen', { p_id: id, p_emails: emails || [] }))
     },
     async disconnectMailbox(id, deleteData) {
       check(await client.rpc('disconnect_mailbox', { target: id, delete_data: !!deleteData }))

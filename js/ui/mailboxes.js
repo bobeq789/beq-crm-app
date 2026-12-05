@@ -7,10 +7,11 @@ import { html, useEffect } from '../lib/preact.js'
 import { Icon } from '../lib/icons.js'
 import { fmtRelative, norm } from '../lib/util.js'
 import { useRoute } from '../router.js'
-import { state, isSuperAdmin, myEmail, memberName, update, toast, confirmDialog, connectMailbox, disconnectMailbox, mailboxDataCounts, syncNow, loadMailboxCalendars, toggleMailboxCalendar, promptDialog, addCalendarSub, changeCalendarSub, removeCalendarSub, loadTranscriptSources } from '../store.js'
+import { state, isSuperAdmin, myEmail, memberName, activeMembers, setMailboxAccess, update, toast, confirmDialog, connectMailbox, disconnectMailbox, mailboxDataCounts, syncNow, loadMailboxCalendars, toggleMailboxCalendar, promptDialog, addCalendarSub, changeCalendarSub, removeCalendarSub, loadTranscriptSources } from '../store.js'
 import { GeminiSwitch, FirefliesPanel } from './transcripts.js'
 import { useState } from '../lib/preact.js'
 import { Tile, Field } from './common.js'
+import { PersonChecks } from './chat.js'
 import { t } from '../i18n.js'
 
 // Gründe, die „google-verbinden“ bei einem Fehler mitschickt
@@ -85,9 +86,46 @@ async function askDisconnect(box) {
   await disconnectMailbox(box, deleteData)
 }
 
+// Gemeinsames Postfach (58_postfach_geteilt.sql): wer außer dem Besitzer Mails und Kalender nutzt,
+// liest und sendet. Löschen, Schalter und Trennen bleiben beim Besitzer und Super-Admin.
+function MailboxAccess({ box, canManage }) {
+  const [open, setOpen] = useState(false)
+  const [people, setPeople] = useState(box.zugriff || [])
+  const [busy, setBusy] = useState(false)
+  const current = box.zugriff || []
+  const names = current.map((e) => memberName(e)).join(', ')
+  const id = 'zugriff-' + box.id
+  const choices = activeMembers()
+    .filter((m) => m.role !== 'gast' && norm(m.email) !== box.owner)
+    .map((m) => ({ email: norm(m.email), name: m.name, guest: false }))
+  const changed = people.length !== current.length || people.some((e) => !current.includes(e))
+  const save = async () => {
+    setBusy(true)
+    if (await setMailboxAccess(box, people)) setOpen(false)
+    setBusy(false)
+  }
+  if (!canManage) return current.length ? html`<p class="muted small mailbox-access">${t('Gemeinsam genutzt von: {names}', { names })}</p>` : null
+  return html`<div class="mailbox-calendars mailbox-access">
+    <button type="button" class="history-toggle" aria-expanded=${open} aria-controls=${id} onClick=${() => { setPeople(current); setOpen(!open) }}>
+      <${Icon} name="chevron" size=${16} /> ${t('Gemeinsam nutzen')}${current.length === 1 ? ' ' + t('(1 Person)') : current.length ? ' ' + t('({n} Personen)', { n: current.length }) : ''}
+    </button>
+    ${!open && current.length > 0 && html`<p class="muted small">${names}</p>`}
+    ${open &&
+    html`<div id=${id}>
+      <p class="muted small">${t('Wer hier angekreuzt ist, sieht die Mails und Termine dieses Postfachs im CRM und kann als {box} senden. Löschen, Schalter und Trennen bleiben bei dir.', { box: box.address })}</p>
+      <${PersonChecks} people=${choices} value=${people} onChange=${setPeople} idPrefix=${'zugriff-' + box.id + '-'} />
+      <div class="settings-actions">
+        <button type="button" class="btn btn-primary btn-small" disabled=${busy || !changed} onClick=${save}>${t('Speichern')}</button>
+        <button type="button" class="btn btn-small" disabled=${busy} onClick=${() => { setPeople(current); setOpen(false) }}>${t('Abbrechen')}</button>
+      </div>
+    </div>`}
+  </div>`
+}
+
 function MailboxRow({ box }) {
   const me = norm(myEmail())
   const mine = box.owner === me
+  const shared = !mine && (box.zugriff || []).includes(me)
   const canManage = mine || isSuperAdmin()
   const active = box.status === 'aktiv'
   const status = statusText(box)
@@ -100,7 +138,7 @@ function MailboxRow({ box }) {
   return html`<li>
     <span class="team-who">
       <strong>${box.address}</strong>
-      <span class="muted small">${mine ? t('von dir verbunden') : t('verbunden von {name}', { name: memberName(box.owner) })}</span>
+      <span class="muted small">${mine ? t('von dir verbunden') : shared ? t('gemeinsam genutzt, verbunden von {name}', { name: memberName(box.owner) }) : t('verbunden von {name}', { name: memberName(box.owner) })}</span>
       <span class=${status.error ? 'small overdue-text' : 'muted small'} title=${box.last_error || ''}>${status.text}</span>
     </span>
     <span class="mailbox-switches">
@@ -117,6 +155,7 @@ function MailboxRow({ box }) {
       ${mine && box.status === 'fehler' && html`<button type="button" class="btn btn-small" onClick=${connectMailbox}>${t('Neu verbinden')}</button>`}
       ${canManage && html`<button type="button" class="btn btn-small" onClick=${() => askDisconnect(box)}>${t('Trennen')}</button>`}
     </span>
+    <${MailboxAccess} box=${box} canManage=${canManage} />
     ${mine && active && box.sync_mail && html`<${GeminiSwitch} box=${box} />`}
     ${mine && active && box.sync_calendar && html`<${MoreCalendars} box=${box} />`}
   </li>`
@@ -182,14 +221,18 @@ export function MailboxTile() {
     loadTranscriptSources()
   }, [])
   const me = norm(myEmail())
-  // Fremde Postfächer sieht nur der Super-Admin (26_super_admin.sql, in Supabase regelt das die Datenbank)
+  // Fremde Postfächer sieht nur der Super-Admin (26_super_admin.sql, in Supabase regelt das die Datenbank),
+  // gemeinsame alle mit Zugriff (58_postfach_geteilt.sql)
   const list = (state.db.mailboxes || [])
-    .filter((b) => b.status !== 'getrennt' && (b.owner === me || isSuperAdmin()))
+    .filter((b) => b.status !== 'getrennt' && (b.owner === me || (b.zugriff || []).includes(me) || isSuperAdmin()))
     .sort((a, b) => Number(b.owner === me) - Number(a.owner === me) || a.address.localeCompare(b.address, 'de'))
   return html`<${Tile} title=${t('Postfächer und Kalender')} count=${list.length}>
     <p class="muted small">
-      ${t('Verbinde deine beQ-Postfächer, gern auch mehrere. Das CRM liest dann Mails und Termine mit. Senden, Einladen und Löschen geht nur, wenn du es im CRM selbst auslöst, und nur in deinen eigenen Postfächern. Gelöschte Mails landen im Papierkorb von Gmail.')}
-      ${t('Deine Mails liest nur du. Deine Termine sehen außerdem dein Teamlead und der Super-Admin, andere Admins nicht, Gäste nie. Verbinde nur Postfächer, für die du zustimmen darfst.')}
+      ${[
+        t('Verbinde deine beQ-Postfächer, gern auch mehrere. Das CRM liest dann Mails und Termine mit. Senden, Einladen und Löschen geht nur, wenn du es im CRM selbst auslöst, und nur in deinen eigenen Postfächern. Gelöschte Mails landen im Papierkorb von Gmail.'),
+        t('Deine Mails liest nur du. Deine Termine sehen außerdem dein Teamlead und der Super-Admin, andere Admins nicht, Gäste nie. Verbinde nur Postfächer, für die du zustimmen darfst.'),
+        t('Ein gemeinsames Postfach wie das Sekretariat verbindet eine Person einmal und gibt es unter „Gemeinsam nutzen“ für weitere frei.'),
+      ].join(' ')}
     </p>
     ${list.length > 0 && html`<ul class="team-list mailbox-list">${list.map((b) => html`<${MailboxRow} key=${b.id} box=${b} />`)}</ul>`}
     <div class="settings-actions">

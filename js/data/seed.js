@@ -681,7 +681,23 @@ export function buildSeed() {
     mailbox(A, A),
     mailbox(J, J),
     mailbox('vertrieb@example.com', J, { sync_calendar: false, status: 'fehler', last_sync_at: daysAgo(3), last_error: 'Zugang widerrufen' }),
+    // Gemeinsames Postfach (58_postfach_geteilt.sql): Jonas hat es verbunden, Anna nutzt es mit
+    mailbox('sekretariat@example.com', J, { zugriff: [A] }),
   ]
+  {
+    // Eine erfundene Anfrage im gemeinsamen Postfach
+    const p = db.persons.find((x) => (x.emails || []).length) || db.persons[0]
+    const from = (p.emails || [])[0] || 'kontakt@example.com'
+    const body = 'Hallo zusammen,\n\nkönnen wir nächste Woche einen Termin für die Vorstellung finden?\n\nViele Grüße\n' + p.name
+    const id = uid()
+    db.emails.push({
+      id, message_id: `<demo-sekretariat-1@example.com>`, thread_id: id, mailbox: 'sekretariat@example.com', provider_id: 'demo-sek-1',
+      direction: 'in', from_email: from, from_name: p.name, to_emails: ['sekretariat@example.com'], cc_emails: [],
+      subject: 'Terminanfrage über das Sekretariat', sent_at: daysAgo(1, 10, 5), body, attachments: [], attachment_list: [],
+      snippet: body.replace(/\s+/g, ' ').slice(0, 140), labels: ['INBOX'], mailboxes: ['sekretariat@example.com'], created_at: daysAgo(1, 10, 6),
+    })
+    db.email_persons.push({ id: uid(), email_id: id, person_id: p.id })
+  }
   // Weitere Kalender in Annas Google-Konto (35_weitere_kalender.sql), erfunden, keiner eingeschaltet
   const annaBox = db.mailboxes.find((b) => b.address === A)
   db.postfach_kalender = [
@@ -1036,6 +1052,27 @@ export function seedIntern() {
   )
   add({ titel: 'IT-Hilfe', beschreibung: 'Ticket für Laptop, Zugänge und Drucker.', url: 'https://hilfe.example.com/ticket', bereich: 'Tools', stichworte: ['it', 'ticket', 'support'], tage: 20 })
   return { rows, files }
+}
+
+// ------------------------------------------------------------
+// Mail-Vorlagen (59_mail_vorlagen.sql), alles erfunden
+// ------------------------------------------------------------
+// Zwei gemeinsame von Anna (Admin), je eine eigene von Anna und Jonas (die von Jonas sieht Anna nicht)
+export function seedTemplates() {
+  const row = (owner, gemeinsam, titel, betreff, text, tage) => {
+    const at = daysAgo(tage)
+    return { id: uid(), titel, betreff, text, gemeinsam, owner, sort: null, created_by: owner, created_at: at, updated_by: owner, updated_at: at }
+  }
+  return [
+    row(A, true, 'Erstkontakt nach Anfrage', 'Ihre Anfrage bei beQ',
+      'Hallo [Vorname],\n\nvielen Dank für Ihre Anfrage. Gern stelle ich Ihnen in einem kurzen Gespräch vor, wie wir [Firma] unterstützen können.\n\nHier können Sie direkt einen Termin buchen: [Terminlink]\n\nViele Grüße\n[Mein Name]', 14),
+    row(A, true, 'Terminbestätigung', 'Unser Termin',
+      'Hallo [Vorname],\n\nvielen Dank für die Terminbuchung. Ich freue mich auf unser Gespräch.\n\nViele Grüße\n[Mein Vorname]', 9),
+    row(A, false, 'Nachfassen nach Angebot', 'Kurze Rückfrage zu unserem Angebot',
+      'Hallo [Vorname],\n\nich wollte kurz nachhören, ob Sie unser Angebot schon ansehen konnten. Gibt es noch offene Fragen?\n\nViele Grüße\n[Mein Vorname]', 4),
+    row(J, false, 'Kein Termin erschienen', 'Neuer Termin?',
+      'Hallo [Vorname],\n\nleider haben wir uns heute verpasst. Hier können Sie einen neuen Termin wählen: [Terminlink]\n\nViele Grüße\n[Mein Vorname]', 2),
+  ]
 }
 
 // ------------------------------------------------------------

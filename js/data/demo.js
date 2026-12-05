@@ -1,7 +1,7 @@
 // Demo-Modus: Daten liegen nur in diesem Browser (localStorage). Gleiche Schnittstelle wie supabase.js.
 // Mit ?demo&gast sieht man die App so, wie ein Gast sie sieht.
 import { local, matches, uid } from '../lib/util.js'
-import { buildSeed, seedPins, seedIntern, seedMeetingVisibility, seedTranscripts, DEMO_FIREFLIES, DEMO_DOCS, DEMO_ME, DEMO_GUEST, DEMO_TEAM } from './seed.js'
+import { buildSeed, seedPins, seedIntern, seedTemplates, seedMeetingVisibility, seedTranscripts, DEMO_FIREFLIES, DEMO_DOCS, DEMO_ME, DEMO_GUEST, DEMO_TEAM } from './seed.js'
 import { firefliesId, parseFirefliesMail, formatSentences } from '../lib/fireflies.js'
 import {
   prepareInsert,
@@ -85,6 +85,11 @@ export function createDemoApi({ asGuest = false, asMember = null } = {}) {
     const seeded = seedIntern()
     db.intern_eintraege = seeded.rows
     db.intern_dateien = seeded.files
+    local.set(KEY, db)
+  }
+  // Mail-Vorlagen (59_mail_vorlagen.sql) gab es in älteren Demo-Ständen noch nicht
+  if (!Array.isArray(db.mail_vorlagen)) {
+    db.mail_vorlagen = seedTemplates()
     local.set(KEY, db)
   }
   // Meetings privat oder für alle (49_meeting_sichtbar.sql) gab es in älteren Demo-Ständen noch nicht
@@ -730,6 +735,54 @@ export function createDemoApi({ asGuest = false, asMember = null } = {}) {
       return cardFlags(source, me, self && self.created_at)
     },
 
+    // ---------- Mail-Vorlagen wie 59_mail_vorlagen.sql ----------
+    // Eigene sieht und pflegt nur, wem sie gehört. Gemeinsame lesen alle im Team, pflegen nur Admins.
+    // Gäste nie.
+    async templatesList() {
+      if (asGuest) return []
+      return clone(db.mail_vorlagen.filter((v) => v.gemeinsam || v.owner === me))
+    },
+    async templateSave(row, isNew) {
+      if (asGuest) throw notAllowed()
+      const admin = db.team_members.some((t) => t.email === me && t.active && t.role === 'admin')
+      const old = isNew ? null : db.mail_vorlagen.find((x) => x.id === row.id)
+      const mayTouch = (v) => (v.gemeinsam ? admin : v.owner === me)
+      if (!isNew && (!old || !mayTouch(old))) throw notAllowed()
+      const titel = String(row.titel || '').trim()
+      if (!titel) throw dbError('23514', 'Bitte einen Titel eintragen.')
+      if (titel.length > 120) throw dbError('23514', 'Der Titel ist zu lang (höchstens 120 Zeichen).')
+      const betreff = String(row.betreff || '').trim()
+      const text = String(row.text || '')
+      if (!betreff && !text.trim()) throw dbError('23514', 'Bitte einen Betreff oder Text eintragen.')
+      if (text.length > 20000) throw dbError('23514', 'Der Text ist zu lang (höchstens 20.000 Zeichen).')
+      const now = new Date().toISOString()
+      const saved = {
+        id: old ? old.id : row.id || uid(),
+        titel,
+        betreff,
+        text,
+        gemeinsam: !!row.gemeinsam,
+        owner: old ? old.owner : me,
+        sort: row.sort ?? null,
+        created_by: old ? old.created_by : me,
+        created_at: old ? old.created_at : now,
+        updated_by: me,
+        updated_at: now,
+      }
+      if (!mayTouch(saved)) throw notAllowed()
+      db.mail_vorlagen = isNew ? [...db.mail_vorlagen, saved] : db.mail_vorlagen.map((x) => (x.id === saved.id ? saved : x))
+      save()
+      return clone(saved)
+    },
+    async templateDelete(id) {
+      if (asGuest) throw notAllowed()
+      const admin = db.team_members.some((t) => t.email === me && t.active && t.role === 'admin')
+      const old = db.mail_vorlagen.find((x) => x.id === id)
+      if (!old || !(old.gemeinsam ? admin : old.owner === me)) throw notAllowed()
+      db.mail_vorlagen = db.mail_vorlagen.filter((x) => x.id !== id)
+      save()
+    },
+
     // ---------- Seite „beQ intern“ wie 48_intern.sql ----------
     // Lesen alle im Team, Gäste nie. Schreiben, hochladen und löschen nur Super-Admins (52). Dateien haben
     // keinen Inhalt, Vorschaubilder liegen als data:-Adresse in intern_dateien.
@@ -829,6 +882,21 @@ export function createDemoApi({ asGuest = false, asMember = null } = {}) {
       save()
       return `${location.pathname}${location.search}#/einstellungen?postfach=ok&adresse=${encodeURIComponent(address)}&mail=1&kalender=1`
     },
+    // Gemeinsames Postfach wie postfach_zugriff_setzen() und tg_mailboxes_zugriff() (58_postfach_geteilt.sql)
+    async setMailboxAccess(id, emails) {
+      const box = find('mailboxes', id)
+      if (!box || asGuest || !canManageMailbox(box)) throw dbError('42501', tr('Den Zugriff auf dieses Postfach ändern nur die Person, die es verbunden hat, und der Super-Admin.'))
+      const list = [...new Set((emails || []).map((e) => String(e).trim().toLowerCase()).filter(Boolean))].filter((e) => e !== box.owner)
+      if (list.length > 20) throw dbError('23514', tr('Höchstens 20 Personen je Postfach.'))
+      const old = box.zugriff || []
+      for (const e of list) {
+        if (old.includes(e)) continue
+        if (!db.team_members.some((t) => t.email === e && t.active && t.role !== 'gast')) throw dbError('23514', tr('Zugriff auf ein Postfach bekommen nur Teammitglieder.'))
+      }
+      db.mailboxes = db.mailboxes.map((b) => (b.id === id ? { ...b, zugriff: list, updated_at: new Date().toISOString() } : b))
+      save()
+      return list
+    },
     async disconnectMailbox(id, deleteData) {
       const box = find('mailboxes', id)
       if (!box || asGuest || !canManageMailbox(box)) throw notAllowed()
@@ -853,7 +921,8 @@ export function createDemoApi({ asGuest = false, asMember = null } = {}) {
     async mailAction(action, payload) {
       if (asGuest) throw notAllowed()
       if (action === 'senden') {
-        const box = db.mailboxes.find((b) => b.address === payload.von && b.owner === me && b.status === 'aktiv')
+        // eigene und gemeinsame mit Zugriff (58_postfach_geteilt.sql)
+        const box = db.mailboxes.find((b) => b.address === payload.von && (b.owner === me || (b.zugriff || []).includes(me)) && b.status === 'aktiv')
         if (!box) throw dbError('meldung', tr('Senden geht nur aus deinen eigenen Postfächern.'))
         const to = [].concat(payload.an || []).map((a) => String(a).trim().toLowerCase()).filter(Boolean)
         if (!to.length) throw dbError('meldung', tr('Bitte mindestens eine Adresse eintragen.'))

@@ -1162,6 +1162,21 @@ button.act-main:hover .act-title { color: var(--accent-text); }
 .terminlink-settings { display: flex; flex-direction: column; gap: 12px; }
 .terminlink-settings .history-toggle { align-self: flex-start; font-size: 15px; }
 
+/* Mail-Vorlagen (59_mail_vorlagen.sql): Auswahl im Mailfenster, Liste und Editor in den Einstellungen */
+.tpl-picker { gap: 10px; }
+.tpl-picker input[type='search'] { flex: 1 1 240px; min-width: 0; }
+.tpl-group .field-label { margin: 0 0 4px; }
+.tpl-pick-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 2px; max-height: 260px; overflow-y: auto; }
+.tpl-pick { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; width: 100%; padding: 8px 10px; border: 0; border-radius: 8px; background: transparent; color: var(--text); font: inherit; text-align: left; cursor: pointer; }
+.tpl-pick:hover, .tpl-pick:focus-visible { background: var(--bg); }
+.tpl-pick .small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 100%; }
+.tpl-open { margin: -4px 0 0; color: var(--accent-text); }
+.tpl-list .tpl-actions { display: flex; gap: 2px; flex-shrink: 0; }
+.tpl-list .team-who .small { white-space: nowrap; }
+.tpl-form { display: flex; flex-direction: column; gap: 12px; }
+.tpl-form textarea { min-height: 220px; }
+.tpl-placeholders { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+
 /* Kacheln der Übersicht anordnen und direkt ziehen (B2). Der weiche Schatten beim Ziehen ist eine
    bewusste Ausnahme vom Hub-Design: er zeigt, dass die Kachel schwebt. */
 .tile-slot { position: relative; }

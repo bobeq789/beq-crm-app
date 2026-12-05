@@ -1,4 +1,4 @@
-// Einstellungen (Zahnrad): Farbschema pro Gerät, Konto, Mitteilungen aufs Handy, Postfächer und Kalender, abonnierte Kalender, Terminlink, Claude verbinden, Team (nur Admins), Produkte (Sales), Demo zurücksetzen
+// Einstellungen (Zahnrad): Farbschema pro Gerät, Konto, Mitteilungen aufs Handy, Postfächer und Kalender, abonnierte Kalender, Terminlink, Mail-Vorlagen, Claude verbinden, Team (nur Admins), Produkte (Sales), Demo zurücksetzen
 import { html, useState, useEffect } from '../lib/preact.js'
 import { Icon } from '../lib/icons.js'
 import { norm, fmtEuro } from '../lib/util.js'
@@ -40,6 +40,7 @@ import { PageHead, Tile, Segmented, Field, Avatar } from './common.js'
 import { squareJpeg } from '../lib/image.js'
 import { MailboxTile, CalendarSubTile, FirefliesTile } from './mailboxes.js'
 import { ClaudeTile } from './claude.js'
+import { TemplatesTile } from './templates.js'
 import { t, getLang } from '../i18n.js'
 import { canPromptInstall, promptInstall, installHowTo, justInstalled } from '../install.js'
 import {
@@ -571,6 +572,7 @@ export function SettingsPage() {
     ${!isGuest() && html`<${CalendarSubTile} />`}
     ${!isGuest() && html`<${FirefliesTile} />`}
     ${!isGuest() && html`<${TerminlinkTile} key=${state.prefsLoaded ? 'geladen' : 'leer'} />`}
+    ${!isGuest() && html`<${TemplatesTile} />`}
     ${!isGuest() && html`<${ClaudeTile} />`}
     ${isAdmin() && html`<${TeamAdmin} />`}
     ${!isGuest() && html`<${ProductCatalog} />`}

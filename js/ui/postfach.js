@@ -16,6 +16,7 @@ import {
   personByEmail,
   myActiveMailboxes,
   isOwnMailbox,
+  isOwnedMailbox,
   sendMail,
   mailSignature,
   deleteMail,
@@ -33,10 +34,13 @@ import {
   terminSatz,
   normalizeLink,
   savePrefs,
+  templateContext,
 } from '../store.js'
 import { PageHead, Segmented, Empty, LinkText, Modal, Field, dialogKinds, useIsMobile } from './common.js'
 import { MailAttachments, attachmentsOf, SpurBadges, SpurBox, SPUR_HINT, MeetingImport } from './emails.js'
 import { t } from '../i18n.js'
+import { TemplatePicker, SaveAsTemplate } from './templates.js'
+import { fillTemplate, openPlaceholders, plainSubject } from '../lib/templates.js'
 
 const PAGE = 60
 const MAX_FILES = 18 * 1024 * 1024
@@ -97,6 +101,8 @@ function MailReader({ mail, onBack }) {
   const parts = loaded ? splitQuoted(htmlToText(mail.body)) : null
   const files = attachmentsOf(mail)
   const own = isOwnMailbox(mail.mailbox)
+  // Löschen nur im selbst verbundenen Postfach, nicht in gemeinsamen (google-mail prüft dasselbe)
+  const owned = isOwnedMailbox(mail.mailbox)
   const persons = state.db.email_persons.filter((x) => x.email_id === mail.id).map((x) => state.db.persons.find((p) => p.id === x.person_id)).filter(Boolean)
   const reply = (mode) => openCompose({ mode, mail })
   const remove = async () => {
@@ -121,7 +127,7 @@ function MailReader({ mail, onBack }) {
       <button type="button" class="btn btn-small" onClick=${() => reply('antworten')}><${Icon} name="reply" size=${16} /> ${t('Antworten')}</button>
       <button type="button" class="btn btn-small" onClick=${() => reply('allen')}><${Icon} name="replyAll" size=${16} /> ${t('Allen antworten')}</button>
       <button type="button" class="btn btn-small" onClick=${() => reply('weiter')}><${Icon} name="forward" size=${16} /> ${t('Weiterleiten')}</button>
-      ${own && html`<button type="button" class="btn btn-small btn-danger-text" onClick=${remove}><${Icon} name="trash" size=${16} /> ${t('Löschen')}</button>`}
+      ${owned && html`<button type="button" class="btn btn-small btn-danger-text" onClick=${remove}><${Icon} name="trash" size=${16} /> ${t('Löschen')}</button>`}
       ${!isDemo &&
       own &&
       mail.provider_id &&
@@ -360,6 +366,10 @@ function MailCompose({ d }) {
   const caret = useRef(null)
   const linkRef = useRef()
   const [linkField, setLinkField] = useState(null)
+  // Mail-Vorlagen (59_mail_vorlagen.sql): Auswahl „pick“ oder „Als Vorlage speichern“ („save“)
+  const [tplPanel, setTplPanel] = useState(null)
+  // Offene Platzhalter: einmal warnen, beim zweiten Klick auf „Senden“ geht die Mail raus
+  const [warned, setWarned] = useState('')
   const rememberCaret = (e) => {
     caret.current = { start: e.target.selectionStart, end: e.target.selectionEnd }
   }
@@ -382,17 +392,15 @@ function MailCompose({ d }) {
   // Satz und Link an der Cursorstelle einfügen. Markierter Text wird ersetzt. Steht direkt davor
   // kein Leerzeichen oder Zeilenumbruch, kommt eines dazu. Danach steht der Cursor hinter dem
   // Link (erst nach dem Neuzeichnen, der Mailtext ist ein gesteuertes Feld).
-  const insertLink = (link) => {
+  const insertPiece = (piece, extra = {}) => {
     const value = form.text
     const pos = caret.current || { start: 0, end: 0 }
     const start = Math.min(pos.start, value.length)
     const end = Math.min(Math.max(pos.end, start), value.length)
     const before = value.slice(0, start)
-    const satz = terminSatz()
-    const piece = (satz ? satz + ' ' : '') + link
     const gap = before && !/\s$/.test(before) ? ' ' : ''
     const cursor = (before + gap + piece).length
-    set({ text: before + gap + piece + value.slice(end) })
+    set({ ...extra, text: before + gap + piece + value.slice(end) })
     caret.current = { start: cursor, end: cursor }
     requestAnimationFrame(() => {
       const ta = textRef.current
@@ -400,6 +408,37 @@ function MailCompose({ d }) {
       ta.focus()
       ta.setSelectionRange(cursor, cursor)
     })
+  }
+  const insertLink = (link) => {
+    const satz = terminSatz()
+    insertPiece((satz ? satz + ' ' : '') + link)
+  }
+  // Vorlage einfügen: Text an der Cursorstelle (ohne Cursor ganz oben, über dem zitierten Verlauf),
+  // Betreff nur, wenn noch keiner dasteht. Platzhalter mit bekanntem Wert füllt das CRM sofort.
+  const pickTemplate = (tpl) => {
+    const { values } = templateContext(form.an, form.von)
+    const text = fillTemplate(tpl.text || '', values)
+    const betreff = fillTemplate(tpl.betreff || '', values)
+    const extra = betreff && !form.betreff.trim() ? { betreff } : {}
+    setTplPanel(null)
+    if (!text) {
+      set(extra)
+      return
+    }
+    // Vor einem zitierten Verlauf ohne eigenen Text bleibt eine Leerzeile
+    const own = form.marker ? form.text.slice(0, Math.max(0, form.text.indexOf(form.marker))) : form.text
+    const onTop = !caret.current && !own.trim()
+    if (onTop) caret.current = { start: 0, end: own.length }
+    insertPiece(text + (onTop && form.text.length > own.length ? '\n\n' : ''), extra)
+  }
+  const ownText = form.marker && form.text.indexOf(form.marker) >= 0 ? form.text.slice(0, form.text.indexOf(form.marker)) : form.text
+  const openPh = openPlaceholders(form.betreff + '\n' + ownText)
+  // Lassen sich offene Platzhalter jetzt füllen (zum Beispiel nach dem Eintragen des Empfängers)?
+  const phValues = openPh.length ? templateContext(form.an, form.von).values : null
+  const canFill = !!phValues && (fillTemplate(ownText, phValues) !== ownText || fillTemplate(form.betreff, phValues) !== form.betreff)
+  const fillNow = () => {
+    const rest = form.text.slice(ownText.length)
+    set({ betreff: fillTemplate(form.betreff, phValues), text: fillTemplate(ownText, phValues) + rest })
   }
   const onTerminlink = () => {
     const link = terminLinkFor(form.von)
@@ -435,6 +474,11 @@ function MailCompose({ d }) {
     if (!an.length && !cc.length) return setError(t('Bitte mindestens eine Adresse eintragen.'))
     const bad = [...an, ...cc].find((a) => !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(a))
     if (bad) return setError(t('Die Adresse „{bad}“ stimmt nicht. Bitte prüfen.', { bad }))
+    const phKey = openPh.join(' ')
+    if (phKey && warned !== phKey) {
+      setWarned(phKey)
+      return setError(t('In der Mail steht noch {list}. Bitte ersetzen oder noch einmal auf „Senden“ klicken.', { list: openPh.join(', ') }))
+    }
     setBusy(true)
     setError(null)
     try {
@@ -506,6 +550,11 @@ function MailCompose({ d }) {
           onClick=${rememberCaret}
         ></textarea>
       <//>
+      ${openPh.length > 0 &&
+      html`<p class="tpl-open small">
+        ${t('Noch auszufüllen: {list}', { list: openPh.join(', ') })}
+        ${canFill && html` <button type="button" class="link-btn" onClick=${fillNow}>${t('Jetzt ausfüllen')}</button>`}
+      </p>`}
       <div class="pf-signature">
         <label class="check-label">
           <input type="checkbox" checked=${withSig && sig.status === 'da'} disabled=${sig.status !== 'da'} onChange=${(e) => setWithSig(e.target.checked)} />
@@ -543,8 +592,12 @@ function MailCompose({ d }) {
         }} />
         <button type="button" class="btn btn-small" onClick=${() => fileInput.current.click()}><${Icon} name="paperclip" size=${16} /> ${t('Datei anhängen')}</button>
         <button type="button" class="btn btn-small" onClick=${onTerminlink}><${Icon} name="calendar" size=${16} /> ${t('Terminlink')}</button>
+        <button type="button" class="btn btn-small" aria-expanded=${tplPanel === 'pick'} onClick=${() => setTplPanel(tplPanel === 'pick' ? null : 'pick')}><${Icon} name="note" size=${16} /> ${t('Vorlage')}</button>
+        <button type="button" class="btn btn-small" aria-expanded=${tplPanel === 'save'} onClick=${() => setTplPanel(tplPanel === 'save' ? null : 'save')}><${Icon} name="save" size=${16} /> ${t('Als Vorlage speichern')}</button>
         ${files.length > 0 && html`<span class="muted small">${t('zusammen {size} von höchstens 18 MB', { size: fmtSize(total) })}</span>`}
       </div>
+      ${tplPanel === 'pick' && html`<${TemplatePicker} onPick=${pickTemplate} onClose=${() => setTplPanel(null)} />`}
+      ${tplPanel === 'save' && html`<${SaveAsTemplate} betreff=${plainSubject(form.betreff)} text=${ownText.replace(/\s+$/, '')} onDone=${() => setTplPanel(null)} />`}
       ${linkField &&
       html`<div class="terminlink-field">
         <label class="field-label" for="mc-terminlink">${t('Dein Terminlink')}</label>
