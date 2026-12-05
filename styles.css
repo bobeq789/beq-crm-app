@@ -518,14 +518,15 @@ select { appearance: auto; }
 .swatch .dot { width: 22px; height: 22px; }
 .swatch.active { border-color: var(--text); }
 .stage-list { display: flex; flex-direction: column; gap: 8px; margin-bottom: 12px; }
-.stage-row { display: grid; grid-template-columns: minmax(0, 1fr) 150px 84px auto; gap: 8px; align-items: center; }
+.stage-row { display: grid; grid-template-columns: minmax(0, 1fr) 118px 152px 76px auto; gap: 8px; align-items: center; }
 .stage-kind-fixed { font-size: 14px; color: var(--muted); padding: 0 12px; }
 .stage-buttons { display: flex; }
 @media (max-width: 599px) {
   .stage-row { grid-template-columns: minmax(0, 1fr) auto; }
   .stage-row select, .stage-row .stage-kind-fixed { grid-column: 1; }
   .stage-row .stage-prob { grid-column: 1; }
-  .stage-row .stage-buttons { grid-column: 2; grid-row: 1 / span 3; flex-direction: column; }
+  .stage-row .stage-buttons { grid-column: 2; grid-row: 1 / span 4; flex-direction: column; }
+  .stage-row .stage-termin-none { display: none; }
 }
 .settings-foot { margin-top: 24px; padding-top: 16px; border-top: 1px solid var(--border); }
 .archived-projects li { display: flex; justify-content: space-between; align-items: center; gap: 12px; }
@@ -894,6 +895,25 @@ button.att-btn:disabled { cursor: progress; }
 .badge.deal-badge { background: var(--hover); color: var(--text); font-weight: 600; }
 .badge.deal-badge.deal-won { background: var(--today-bg); color: var(--accent-text); }
 .badge.deal-badge.deal-lost { color: var(--muted); text-decoration: line-through; }
+/* Termine mit Ergebnis (60_termin_kennzahlen.sql) */
+.badge.termin-won { background: var(--today-bg); color: var(--accent-text); font-weight: 600; }
+.badge.termin-lost { background: var(--red-bg); color: var(--red-text); font-weight: 600; }
+.badge.termin-off { color: var(--muted); }
+.act-item.act-termin { flex-wrap: wrap; }
+.act-results { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; flex-basis: 100%; padding: 2px 0 4px 36px; }
+.act-results .muted { margin-right: 2px; }
+.act-source { display: inline-flex; align-items: center; gap: 3px; }
+/* Tabellen der Termin-Zahlen: bei wenig Platz waagerecht blättern statt die Seite zu verbreitern */
+.table-scroll { overflow-x: auto; }
+.sales-grid > .tile { min-width: 0; }
+.termin-grid { grid-template-columns: repeat(auto-fit, minmax(440px, 1fr)); }
+@media (max-width: 759px) { .termin-grid { grid-template-columns: 1fr; } }
+.sales-tabs { margin: 4px 0 14px; }
+.termin-open-list { list-style: none; margin: 0; padding: 0; }
+.termin-open-list li { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; padding: 8px 0; border-top: 1px solid var(--border); }
+.termin-open-list li:first-child { border-top: 0; }
+.termin-open-list .termin-open-main { flex: 1 1 220px; min-width: 0; }
+.termin-open-list .act-results { flex-basis: auto; padding: 0; }
 .column-value { margin-left: 6px; font-size: 12px; font-weight: 600; color: var(--muted); white-space: nowrap; }
 .deal { margin-top: 20px; }
 .deal-head { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; }

@@ -1191,3 +1191,77 @@ export function seedTranscripts(db) {
   if (!Array.isArray(db.fireflies_demo)) db.fireflies_demo = []
   if (!Array.isArray(db.postfach_rechte_demo)) db.postfach_rechte_demo = []
 }
+
+// ------------------------------------------------------------
+// Termine mit Ergebnis (60_termin_kennzahlen.sql), alles erfunden
+// ------------------------------------------------------------
+// „Partnervertrieb“ bekommt die Spalten „Termin gelegt“, „Erschienen“, „Nicht erschienen“ nach
+// „To-dos“. Dazu Termine an offenen Sales-Deals: einer erschienen, einer nicht erschienen, einer
+// abgesagt (aus dem Kalender), einer vorbei ohne Ergebnis und einer geplant (aus dem Kalender).
+export function seedTermine(db) {
+  const project = db.projects.find((p) => p.name === 'Partnervertrieb')
+  if (!project || db.stages.some((s) => s.termin_ergebnis)) return
+  const own = db.stages.filter((s) => s.project_id === project.id).sort((a, b) => a.sort - b.sort)
+  const todo = own.find((s) => s.kind === 'todo')
+  const base = todo ? todo.sort : 0
+  own.filter((s) => s.sort > base).forEach((s) => (s.sort += 3))
+  const stage = {}
+  ;[
+    ['gelegt', 'Termin gelegt'],
+    ['erschienen', 'Erschienen'],
+    ['nicht_erschienen', 'Nicht erschienen'],
+  ].forEach(([wert, name], i) => {
+    const id = uid()
+    stage[wert] = id
+    db.stages.push({ id, project_id: project.id, name, kind: 'doing', sort: base + 1 + i, probability: null, termin_ergebnis: wert, created_at: daysAgo(20) })
+  })
+  db.stages.forEach((s) => {
+    if (!('termin_ergebnis' in s)) s.termin_ergebnis = null
+  })
+  // Offene Deals in Sales-Pipelines, die aus „Partnervertrieb“ zuerst
+  const salesIds = new Set(db.projects.filter((p) => p.bereich === 'sales' && !p.archived).map((p) => p.id))
+  const doneStages = new Set(db.stages.filter((s) => s.kind === 'done').map((s) => s.id))
+  // Angeheftete Deals bleiben, wo sie sind (ihre Verweise prüft der Test b68)
+  const pinned = new Set((db.deal_angeheftet || []).map((x) => x.card_id))
+  const open = db.cards
+    .filter((c) => salesIds.has(c.project_id) && !c.archived && !doneStages.has(c.stage_id) && !pinned.has(c.id))
+    .sort((a, b) => (b.project_id === project.id) - (a.project_id === project.id))
+  const today = todayStr()
+  const plan = [
+    { inDays: -6, time: '10:00', ergebnis: 'erschienen', von: A, spalte: 'erschienen', titel: 'Erstgespräch' },
+    { inDays: -3, time: '14:30', ergebnis: 'nicht_erschienen', von: J, spalte: 'nicht_erschienen', titel: 'Erstgespräch' },
+    { inDays: -2, time: '09:00', ergebnis: 'abgesagt', von: null, uid: 'demo-termin-1@example.com', titel: '30 Minuten Kennenlernen' },
+    { inDays: -1, time: '11:00', ergebnis: null, spalte: 'gelegt', titel: 'Demo vor Ort' },
+    { inDays: 2, time: '15:00', ergebnis: null, uid: 'demo-termin-2@example.com', spalte: 'gelegt', titel: '30 Minuten Kennenlernen' },
+  ]
+  plan.forEach((x, i) => {
+    const card = open[i]
+    if (!card) return
+    const at = daysAgo(Math.max(1, -x.inDays))
+    const decided = x.ergebnis ? addDays(today, x.inDays) + 'T17:00:00.000Z' : null
+    db.aktivitaeten.push({
+      id: uid(),
+      owner: x.uid ? null : A,
+      card_id: card.id,
+      person_id: null,
+      org_id: null,
+      art: 'termin',
+      titel: x.titel,
+      faellig: addDays(today, x.inDays),
+      uhrzeit: x.time,
+      zustaendig: null,
+      bereich: 'sales',
+      erledigt_at: decided,
+      erledigt_von: x.ergebnis ? x.von : null,
+      ergebnis: x.ergebnis,
+      ergebnis_at: decided,
+      ergebnis_von: x.ergebnis ? x.von : null,
+      termin_uid: x.uid || null,
+      termin_weg_at: x.ergebnis === 'abgesagt' ? decided : null,
+      created_by: x.uid ? null : A,
+      created_at: at,
+      updated_at: decided || at,
+    })
+    if (x.spalte && card.project_id === project.id) card.stage_id = stage[x.spalte]
+  })
+}

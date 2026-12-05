@@ -36,7 +36,7 @@ const WITH_CREATED_AT = new Set(['team_members', 'projects', 'stages', 'organiza
 const DEFAULTS = {
   team_members: { role: 'mitglied', active: true, sales_team: null, team_lead: false, super_admin: false },
   projects: { color: '#37BA98', sort: 0, archived: false },
-  stages: { sort: 0, probability: null },
+  stages: { sort: 0, probability: null, termin_ergebnis: null },
   organizations: { website: null, domain: null, address: null, industry: null, labels: [], external_id: null },
   persons: { org_id: null, position: null, emails: [], phones: [], linkedin_url: null, labels: [], external_id: null, betreuer: null, herkunft: null },
   meetings: {
@@ -78,7 +78,7 @@ const DEFAULTS = {
   event_persons: {},
   emails: { to_emails: [], cc_emails: [], attachments: [] },
   email_persons: {},
-  aktivitaeten: { owner: null, card_id: null, person_id: null, org_id: null, art: 'wiedervorlage', titel: null, uhrzeit: null, zustaendig: null, bereich: null, erledigt_at: null, erledigt_von: null, created_by: null },
+  aktivitaeten: { owner: null, card_id: null, person_id: null, org_id: null, art: 'wiedervorlage', titel: null, uhrzeit: null, zustaendig: null, bereich: null, erledigt_at: null, erledigt_von: null, created_by: null, ergebnis: null, ergebnis_at: null, ergebnis_von: null, termin_uid: null, termin_weg_at: null },
   unteraufgaben: { zustaendig: null, faellig: null, position: 0, erledigt_at: null, erledigt_von: null, created_by: null },
 }
 
@@ -129,6 +129,9 @@ export function prepareInsert(table, row, me) {
     r.titel = String(r.titel || '').trim() || null
     r.zustaendig = String(r.zustaendig || '').trim().toLowerCase() || null
     if (r.erledigt_at && me) r.erledigt_von = me
+    // Kalender-Kennung setzt nur die Datenbank (60_termin_kennzahlen.sql)
+    if (me) r.termin_uid = r.termin_weg_at = null
+    activityResultClean(r, null, me)
   }
   // Wer geteilt hat (Standardwert in 05_projekte_teilen.sql)
   if ((table === 'card_shares' || table === 'project_shares') && me && !r.created_by) r.created_by = me
@@ -158,6 +161,9 @@ export function prepareUpdate(table, old, patch, me = null) {
     if ('zustaendig' in patch) r.zustaendig = String(patch.zustaendig || '').trim().toLowerCase() || null
     if (!r.erledigt_at) r.erledigt_von = null
     r.bereich = r.bereich || old.bereich || null
+    r.termin_uid = old.termin_uid ?? null
+    r.termin_weg_at = old.termin_weg_at ?? null
+    activityResultClean(r, old, me)
   }
   return r
 }
@@ -797,4 +803,73 @@ export function internEntryCheck(row, old, me) {
   r.updated_by = me
   r.updated_at = now
   return r
+}
+
+// ------------------------------------------------------------
+// Termine mit Ergebnis (60_termin_kennzahlen.sql), für Demo und die sofortige Anzeige
+// ------------------------------------------------------------
+export const TERMIN_RESULT_VALUES = ['erschienen', 'nicht_erschienen', 'abgesagt']
+// Wie tg_aktivitaeten_ergebnis(): nur bei Terminen, wer und wann, mit Ergebnis erledigt
+export function activityResultClean(r, old, me) {
+  if (r.ergebnis && r.art !== 'termin') throw dbError('23514', t('Ein Ergebnis gibt es nur bei Terminen.'))
+  if (r.ergebnis && !TERMIN_RESULT_VALUES.includes(r.ergebnis)) throw dbError('23514', 'aktivitaeten_ergebnis_check')
+  if (!old || (r.ergebnis || null) !== (old.ergebnis || null)) {
+    if (!r.ergebnis) {
+      r.ergebnis = r.ergebnis_at = r.ergebnis_von = null
+    } else {
+      r.ergebnis_at = nowIso()
+      r.ergebnis_von = me ? lower(me) : null
+      if (!r.erledigt_at) {
+        r.erledigt_at = nowIso()
+        r.erledigt_von = me ? lower(me) : null
+      }
+    }
+  } else {
+    r.ergebnis_at = old.ergebnis_at ?? null
+    r.ergebnis_von = old.ergebnis_von ?? null
+  }
+  return r
+}
+
+// Spalte einer Pipeline mit diesem Termin-Bezug (gelegt, erschienen, nicht_erschienen)
+export const terminStageOf = (db, projectId, wert) => (db.stages || []).find((s) => s.project_id === projectId && s.termin_ergebnis === wert) || null
+
+// Wie termin_spalte_setzen(): Ziel für den Deal oder null (nie aus „Erledigt“, nie archiviert)
+function terminMoveTarget(db, cardId, wert) {
+  const card = (db.cards || []).find((c) => c.id === cardId)
+  if (!card || card.archived) return null
+  const current = db.stages.find((s) => s.id === card.stage_id)
+  if (current && current.kind === 'done') return null
+  const target = terminStageOf(db, card.project_id, wert)
+  return target && target.id !== card.stage_id ? { card, stageId: target.id } : null
+}
+
+// Wie tg_aktivitaeten_termin_spalte(): neuer offener Termin nach „Termin gelegt“, Ergebnis in seine Spalte
+export function terminStageMove(db, act, old = null) {
+  if (!act || !act.card_id || act.art !== 'termin') return null
+  if (!old) {
+    if (!act.ergebnis && !act.erledigt_at) return terminMoveTarget(db, act.card_id, 'gelegt')
+    if (act.ergebnis === 'erschienen' || act.ergebnis === 'nicht_erschienen') return terminMoveTarget(db, act.card_id, act.ergebnis)
+    return null
+  }
+  if ((act.ergebnis || null) === (old.ergebnis || null)) return null
+  if (act.ergebnis === 'erschienen' || act.ergebnis === 'nicht_erschienen') return terminMoveTarget(db, act.card_id, act.ergebnis)
+  if (!act.ergebnis && !act.erledigt_at) return terminMoveTarget(db, act.card_id, 'gelegt')
+  return null
+}
+
+// Wie tg_cards_termin_ergebnis(): Deal in „Erschienen“ oder „Nicht erschienen“ gezogen. Liefert
+// { id, ergebnis } für einen vorhandenen Termin oder { insert } für einen neuen, sonst null.
+export function terminResultForStage(db, oldCard, card) {
+  if (!oldCard || card.stage_id === oldCard.stage_id || card.archived) return null
+  const stage = db.stages.find((s) => s.id === card.stage_id)
+  const wert = stage && stage.termin_ergebnis
+  if (wert !== 'erschienen' && wert !== 'nicht_erschienen') return null
+  const today = berlinDatePlus(0)
+  const open = (db.aktivitaeten || []).filter((a) => a.card_id === card.id && a.art === 'termin' && !a.ergebnis)
+  const past = open.filter((a) => a.faellig <= today).sort((a, b) => b.faellig.localeCompare(a.faellig) || String(b.uhrzeit || '').localeCompare(String(a.uhrzeit || '')))
+  const next = open.filter((a) => a.faellig > today).sort((a, b) => a.faellig.localeCompare(b.faellig))
+  const hit = past[0] || next[0]
+  if (hit) return { id: hit.id, ergebnis: wert }
+  return { insert: { card_id: card.id, art: 'termin', faellig: today, ergebnis: wert } }
 }

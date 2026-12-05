@@ -30,6 +30,8 @@ import {
   activityKind,
   activityText,
   completeActivity,
+  terminBadgeOf,
+  terminResult,
   avatarUrl,
   getCard,
   sharesOf,
@@ -122,8 +124,9 @@ export function activityWhen(a) {
 
 // Marke der nächsten offenen Aktivität einer Aufgabe: Symbol der Art und wann, rot wenn
 // überfällig. Im Tooltip Art, Text und die Zahl weiterer.
-export function ActivityBadge({ cardId }) {
-  const open = openActivitiesOfCard(cardId)
+// skipId: diese Aktivität steht schon als eigene Marke da (TerminBadge)
+export function ActivityBadge({ cardId, skipId = null }) {
+  const open = openActivitiesOfCard(cardId).filter((a) => a.id !== skipId)
   if (!open.length) return null
   const a = open[0]
   const kind = activityKind(a.art)
@@ -131,6 +134,29 @@ export function ActivityBadge({ cardId }) {
   const more = open.length - 1
   const tip = t('Nächste Aktivität: {kind}', { kind: t(kind.label) }) + (a.titel ? ', ' + a.titel : '') + (more ? t(', dazu {n} weitere', { n: more }) : '')
   return html`<span class=${'badge act-badge due-' + when.tone} title=${tip} aria-label=${tip}><${Icon} name=${kind.icon} size=${12} />${when.text}</span>`
+}
+
+// Termin auf der Karte (60_termin_kennzahlen.sql): der nächste offene mit Datum, vorbei ohne
+// Ergebnis rot „Ergebnis fehlt“, sonst das letzte Ergebnis (Erschienen grün, Nicht erschienen rot)
+export function TerminBadge({ info }) {
+  if (!info) return null
+  const a = info.a
+  if (info.open) {
+    const when = activityWhen(a)
+    const past = a.faellig < todayStr()
+    const text = past ? t('Termin: Ergebnis fehlt') : t('Termin {when}', { when: when.text })
+    const tip = t('Termin') + (a.titel ? ': ' + a.titel : '') + ', ' + fmtDate(a.faellig) + (a.uhrzeit ? ' ' + String(a.uhrzeit).slice(0, 5) : '')
+    return html`<span class=${'badge termin-badge due-' + (past ? 'overdue' : when.tone)} title=${tip}><${Icon} name="calendar" size=${12} />${text}</span>`
+  }
+  const r = terminResult(a.ergebnis)
+  if (!r) return null
+  const tip = t('Termin am {date}: {result}', { date: fmtDate(a.faellig), result: r.label })
+  return html`<span class=${'badge termin-badge termin-' + r.tone} title=${tip}><${Icon} name="calendar" size=${12} />${r.label}</span>`
+}
+// Termin- und Aktivitätsmarke zusammen, ohne denselben Termin doppelt
+export function CardActivityBadges({ cardId, done }) {
+  const info = terminBadgeOf(cardId)
+  return html`<${TerminBadge} info=${info} />${!done && html`<${ActivityBadge} cardId=${cardId} skipId=${info && info.open ? info.a.id : null} />`}`
 }
 
 // Marke „Neu“: Kollegen haben seit meinem letzten Öffnen etwas geändert
@@ -245,7 +271,7 @@ export function TaskRow({ card, showSince, sinceText, checkActivity, nextHint })
         ${assignedToOther(card) && html`<${Avatar} email=${card.assignee} />`}
         <${PrioBadge} priority=${card.priority} />
         ${!done && html`<${DueBadge} due=${card.due_date} />`}
-        ${!done && html`<${ActivityBadge} cardId=${card.id} />`}
+        <${CardActivityBadges} cardId=${card.id} done=${done} />
         ${showSince && html`<span class="badge due-later">${sinceText}</span>`}
       </div>
       ${nextHint && html`<div class="task-next">${nextHint}</div>`}

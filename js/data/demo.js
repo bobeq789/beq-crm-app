@@ -1,7 +1,7 @@
 // Demo-Modus: Daten liegen nur in diesem Browser (localStorage). Gleiche Schnittstelle wie supabase.js.
 // Mit ?demo&gast sieht man die App so, wie ein Gast sie sieht.
 import { local, matches, uid } from '../lib/util.js'
-import { buildSeed, seedPins, seedIntern, seedTemplates, seedMeetingVisibility, seedTranscripts, DEMO_FIREFLIES, DEMO_DOCS, DEMO_ME, DEMO_GUEST, DEMO_TEAM } from './seed.js'
+import { buildSeed, seedPins, seedIntern, seedTemplates, seedTermine, seedMeetingVisibility, seedTranscripts, DEMO_FIREFLIES, DEMO_DOCS, DEMO_ME, DEMO_GUEST, DEMO_TEAM } from './seed.js'
 import { firefliesId, parseFirefliesMail, formatSentences } from '../lib/fireflies.js'
 import {
   prepareInsert,
@@ -25,6 +25,8 @@ import {
   newInboxMails,
   mailSpurRows,
   closedDealMove,
+  terminStageMove,
+  terminResultForStage,
   cascadeDelete,
   guestView,
   dbError,
@@ -87,6 +89,11 @@ export function createDemoApi({ asGuest = false, asMember = null } = {}) {
     db.intern_dateien = seeded.files
     local.set(KEY, db)
   }
+  // Termine mit Ergebnis und Termin-Spalten (60_termin_kennzahlen.sql) gab es in älteren Demo-Ständen noch nicht
+  if (!db.stages.some((s) => 'termin_ergebnis' in s)) {
+    seedTermine(db)
+    local.set(KEY, db)
+  }
   // Mail-Vorlagen (59_mail_vorlagen.sql) gab es in älteren Demo-Ständen noch nicht
   if (!Array.isArray(db.mail_vorlagen)) {
     db.mail_vorlagen = seedTemplates()
@@ -132,6 +139,31 @@ export function createDemoApi({ asGuest = false, asMember = null } = {}) {
     const moved = prepareUpdate('cards', hit.card, { stage_id: hit.stageId })
     db.cards = db.cards.map((c) => (c.id === moved.id ? moved : c))
     db.card_events.push(...cardEventsFor(db, 'update', hit.card, moved, me))
+  }
+  // Termine und Spalten gekoppelt (60_termin_kennzahlen.sql): Termin schiebt den Deal, Spalte setzt das Ergebnis
+  const moveForTermin = (act, oldAct = null) => {
+    const hit = terminStageMove(db, act, oldAct)
+    if (!hit) return
+    const moved = prepareUpdate('cards', hit.card, { stage_id: hit.stageId })
+    db.cards = db.cards.map((c) => (c.id === moved.id ? moved : c))
+    db.card_events.push(...cardEventsFor(db, 'update', hit.card, moved, me))
+  }
+  const resultForStage = (oldCard, card) => {
+    const hit = terminResultForStage(db, oldCard, card)
+    if (!hit) return
+    if (hit.insert) {
+      const act = prepareInsert('aktivitaeten', hit.insert, me)
+      act.bereich = activityAreaSuggestion(db, act)
+      db.aktivitaeten = [...db.aktivitaeten, act]
+      afterInsert(db, 'aktivitaeten', act)
+      db.card_events.push(...activityEventsFor(act, me))
+      return
+    }
+    const old = db.aktivitaeten.find((a) => a.id === hit.id)
+    const act = prepareUpdate('aktivitaeten', old, { ergebnis: hit.ergebnis }, me)
+    db.aktivitaeten = db.aktivitaeten.map((a) => (a.id === act.id ? act : a))
+    afterUpdate(db, 'aktivitaeten', act)
+    db.card_events.push(...activityEventsFor(act, me, old))
   }
   const isAdmin = () => db.team_members.some((t) => t.email === me && t.active && t.role === 'admin')
   const isSuperAdmin = () => db.team_members.some((t) => t.email === me && t.active && t.role === 'admin' && t.super_admin)
@@ -504,6 +536,7 @@ export function createDemoApi({ asGuest = false, asMember = null } = {}) {
       // Verlauf wie die Trigger in der Datenbank
       if (table === 'cards') db.card_events.push(...cardEventsFor(db, 'insert', null, r, me))
       if (table === 'aktivitaeten') db.card_events.push(...activityEventsFor(r, me))
+      if (table === 'aktivitaeten') moveForTermin(r)
       if (table === 'unteraufgaben') db.card_events.push(...subtaskEventsFor('insert', r, me))
       if (table === 'cards') waitingFollowUp(null, r)
       if (table === 'deals') moveClosedDeal(null, r)
@@ -557,12 +590,14 @@ export function createDemoApi({ asGuest = false, asMember = null } = {}) {
       if (table === 'aktivitaeten') {
         afterUpdate(db, table, r)
         db.card_events.push(...activityEventsFor(r, me, old))
+        moveForTermin(r, old)
       }
       if (table === 'unteraufgaben') {
         afterUpdate(db, table, r)
         db.card_events.push(...subtaskEventsFor('update', r, me, old))
       }
       if (table === 'cards') waitingFollowUp(old, r)
+      if (table === 'cards') resultForStage(old, r)
       if (table === 'deals') moveClosedDeal(old, r)
       const share = table === 'cards' && !asGuest && autoShareFor(db, old, r)
       if (share) db.card_shares.push(share)

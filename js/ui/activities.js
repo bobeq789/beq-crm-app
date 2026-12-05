@@ -27,6 +27,9 @@ import {
   myEmail,
   isGuest,
   activityAreaFor,
+  TERMIN_RESULTS,
+  terminResult,
+  setActivityResult,
 } from '../store.js'
 import { openCard } from '../router.js'
 import { Tile, activityWhen } from './common.js'
@@ -136,11 +139,31 @@ function ActivityContext({ a, here }) {
   return null
 }
 
+// Ergebnis eines Termins setzen (60_termin_kennzahlen.sql). Mit Ergebnis ist er erledigt, die
+// Datenbank schiebt den Deal in die passende Spalte, wenn die Pipeline eine hat.
+export function TerminResultButtons({ a, compact = false }) {
+  if (isGuest()) return null
+  return html`<div class="act-results" role="group" aria-label=${t('Ergebnis des Termins')}>
+    ${!compact && html`<span class="muted small">${t('Ergebnis:')}</span>`}
+    ${TERMIN_RESULTS.map(
+      (r) => html`<button type="button" class="chip-btn small" key=${r.value} onClick=${() => setActivityResult(a, r.value)}>${r.label}</button>`
+    )}
+  </div>`
+}
+
+// Termin aus einem verbundenen Kalender (die Datenbank hat ihn verknüpft)
+function CalendarMark({ a }) {
+  if (!a.termin_uid) return null
+  return html`<span class="muted small act-source" title=${t('Aus dem Kalender übernommen. Verschiebt oder storniert der Kontakt, ändert sich das hier mit.')}><${Icon} name="calendar" size=${12} />${t('Kalender')}</span>`
+}
+
 function ActivityItem({ a, here, onEdit, onDone }) {
   const kind = activityKind(a.art)
   const when = activityWhen(a)
   const other = a.zustaendig && norm(a.zustaendig) !== norm(myEmail())
-  return html`<li class="act-item">
+  // Termin ist dran oder vorbei: Ergebnis gleich hier setzen
+  const askResult = a.art === 'termin' && a.faellig <= todayStr()
+  return html`<li class=${'act-item' + (askResult ? ' act-termin' : '')}>
     <button type="button" class="check" title=${t('Abhaken')} aria-label=${t('Abhaken: {text}', { text: activityText(a) })} onClick=${() => onDone(a)}>
       <${Icon} name="check" size=${16} />
     </button>
@@ -151,21 +174,28 @@ function ActivityItem({ a, here, onEdit, onDone }) {
       </button>
       <${ActivityContext} a=${a} here=${here} />
     </div>
+    <${CalendarMark} a=${a} />
     ${other && html`<span class="muted small act-holder-name" title=${t('Zuständig')}>${firstName(memberName(a.zustaendig))}</span>`}
     <span class=${'badge due-' + when.tone}>${when.text}</span>
+    ${askResult && html`<${TerminResultButtons} a=${a} />`}
   </li>`
 }
 
 function DoneItem({ a, here }) {
   const kind = activityKind(a.art)
-  return html`<li class="act-item act-done">
+  const result = terminResult(a.ergebnis)
+  // Termin ohne Ergebnis nur abgehakt: Ergebnis nachtragen
+  const askResult = a.art === 'termin' && !a.ergebnis
+  return html`<li class=${'act-item act-done' + (askResult ? ' act-termin' : '')}>
     <span class="check checked" aria-hidden="true"><${Icon} name="check" size=${16} /></span>
     <div class="act-body">
       <span class="act-main"><${Icon} name=${kind.icon} size=${16} /><span class="act-title">${activityText(a)}</span></span>
       <${ActivityContext} a=${a} here=${here} />
     </div>
-    <span class="muted small">${fmtDate(String(a.erledigt_at).slice(0, 10))}</span>
+    ${result && html`<span class=${'badge termin-' + result.tone} title=${a.ergebnis_von ? t('Gesetzt von {name}', { name: memberName(a.ergebnis_von) }) : t('Automatisch aus dem Kalender')}>${result.label}</span>`}
+    <span class="muted small">${fmtDate(a.art === 'termin' ? a.faellig : String(a.erledigt_at).slice(0, 10))}</span>
     <button type="button" class="link-btn small" onClick=${() => reopenActivity(a)}>${t('Wieder öffnen')}</button>
+    ${askResult && html`<${TerminResultButtons} a=${a} />`}
   </li>`
 }
 

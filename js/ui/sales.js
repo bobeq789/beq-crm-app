@@ -6,7 +6,8 @@ import { local, todayStr, fmtEuro, fmtDate, norm, addDays } from '../lib/util.js
 import { state, myEmail, memberName, activeProjects, getCard, getStage, getOrg, getPerson, salesPeople } from '../store.js'
 import { Icon } from '../lib/icons.js'
 import { openCard } from '../router.js'
-import { PageHead, Tile, Empty, Field, useIsMobile } from './common.js'
+import { PageHead, Tile, Empty, Field, useIsMobile, Segmented } from './common.js'
+import { TerminStats, terminLabels } from './termine.js'
 import { t, getLang } from '../i18n.js'
 
 const MONTHS = ['Jan.', 'Feb.', 'März', 'Apr.', 'Mai', 'Juni', 'Juli', 'Aug.', 'Sept.', 'Okt.', 'Nov.', 'Dez.']
@@ -311,6 +312,9 @@ export function SalesPage() {
   const [custom, setCustom] = useState({ from: '', to: '' })
   const [owner, setOwner] = useState('')
   const [projectId, setProjectId] = useState('')
+  // „Umsatz“ oder „Termine“ (60_termin_kennzahlen.sql), je Gerät gemerkt
+  const [tab, setTab] = useState(local.get('beqcrm-sales-tab', 'umsatz'))
+  const [label, setLabel] = useState('')
   const people = salesPeople()
   const me = state.db.team_members.find((m) => norm(m.email) === norm(myEmail()))
   const [from, to] = periodRange(period, todayStr(), custom)
@@ -333,7 +337,18 @@ export function SalesPage() {
 
   return html`<div class="page">
     <${PageHead} kicker="Sales" title="Sales" />
-    <p class="muted">${scope} ${t('Alle Werte in Euro, netto ohne MwSt.')}</p>
+    <div class="sales-tabs">
+      <${Segmented}
+        label="Ansicht"
+        options=${[{ value: 'umsatz', label: 'Umsatz' }, { value: 'termine', label: getLang() === 'en' ? 'Meetings' : 'Termine' }]}
+        value=${tab}
+        onChange=${(v) => {
+          setTab(v)
+          local.set('beqcrm-sales-tab', v)
+        }}
+      />
+    </div>
+    <p class="muted">${scope} ${tab === 'umsatz' ? t('Alle Werte in Euro, netto ohne MwSt.') : t('Gezählt nach dem Datum des Termins.')}</p>
 
     <div class="sales-filters">
       <${Field} label=${t('Zeitraum')} htmlFor="sales-period">
@@ -357,9 +372,19 @@ export function SalesPage() {
           ${activeProjects().map((p) => html`<option value=${p.id}>${p.name}</option>`)}
         </select>
       <//>
+      ${tab === 'termine' &&
+      html`<${Field} label="Label" htmlFor="sales-label">
+        <select id="sales-label" value=${label} onChange=${(e) => setLabel(e.target.value)}>
+          <option value="">${t('Alle Labels')}</option>
+          ${terminLabels().map((l) => html`<option value=${l}>${l}</option>`)}
+        </select>
+      <//>`}
     </div>
     <p class="muted small sales-range">${t('{from} bis {to}', { from: fmtDate(from), to: fmtDate(to) })}</p>
 
+    ${tab === 'termine' && html`<${TerminStats} from=${from} to=${to} owner=${owner} projectId=${projectId} label=${label} />`}
+    ${tab === 'umsatz' &&
+    html`
     ${deals.length === 0 &&
     html`<${Empty}>${t('Noch keine Deals mit Wert. Den Wert trägst du im Deal unter „Wert und Status“ ein.')}<//>`}
 
@@ -480,5 +505,6 @@ export function SalesPage() {
       ${r.reasons.length > 0 &&
       html`<p class="muted small">${t('Verlustgründe: {list}', { list: r.reasons.map(([reason, n]) => `${reason} (${n})`).join(', ') })}</p>`}
     <//>
+    `}
   </div>`
 }

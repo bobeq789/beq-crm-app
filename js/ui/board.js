@@ -46,9 +46,10 @@ import {
   cardHolders,
   pinsInProject,
   isNew,
+  TERMIN_STAGE_KINDS,
 } from '../store.js'
 import { navigate, openCard } from '../router.js'
-import { PageHead, Dot, Avatar, PrioBadge, DueBadge, NewBadge, Modal, Field, Empty, Labels, ActivityBadge, dialogKinds, useIsMobile, Segmented } from './common.js'
+import { PageHead, Dot, Avatar, PrioBadge, DueBadge, NewBadge, Modal, Field, Empty, Labels, CardActivityBadges, dialogKinds, useIsMobile, Segmented } from './common.js'
 import { CardTable } from './cardtable.js'
 import { t, stageLabel, locale } from '../i18n.js'
 
@@ -90,7 +91,7 @@ export function BoardCard({ card, draggable, viewer = null, showProject = false,
         ${sharesOf(card.id).length > 0 && html`<span class="bc-notes" title=${t('Mit einem Gast geteilt')}><${Icon} name="share" size=${14} /></span>`}
         ${noteCount > 0 && html`<span class="bc-notes" title=${noteCount === 1 ? t('1 Notiz') : t('{n} Notizen', { n: noteCount })}><${Icon} name="note" size=${14} />${noteCount}</span>`}
         ${card.archived && html`<span class="badge">${t('Archiv')}</span>`}
-        ${!isDone && html`<${ActivityBadge} cardId=${card.id} />`}
+        <${CardActivityBadges} cardId=${card.id} done=${isDone} />
         <${DealBadge} card=${card} />
       </span>
     </button>
@@ -823,6 +824,22 @@ async function newProject() {
 // ------------------------------------------------------------
 // Projekt-Einstellungen: Name, Farbe, Archiv, Spalten
 // ------------------------------------------------------------
+// Termin-Bezug einer Spalte (60_termin_kennzahlen.sql): „Termin gelegt“, „Erschienen“, „Nicht
+// erschienen“. Je Pipeline jeder höchstens einmal. Die Datenbank koppelt Spalte und Ergebnis am Termin.
+function StageTerminSelect({ stage }) {
+  const taken = new Set(stagesOf(stage.project_id).filter((s) => s.id !== stage.id && s.termin_ergebnis).map((s) => s.termin_ergebnis))
+  return html`<select
+    class="stage-termin"
+    value=${stage.termin_ergebnis || ''}
+    aria-label=${t('Termin-Bezug der Spalte „{name}“', { name: stageLabel(stage.name) })}
+    title=${t('Termin-Bezug: Deals kommen von selbst in diese Spalte, wenn ein Termin gelegt ist oder sein Ergebnis feststeht. Wer einen Deal hierher zieht, setzt das Ergebnis am Termin.')}
+    onChange=${(e) => update('stages', stage.id, { termin_ergebnis: e.target.value || null })}
+  >
+    <option value="">${t('Ohne Termin')}</option>
+    ${TERMIN_STAGE_KINDS.map((k) => html`<option value=${k.value} disabled=${taken.has(k.value)}>${k.label}</option>`)}
+  </select>`
+}
+
 function StageRow({ stage }) {
   const [name, setName] = useState(stage.name)
   useEffect(() => setName(stage.name), [stage.name])
@@ -840,6 +857,7 @@ function StageRow({ stage }) {
       : html`<select value=${stage.kind} aria-label=${t('Art der Spalte')} onChange=${(e) => update('stages', stage.id, { kind: e.target.value })}>
           ${SETTINGS.stageKinds.filter((k) => k.value !== 'done').map((k) => html`<option value=${k.value}>${k.label}</option>`)}
         </select>`}
+    ${isDone ? html`<span class="stage-termin-none"></span>` : html`<${StageTerminSelect} stage=${stage} />`}
     <label class="stage-prob" title=${t('Wahrscheinlichkeit für neue Deals in dieser Spalte (Sales)')}>
       <input
         type="number"
@@ -941,6 +959,7 @@ function ProjectSettings({ d }) {
     <//>
     <h3 class="section-title">${t('Spalten')}</h3>
     <p class="muted small">${t('Die Art bestimmt, wo Deals in der Übersicht erscheinen. Namen kannst du frei wählen. Die Prozentzahl ist die Wahrscheinlichkeit für Deals in dieser Spalte (für den gewichteten Wert in „Sales“), leer heißt ohne.')}</p>
+    <p class="muted small">${t('Mit dem Termin-Bezug („Termin gelegt“, „Erschienen“, „Nicht erschienen“) wandern Deals von selbst in die Spalte, sobald ein Termin gelegt ist oder sein Ergebnis feststeht. Wer einen Deal in „Erschienen“ oder „Nicht erschienen“ zieht, setzt das Ergebnis am Termin.')}</p>
     <ul class="stage-list">
       ${stages.map((s) => html`<${StageRow} key=${s.id} stage=${s} />`)}
     </ul>

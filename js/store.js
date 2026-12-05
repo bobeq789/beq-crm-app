@@ -1935,6 +1935,8 @@ export async function insert(table, row, opts = {}) {
     if (table === 'cards' && cardKind(saved) === 'waiting') refreshCardActivities(saved.id)
     // Deal gleich abgeschlossen: die Datenbank schiebt die Aufgabe nach „Erledigt“ (28_deal_abschluss.sql)
     if (table === 'deals' && isClosedDeal(saved)) refreshCard(saved.card_id)
+    // Neuer Termin: die Datenbank kann den Deal nach „Termin gelegt“ schieben (60_termin_kennzahlen.sql)
+    if (table === 'aktivitaeten' && saved.art === 'termin' && saved.card_id) refreshCard(saved.card_id)
     return saved
   } catch (err) {
     if (opts.quiet) await reload()
@@ -1958,6 +1960,8 @@ export async function update(table, id, patch, opts = {}) {
     if (table === 'cards' && 'stage_id' in patch && patch.stage_id !== old.stage_id) refreshCardActivities(id)
     // Deal gewonnen oder verloren: die Datenbank schiebt die Aufgabe nach „Erledigt“ (28_deal_abschluss.sql)
     if (table === 'deals' && isClosedDeal(saved) && !isClosedDeal(old)) refreshCard(saved.card_id)
+    // Ergebnis am Termin: die Datenbank kann den Deal in die passende Spalte schieben (60_termin_kennzahlen.sql)
+    if (table === 'aktivitaeten' && saved.art === 'termin' && saved.card_id && (saved.ergebnis || null) !== (old.ergebnis || null)) refreshCard(saved.card_id)
     return saved
   } catch (err) {
     if (opts.quiet) await reload()
@@ -2358,7 +2362,45 @@ export async function completeActivity(a) {
   if (saved) toast(t('{kind} erledigt', { kind: activityKind(a.art).label }), { action: { label: t('Rückgängig'), run: () => reopenActivity(a) } })
   return saved
 }
-export const reopenActivity = (a) => update('aktivitaeten', a.id, { erledigt_at: null })
+// Wieder öffnen nimmt bei Terminen auch das Ergebnis weg
+export const reopenActivity = (a) => update('aktivitaeten', a.id, a.ergebnis ? { erledigt_at: null, ergebnis: null } : { erledigt_at: null })
+
+// ------------------------------------------------------------
+// Termine mit Ergebnis (60_termin_kennzahlen.sql): erschienen, nicht erschienen, abgesagt/verschoben.
+// Mit Ergebnis gilt der Termin als erledigt. Die Datenbank schiebt den Deal in die Spalte mit
+// demselben Termin-Bezug (stages.termin_ergebnis), wenn es sie in der Pipeline gibt.
+// ------------------------------------------------------------
+export const TERMIN_RESULTS = [
+  { value: 'erschienen', get label() { return t('Erschienen') }, tone: 'won' },
+  { value: 'nicht_erschienen', get label() { return t('Nicht erschienen') }, tone: 'lost' },
+  { value: 'abgesagt', get label() { return t('Abgesagt/verschoben') }, tone: 'off' },
+]
+export const terminResult = (value) => TERMIN_RESULTS.find((r) => r.value === value) || null
+// Spalten mit Termin-Bezug (Einstellung je Spalte in den Pipeline-Einstellungen)
+export const TERMIN_STAGE_KINDS = [
+  { value: 'gelegt', get label() { return t('Termin gelegt') } },
+  { value: 'erschienen', get label() { return t('Erschienen') } },
+  { value: 'nicht_erschienen', get label() { return t('Nicht erschienen') } },
+]
+export async function setActivityResult(a, ergebnis) {
+  const before = a.ergebnis || null
+  const saved = await update('aktivitaeten', a.id, { ergebnis })
+  if (saved && ergebnis) {
+    toast(t('Termin: {result}', { result: terminResult(ergebnis).label }), {
+      action: { label: t('Rückgängig'), run: () => update('aktivitaeten', a.id, before ? { ergebnis: before } : { ergebnis: null, erledigt_at: null }) },
+    })
+  }
+  return saved
+}
+// Termin auf der Karte: der nächste offene, sonst der zuletzt entschiedene
+export function terminBadgeOf(cardId) {
+  const list = activitiesOfCard(cardId).filter((a) => a.art === 'termin')
+  if (!list.length) return null
+  const open = list.filter((a) => !a.erledigt_at && !a.ergebnis).sort(activitySort)
+  if (open.length) return { a: open[0], open: true }
+  const decided = list.filter((a) => a.ergebnis).sort((x, y) => String(y.ergebnis_at || y.faellig).localeCompare(String(x.ergebnis_at || x.faellig)))
+  return decided.length ? { a: decided[0], open: false } : null
+}
 export async function deleteActivity(a) {
   const ok = await confirmDialog({ title: t('Aktivität löschen?'), text: t('„{text}“ ist danach weg. Erledigtes besser abhaken.', { text: activityText(a) }), confirmLabel: t('Löschen'), danger: true })
   if (!ok) return false
