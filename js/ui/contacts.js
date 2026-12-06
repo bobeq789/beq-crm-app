@@ -29,7 +29,8 @@ import {
 import { navigate, openCard, openEvent } from '../router.js'
 import { EmailList, emailCount } from './emails.js'
 import { ActivitySection } from './activities.js'
-import { PageHead, Tile, Empty, Labels, TaskRow, Notes, Field, ListInput, LabelPicker, EntityPicker, Segmented, Avatar, CallLink } from './common.js'
+import { UnknownCallsTile } from './calls.js'
+import { PageHead, Tile, Empty, Labels, TaskRow, Notes, Field, ListInput, LabelPicker, EntityPicker, Segmented, Avatar, CallLink, CallButton } from './common.js'
 import { t, locale } from '../i18n.js'
 
 // Beim Sortieren Titel wie „Dr.“ überspringen
@@ -70,6 +71,7 @@ export function ContactsList() {
       title=${t('Kontakte')}
       actions=${html`<a class="btn btn-primary" href="#/kontakte/neu"><${Icon} name="plus" size=${18} /> ${t('Neuer Kontakt')}</a>`}
     />
+    ${!guest && html`<${UnknownCallsTile} />`}
     <div class="list-filters">
       <label class="search">
         <${Icon} name="search" size=${18} />
@@ -128,7 +130,7 @@ export function ContactsList() {
                 </span>
                 <${Icon} name="chevron" size=${18} cls="row-chevron" />
               </a>
-              <${CallLink} name=${p.name} phones=${p.phones} />
+              <${CallLink} name=${p.name} phones=${p.phones} personId=${p.id} />
             </li>`
           })}
         </ul>
@@ -257,7 +259,7 @@ export function ContactDetail({ id }) {
     </div>
     <div class="quick-actions">
       ${email && html`<button type="button" class="btn" onClick=${() => openDialog({ kind: 'new-event', guests: [email] })}><${Icon} name="calendar" size=${18} /> ${t('Termin einladen')}</button>`}
-      ${phone && html`<a class="btn" href=${telHref(phone)}><${Icon} name="phone" size=${18} /> ${t('Anrufen')}</a>`}
+      ${phone && html`<${CallButton} cls="btn" phone=${phone} name=${p.name} personId=${p.id}><${Icon} name="phone" size=${18} /> ${t('Anrufen')}<//>`}
       ${email && html`<a class="btn" href=${'mailto:' + email}><${Icon} name="mail" size=${18} /> ${t('Mailen')}</a>`}
       ${waPhone && html`<a class="btn" href=${waHref(waPhone)} target="_blank" rel="noopener noreferrer"><${Icon} name="whatsapp" size=${18} /> WhatsApp</a>`}
     </div>
@@ -276,7 +278,7 @@ export function ContactDetail({ id }) {
             ${(p.phones || []).map(
               (ph) => html`<li>
                 ${telHref(ph)
-                  ? html`<a href=${telHref(ph)}><${Icon} name="phone" size=${18} /> ${ph}</a>`
+                  ? html`<${CallButton} phone=${ph} name=${p.name} personId=${p.id}><${Icon} name="phone" size=${18} /> ${ph}<//>`
                   : html`<span class="contact-plain" title=${t('Diese Nummer lässt sich nicht automatisch wählen. Bitte unter „Bearbeiten“ prüfen.')}><${Icon} name="phone" size=${18} /> ${ph}</span>`}
                 ${waHref(ph) && html`<a class="icon-btn small" href=${waHref(ph)} target="_blank" rel="noopener noreferrer" aria-label=${t('WhatsApp an {phone}', { phone: ph })} title="WhatsApp"><${Icon} name="whatsapp" size=${18} /></a>`}
               </li>`

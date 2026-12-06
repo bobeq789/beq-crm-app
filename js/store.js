@@ -5,7 +5,7 @@ import { useState, useEffect } from './lib/preact.js'
 import { SETTINGS } from './settings.js'
 import { setLang, t } from './i18n.js'
 import { uid, local, todayStr, addDays, fmtDate, firstName, initials, norm, safeFileName } from './lib/util.js'
-import { prepareInsert, prepareUpdate, afterInsert, afterUpdate, cascadeDelete, emptyDb, recalcDeal, isClosedDeal, activityAreaSuggestion, touchCard } from './data/rules.js'
+import { prepareInsert, prepareUpdate, afterInsert, afterUpdate, cascadeDelete, emptyDb, recalcDeal, isClosedDeal, activityAreaSuggestion, touchCard, callCardFor } from './data/rules.js'
 import { parseGeminiMail, sameTitle, isGeminiMail } from './lib/gemini.js'
 import { firefliesId, isFirefliesMail, firefliesTitle } from './lib/fireflies.js'
 import { similarDeals } from './lib/dupes.js'
@@ -63,6 +63,12 @@ export const state = {
   // Kalender, in denen ich Termine anlegen und ändern darf (62_termin_bearbeiten.sql,
   // kalender_schreibbar()): { calendar_id, name, postfach, google_id }, geladen mit reload()
   writableCalendars: [],
+  // CloudTalk (64_cloudtalk.sql, Dienst „cloudtalk“): { eingerichtet, konto } oder null (noch nicht
+  // gefragt). unknownCalls: Anrufe ohne Kontakt (offen). pendingCall: Anruf mit dem Handy, nach dem
+  // die App beim Zurückkommen „Anruf eintragen?“ fragt.
+  cloudtalk: null,
+  unknownCalls: [],
+  pendingCall: null,
   // Quellen für Transkripte (50_meeting_transkript.sql): Fireflies verbunden (true, false, null =
   // unbekannt oder SQL fehlt) und je eigenem Postfach „Gemini-Transkripte lesen“. Geladen von
   // loadTranscriptSources() auf der Seite Meetings und in den Einstellungen, nie für Gäste.
@@ -189,6 +195,8 @@ export function errorText(err) {
   if (/Transkript ist zu lang|Transkript ändert Claude|Fireflies-API-Schlüssel|Fireflies verbinden können|Fireflies-Schlüssel|nur an deinem eigenen Postfach/i.test(msg)) return t(msg)
   // Meldungen aus 51_mail_hinweis.sql (E-Mail bei neuen Deals)
   if (/Es wartet keine Adresse|Der Code ist abgelaufen|Zu viele Codes|E-Mail-Adresse sieht nicht|nur für Teammitglieder im CRM/i.test(msg)) return t(msg)
+  // Meldungen aus 64_cloudtalk.sql (Anrufe ohne Kontakt)
+  if (/Diesen Anruf gibt es nicht mehr|Diesen Kontakt gibt es nicht mehr/i.test(msg)) return t(msg)
   if (code === '42501' || /row-level security|permission denied/i.test(msg)) return t('Keine Berechtigung für diese Änderung.')
   if (code === '23503') return t('Das geht nicht, weil noch Einträge daran hängen.')
   if (code === '23505') return t('Diesen Eintrag gibt es schon.')
@@ -353,6 +361,8 @@ async function enterApp() {
   state.auth = 'ready'
   emit()
   loadPrefs().then(startMeetingAuto)
+  loadCloudTalk()
+  restorePendingCall()
   loadAvatarUrls()
   startFollowUp()
   import('./chat.js').then((m) => m.startChat()).catch(() => {})
@@ -591,6 +601,7 @@ export async function reload(throwErrors = false) {
     await loadFlags()
     await loadPins()
     await loadWritableCalendars()
+    await loadUnknownCalls()
     state.full = { meetings: new Set(), emails: new Set() }
     if (isDemo) {
       // Im Demo-Modus ist alles schon vollständig
@@ -2704,4 +2715,178 @@ export function moveCardToKind(card, kind) {
     return null
   }
   return update('cards', card.id, { stage_id: stage.id })
+}
+
+// ------------------------------------------------------------
+// Anrufen (64_cloudtalk.sql, Dienst „cloudtalk“, Wunsch vom 06.12.2026)
+// ------------------------------------------------------------
+// Jede Nummer lässt sich „Mit Handy“ (tel:-Link, das eigene Telefon) oder „Mit CloudTalk“ wählen.
+// CloudTalk ruft dann zuerst das eigene CloudTalk-Konto an (gleiche Adresse wie im CRM) und
+// verbindet danach mit dem Kontakt. Den Anruf meldet CloudTalk selbst ans CRM (Aktivität „Anruf“
+// mit Ergebnis, sonst „Anrufe ohne Kontakt“), die App trägt dafür nichts ein. Nach einem Anruf mit
+// dem Handy fragt die App beim Zurückkommen „Anruf eintragen?“ (Erreicht, Nicht erreicht, Mailbox).
+// Einstellung je Person: nutzer_einstellungen.werte.anrufen ('fragen', 'handy', 'cloudtalk').
+export const CALL_MODES = ['fragen', 'handy', 'cloudtalk']
+export async function loadCloudTalk() {
+  if (isGuest() || !api.cloudtalk) {
+    state.cloudtalk = { eingerichtet: false, konto: null }
+  } else {
+    // Ohne den Dienst (noch nicht hochgeladen) oder ohne Netz: wie nicht eingerichtet
+    state.cloudtalk = (await api.cloudtalk('status').catch(() => null)) || { eingerichtet: false, konto: null, fehler: true }
+  }
+  emit()
+  return state.cloudtalk
+}
+// Eigenes CloudTalk-Konto oder null (nicht eingerichtet, kein Konto mit meiner Adresse)
+export const cloudTalkAccount = () => (state.cloudtalk && state.cloudtalk.eingerichtet && state.cloudtalk.konto) || null
+export const callMode = () => (CALL_MODES.includes(state.prefs.anrufen) ? state.prefs.anrufen : 'fragen')
+
+// Klick auf eine Nummer. call: { phone, name, personId, cardId }. true heißt: der tel:-Link soll
+// das Telefon öffnen (Handy), false: die App kümmert sich (Auswahl oder CloudTalk).
+export function beginCall(call) {
+  const mode = callMode()
+  if (isGuest() || !cloudTalkAccount() || mode === 'handy') {
+    notePhoneCall(call)
+    return true
+  }
+  if (mode === 'cloudtalk') cloudTalkCall(call)
+  else openDialog({ kind: 'anrufen', call })
+  return false
+}
+export async function cloudTalkCall(call) {
+  try {
+    await api.cloudtalk('anrufen', { nummer: call.phone })
+    toast(t('CloudTalk ruft dich gleich an. Nimm ab, dann verbindet CloudTalk mit {name}.', { name: call.name || call.phone }))
+    // Im Demo-Modus meldet „CloudTalk“ den Anruf sofort, sonst kommt er mit dem nächsten Laden
+    if (isDemo) setTimeout(() => reload(), 200)
+    return true
+  } catch (err) {
+    toast(errorText(err), { error: true })
+    return false
+  }
+}
+
+// Anruf mit dem Handy merken. Verlässt die Person die Seite (Telefon-App) und kommt nach
+// mindestens 3 Sekunden zurück, fragt die App. Auch nach einem Neustart der App (sessionStorage),
+// höchstens 3 Stunden lang.
+const CALL_KEY = 'beqcrm-anruf'
+const CALL_MAX_MS = 3 * 3600000
+const CALL_MIN_MS = 3000
+let callWatching = false
+function storePendingCall() {
+  try {
+    if (state.pendingCall) sessionStorage.setItem(CALL_KEY, JSON.stringify(state.pendingCall))
+    else sessionStorage.removeItem(CALL_KEY)
+  } catch {
+    // ohne sessionStorage: nur bis zum Neuladen
+  }
+}
+export function notePhoneCall(call) {
+  if (isGuest() || !call || !call.phone) return
+  state.pendingCall = { phone: call.phone, name: call.name || null, personId: call.personId || null, cardId: call.cardId || null, at: Date.now(), left: false }
+  storePendingCall()
+  watchCallReturn()
+}
+function watchCallReturn() {
+  if (callWatching) return
+  callWatching = true
+  const leave = () => {
+    if (state.pendingCall && !state.pendingCall.left) {
+      state.pendingCall.left = true
+      storePendingCall()
+    }
+  }
+  document.addEventListener('visibilitychange', () => (document.visibilityState === 'hidden' ? leave() : askPendingCall()))
+  window.addEventListener('blur', leave)
+  window.addEventListener('focus', askPendingCall)
+}
+export function askPendingCall() {
+  const p = state.pendingCall
+  if (!p || document.visibilityState !== 'visible' || state.auth !== 'ready') return
+  if (!p.left) return
+  const age = Date.now() - p.at
+  // Gleich wieder da (Rückfrage des Browsers abgebrochen) oder zu alt: nicht fragen
+  if (age < CALL_MIN_MS || age > CALL_MAX_MS) {
+    state.pendingCall = null
+    storePendingCall()
+    return
+  }
+  // Ein anderer Dialog ist offen: beim nächsten Zurückkommen fragen
+  if (state.dialog) return
+  state.pendingCall = null
+  storePendingCall()
+  openDialog({ kind: 'anruf-eintragen', call: p })
+}
+function restorePendingCall() {
+  try {
+    const saved = JSON.parse(sessionStorage.getItem(CALL_KEY) || 'null')
+    if (saved && saved.at && Date.now() - saved.at < CALL_MAX_MS) {
+      state.pendingCall = { ...saved, left: true }
+      watchCallReturn()
+      setTimeout(askPendingCall, 500)
+    } else sessionStorage.removeItem(CALL_KEY)
+  } catch {
+    // nichts zu tun
+  }
+}
+// Wohin ein eingetragener Anruf gehört: an den Deal, von dem aus angerufen wurde, sonst wie bei
+// CloudTalk an den einzigen offenen Sales-Deal des Kontakts, sonst an den Kontakt
+export function callTarget(call) {
+  if (call.cardId && getCard(call.cardId)) return { card_id: call.cardId }
+  if (!call.personId) return null
+  const card = callCardFor(state.db, call.personId)
+  return card ? { card_id: card.id } : { person_id: call.personId }
+}
+export async function logPhoneCall(call, ergebnis) {
+  const target = callTarget(call)
+  if (!target) return null
+  const at = new Date(call.at || Date.now())
+  const pad = (n) => String(n).padStart(2, '0')
+  const saved = await createActivity({
+    ...target,
+    art: 'anruf',
+    faellig: `${at.getFullYear()}-${pad(at.getMonth() + 1)}-${pad(at.getDate())}`,
+    uhrzeit: `${pad(at.getHours())}:${pad(at.getMinutes())}`,
+    erledigt_at: new Date().toISOString(),
+    ergebnis,
+  })
+  if (saved) {
+    const label = (ANRUF_RESULTS.find((r) => r.value === ergebnis) || { label: ergebnis }).label
+    toast(t('Anruf eingetragen: {result}', { result: label }))
+  }
+  return saved
+}
+
+// Anrufe ohne Kontakt (Nummer bei keinem Kontakt): eigene und solche ohne Person, Admins alle.
+// Zuordnen legt die Aktivität an und merkt sich die Nummer am Kontakt (anruf_zuordnen()).
+export async function loadUnknownCalls() {
+  state.unknownCalls = isGuest() || !api.unknownCalls ? [] : (await api.unknownCalls().catch(() => [])) || []
+}
+export const unknownCalls = () => state.unknownCalls || []
+export async function assignUnknownCall(row, personId, remember) {
+  try {
+    await api.assignUnknownCall(row.id, personId, remember)
+    await reload()
+    toast(t('Anruf beim Kontakt eingetragen'))
+    return true
+  } catch (err) {
+    toast(errorText(err), { error: true })
+    await loadUnknownCalls()
+    emit()
+    return false
+  }
+}
+export async function ignoreUnknownCall(row) {
+  try {
+    await api.ignoreUnknownCall(row.id)
+    state.unknownCalls = unknownCalls().filter((x) => x.id !== row.id)
+    emit()
+    toast(t('Anruf ausgeblendet'))
+    return true
+  } catch (err) {
+    toast(errorText(err), { error: true })
+    await loadUnknownCalls()
+    emit()
+    return false
+  }
 }

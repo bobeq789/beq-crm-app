@@ -761,6 +761,26 @@ export async function createSupabaseApi(config) {
       if (error) return []
       return data || []
     },
+    // CloudTalk (64_cloudtalk.sql, Dienst „cloudtalk“): Konto ansehen und Anruf starten.
+    // Den Anruf meldet CloudTalk danach selbst ans CRM, die App trägt dafür nichts ein.
+    async cloudtalk(action, payload = {}) {
+      const res = await callFunction('cloudtalk', { action, ...payload })
+      const body = await res.json().catch(() => ({}))
+      if (!res.ok) throw functionError(res, body)
+      return body
+    },
+    // Anrufe ohne Kontakt: eigene und ohne Person, Admins alle (Regel in 64). Vor 64: leer.
+    async unknownCalls() {
+      const { data, error } = await client.from('anrufe_ohne_kontakt').select('*').eq('status', 'offen').order('start_at', { ascending: false }).limit(200)
+      if (error) return []
+      return data || []
+    },
+    async assignUnknownCall(id, personId, remember) {
+      return check(await client.rpc('anruf_zuordnen', { p_id: id, p_person: personId, p_nummer_merken: remember }))
+    },
+    async ignoreUnknownCall(id) {
+      return check(await client.rpc('anruf_ignorieren', { p_id: id }))
+    },
     // Dienst „google-abgleich“ für die eigenen Postfächer sofort starten
     async syncNow() {
       const res = await callFunction('google-abgleich', { quelle: 'app' })

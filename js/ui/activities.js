@@ -33,6 +33,7 @@ import {
 } from '../store.js'
 import { openCard } from '../router.js'
 import { Tile, activityWhen } from './common.js'
+import { CallDetails } from './calls.js'
 import { t } from '../i18n.js'
 
 const QUICK = [
@@ -176,6 +177,7 @@ function ActivityItem({ a, here, onEdit, onDone }) {
         <span class="act-title">${activityText(a)}</span>
       </button>
       <${ActivityContext} a=${a} here=${here} />
+      <${CallDetails} a=${a} />
     </div>
     <${CalendarMark} a=${a} />
     ${other && html`<span class="muted small act-holder-name" title=${t('Zuständig')}>${firstName(memberName(a.zustaendig))}</span>`}
@@ -194,6 +196,7 @@ function DoneItem({ a, here }) {
     <div class="act-body">
       <span class="act-main"><${Icon} name=${kind.icon} size=${16} /><span class="act-title">${activityText(a)}</span></span>
       <${ActivityContext} a=${a} here=${here} />
+      <${CallDetails} a=${a} />
     </div>
     ${result && html`<span class=${'badge termin-' + result.tone} title=${a.ergebnis_von ? t('Gesetzt von {name}', { name: memberName(a.ergebnis_von) }) : t('Automatisch aus dem Kalender')}>${result.label}</span>`}
     <span class="muted small">${fmtDate(a.art === 'termin' ? a.faellig : String(a.erledigt_at).slice(0, 10))}</span>

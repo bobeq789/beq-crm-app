@@ -35,7 +35,7 @@ import {
 } from '../store.js'
 import { closeCard, setLeaveGuard } from '../router.js'
 import { draftFromCard, cardDraftPatch, isDraftDirty, rebaseDraft } from '../lib/draft.js'
-import { Field, MultiSelect, PriorityPicker, ProjectSelect, EntityPicker, Notes, Dot, LinkText, brandSafe, LabelPicker, Labels, useOverlay, Modal } from './common.js'
+import { Field, MultiSelect, PriorityPicker, ProjectSelect, EntityPicker, Notes, Dot, LinkText, brandSafe, LabelPicker, Labels, useOverlay, Modal, CallButton } from './common.js'
 import { History } from './history.js'
 import { CardFiles } from './files.js'
 import { CardDeal } from './deal.js'
@@ -133,7 +133,7 @@ function CoAssigneePicker({ value, main: mainEmail, onChange }) {
   <//>`
 }
 
-function ContactActions({ person }) {
+function ContactActions({ person, cardId }) {
   if (!person) return null
   const phones = (person.phones || []).filter((x) => telHref(x)).slice(0, 2)
   const email = (person.emails || [])[0]
@@ -141,9 +141,9 @@ function ContactActions({ person }) {
   const canSend = !isGuest() && myActiveMailboxes().length > 0
   return html`<div class="contact-actions">
     ${phones.map(
-      (ph) => html`<a class="btn btn-small" href=${telHref(ph)} key=${ph} aria-label=${t('{name} anrufen', { name: person.name }) + (phones.length > 1 ? ', ' + ph : '')}>
+      (ph) => html`<${CallButton} cls="btn btn-small" phone=${ph} key=${ph} name=${person.name} personId=${person.id} cardId=${cardId} label=${t('{name} anrufen', { name: person.name }) + (phones.length > 1 ? ', ' + ph : '')}>
         <${Icon} name="phone" size=${16} /> ${phones.length > 1 ? ph : t('Anrufen')}
-      </a>`
+      <//>`
     )}
     ${email &&
     (canSend
@@ -295,7 +295,7 @@ function GuestCard({ card }) {
     <h2 class="panel-title">${card.title}</h2>
     ${card.description && html`<div class="prose"><${LinkText} text=${card.description} /></div>`}
     <dl class="card-facts">
-      ${person && html`<dt>${t('Kontakt')}</dt><dd>${person.name}<${ContactActions} person=${person} /></dd>`}
+      ${person && html`<dt>${t('Kontakt')}</dt><dd>${person.name}<${ContactActions} person=${person} cardId=${card.id} /></dd>`}
       ${org && html`<dt>${t('Firma')}</dt><dd>${org.name}</dd>`}
       ${(card.labels || []).length > 0 && html`<dt>${t('Labels')}</dt><dd><${Labels} labels=${card.labels} /></dd>`}
     </dl>
@@ -511,7 +511,7 @@ export function CardPanel({ id }) {
       <div class="field-grid">
         <${Field} label="Kontakt" htmlFor="card-person">
           <${EntityPicker} kind="person" inputId="card-person" value=${draft.person_id} onChange=${changePerson} placeholder="Kontakt suchen oder neu anlegen" />
-          <${ContactActions} person=${getPerson(draft.person_id)} />
+          <${ContactActions} person=${getPerson(draft.person_id)} cardId=${card.id} />
         <//>
         <${Field} label="Firma" htmlFor="card-org">
           <${EntityPicker} kind="org" inputId="card-org" value=${draft.org_id} onChange=${(v) => edit({ org_id: v || null })} placeholder="Firma suchen oder neu anlegen" />

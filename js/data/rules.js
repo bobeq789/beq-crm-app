@@ -1,6 +1,6 @@
 // Regeln, die in Supabase die Datenbank selbst übernimmt (Standardwerte, Trigger, Kaskaden, Grenzen für Gäste).
 // Der Demo-Modus nutzt sie als „Datenbank“, die App nutzt sie, um Änderungen sofort anzuzeigen.
-import { uid, nowIso } from '../lib/util.js'
+import { uid, nowIso, parsePhone } from '../lib/util.js'
 import { t } from '../i18n.js'
 
 export const TABLES = [
@@ -78,7 +78,7 @@ const DEFAULTS = {
   event_persons: {},
   emails: { to_emails: [], cc_emails: [], attachments: [] },
   email_persons: {},
-  aktivitaeten: { owner: null, card_id: null, person_id: null, org_id: null, art: 'wiedervorlage', titel: null, uhrzeit: null, zustaendig: null, bereich: null, erledigt_at: null, erledigt_von: null, created_by: null, ergebnis: null, ergebnis_at: null, ergebnis_von: null, termin_uid: null, termin_weg_at: null },
+  aktivitaeten: { owner: null, card_id: null, person_id: null, org_id: null, art: 'wiedervorlage', titel: null, uhrzeit: null, zustaendig: null, bereich: null, erledigt_at: null, erledigt_von: null, created_by: null, ergebnis: null, ergebnis_at: null, ergebnis_von: null, termin_uid: null, termin_weg_at: null, anruf: null },
   unteraufgaben: { zustaendig: null, faellig: null, position: 0, erledigt_at: null, erledigt_von: null, created_by: null },
 }
 
@@ -131,6 +131,11 @@ export function prepareInsert(table, row, me) {
     if (r.erledigt_at && me) r.erledigt_von = me
     // Kalender-Kennung setzt nur die Datenbank (60_termin_kennzahlen.sql)
     if (me) r.termin_uid = r.termin_weg_at = null
+    // Angaben von CloudTalk setzt nur der Dienst (tg_aktivitaeten_anruf() in 64_cloudtalk.sql)
+    if (me) {
+      r.anruf = null
+      if (String(r.external_id || '').startsWith('cloudtalk:')) r.external_id = null
+    }
     activityResultClean(r, null, me)
   }
   // Wer geteilt hat (Standardwert in 05_projekte_teilen.sql)
@@ -163,6 +168,10 @@ export function prepareUpdate(table, old, patch, me = null) {
     r.bereich = r.bereich || old.bereich || null
     r.termin_uid = old.termin_uid ?? null
     r.termin_weg_at = old.termin_weg_at ?? null
+    if (me) {
+      r.anruf = old.anruf ?? null
+      if (String(old.external_id || '').startsWith('cloudtalk:') || String(r.external_id || '').startsWith('cloudtalk:')) r.external_id = old.external_id ?? null
+    }
     activityResultClean(r, old, me)
   }
   return r
@@ -875,4 +884,91 @@ export function terminResultForStage(db, oldCard, card) {
   const hit = past[0] || next[0]
   if (hit) return { id: hit.id, ergebnis: wert }
   return { insert: { card_id: card.id, art: 'termin', faellig: today, ergebnis: wert } }
+}
+
+// ------------------------------------------------------------
+// CloudTalk (64_cloudtalk.sql): Anrufe eintragen wie cloudtalk_anruf_eintragen() und
+// anruf_aktivitaet(). Im Demo-Modus „meldet“ CloudTalk den Anruf sofort nach dem Start.
+// ------------------------------------------------------------
+// Nummer international („+49…“) wie telefon_norm(), sonst null
+export function phoneE164(raw) {
+  const p = parsePhone(raw)
+  return p && p.number.startsWith('+') ? p.number : null
+}
+export const personHasNumber = (person, number) => !!number && (person.phones || []).some((x) => phoneE164(x) === number)
+
+// Genau ein offener Deal in einer Sales-Pipeline (nicht archiviert, nicht gewonnen oder verloren): dorthin
+export function callCardFor(db, personId) {
+  const sales = new Set((db.projects || []).filter((p) => p.bereich === 'sales' && !p.archived).map((p) => p.id))
+  const done = new Set((db.stages || []).filter((s) => s.kind === 'done').map((s) => s.id))
+  const closed = new Set((db.deals || []).filter((d) => d.status && d.status !== 'offen').map((d) => d.card_id))
+  const list = (db.cards || []).filter((c) => c.person_id === personId && !c.archived && !done.has(c.stage_id) && sales.has(c.project_id) && !closed.has(c.id))
+  return list.length === 1 ? list[0] : null
+}
+
+// Kontakt zu einer Nummer: zuerst mit offenem Deal, sonst zuletzt geändert
+export function personForNumber(db, number) {
+  const hits = (db.persons || []).filter((p) => personHasNumber(p, number))
+  if (!hits.length) return null
+  return hits.find((p) => callCardFor(db, p.id)) || hits.sort((a, b) => String(b.updated_at || '').localeCompare(String(a.updated_at || '')))[0]
+}
+
+const berlinParts = (iso) => {
+  const parts = new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/Berlin', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).formatToParts(new Date(iso))
+  const v = (type) => (parts.find((x) => x.type === type) || {}).value
+  return { date: `${v('year')}-${v('month')}-${v('day')}`, time: `${v('hour')}:${v('minute')}:00` }
+}
+
+// Aktivität zu einem gemeldeten Anruf, wie anruf_aktivitaet(). Gibt die neue Zeile zurück.
+export function callActivityRow(db, anruf, personId, agent) {
+  const card = callCardFor(db, personId)
+  const start = anruf.start || nowIso()
+  const end = anruf.ende || start
+  const missed = anruf.verpasst ?? !(anruf.gespraech_s > 0)
+  const callback = anruf.richtung === 'ein' && missed
+  const person = (db.persons || []).find((p) => p.id === personId) || {}
+  const who = agent ? lower(agent) : null
+  const holder = who || (callback ? lower(person.betreuer) || (card && lower(card.assignee)) || null : null)
+  const when = berlinParts(start)
+  const today = berlinParts(nowIso()).date
+  const row = {
+    ...DEFAULTS.aktivitaeten,
+    id: uid(),
+    card_id: card ? card.id : null,
+    person_id: personId,
+    org_id: null,
+    art: 'anruf',
+    titel: null,
+    faellig: callback ? (when.date > today ? when.date : today) : when.date,
+    uhrzeit: callback ? null : when.time,
+    zustaendig: holder,
+    owner: callback ? null : who,
+    created_by: callback ? null : who,
+    erledigt_at: callback ? null : end,
+    erledigt_von: callback ? null : who,
+    ergebnis: callback ? null : missed ? 'nicht_erreicht' : 'erreicht',
+    ergebnis_at: callback ? null : end,
+    ergebnis_von: callback ? null : who,
+    external_id: 'cloudtalk:' + anruf.call_id,
+    anruf: { ...anruf, verpasst: missed },
+    created_at: nowIso(),
+    updated_at: nowIso(),
+  }
+  row.bereich = activityAreaSuggestion(db, row)
+  return row
+}
+// Erreicht: offene Rückrufe für frühere verpasste Anrufe dieses Kontakts sind erledigt
+export function closeCallbacks(db, personId, anruf, agent) {
+  if (anruf.verpasst) return []
+  const start = anruf.start || nowIso()
+  const done = []
+  ;(db.aktivitaeten || []).forEach((a) => {
+    if (a.person_id !== personId || a.art !== 'anruf' || a.erledigt_at || a.ergebnis) return
+    if (!String(a.external_id || '').startsWith('cloudtalk:') || !(a.anruf && a.anruf.verpasst)) return
+    if (String((a.anruf && a.anruf.start) || a.created_at) >= start) return
+    a.erledigt_at = anruf.ende || start
+    a.erledigt_von = agent ? lower(agent) : a.zustaendig
+    done.push(a)
+  })
+  return done
 }

@@ -37,6 +37,7 @@ import {
   sharesOf,
   projectSharesOf,
   activeGuests,
+  beginCall,
 } from '../store.js'
 import { mentionPeople, parseMentions, NoteText } from './mentions.js'
 import { LinkPart } from './applink.js'
@@ -77,14 +78,28 @@ export function Tile({ title, count, actions, children, cls = '', drag = null })
   </section>`
 }
 
-// Hörer neben einem Kontakt (Nachtrag „Anrufen“, B7, B4): normaler tel:-Link über telHref.
-// Kein Knopf, wenn sich keine Nummer sicher wählen lässt. Tippfläche 44 px (B12).
-export function CallLink({ name, phones }) {
+// Link zum Anrufen (64_cloudtalk.sql): ein tel:-Link, damit Handy und „Link kopieren“ wie gewohnt
+// gehen. Beim Klick entscheidet beginCall() in store.js: mit dem Handy (Link öffnet das Telefon,
+// danach „Anruf eintragen?“), mit CloudTalk oder erst die Auswahl. Alle Stellen, an denen die App
+// eine Nummer wählt, nehmen diesen Knopf. call: { name, personId, cardId }.
+export function CallButton({ phone, name, personId, cardId, cls = '', label, title, children }) {
+  const href = telHref(phone)
+  if (!href) return null
+  const onClick = (e) => {
+    if (e.metaKey || e.ctrlKey || e.shiftKey || e.button > 0) return
+    if (!beginCall({ phone, name, personId, cardId })) e.preventDefault()
+  }
+  return html`<a class=${cls} href=${href} aria-label=${label} title=${title} onClick=${onClick}>${children}</a>`
+}
+
+// Hörer neben einem Kontakt (Nachtrag „Anrufen“, B7, B4). Kein Knopf, wenn sich keine Nummer
+// sicher wählen lässt. Tippfläche 44 px (B12).
+export function CallLink({ name, phones, personId }) {
   const phone = (phones || []).find((x) => telHref(x))
   if (!phone) return null
-  return html`<a class="call-btn" href=${telHref(phone)} aria-label=${t('{name} anrufen', { name: name || t('Kontakt') })} title=${t('Anrufen: {phone}', { phone })}>
+  return html`<${CallButton} cls="call-btn" phone=${phone} name=${name} personId=${personId} label=${t('{name} anrufen', { name: name || t('Kontakt') })} title=${t('Anrufen: {phone}', { phone })}>
     <${Icon} name="phone" size=${20} />
-  </a>`
+  <//>`
 }
 
 export function Empty({ children }) {

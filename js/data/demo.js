@@ -1,7 +1,7 @@
 // Demo-Modus: Daten liegen nur in diesem Browser (localStorage). Gleiche Schnittstelle wie supabase.js.
 // Mit ?demo&gast sieht man die App so, wie ein Gast sie sieht.
 import { local, matches, uid } from '../lib/util.js'
-import { buildSeed, seedPins, seedIntern, seedTemplates, seedTermine, seedAnrufe, seedKalender, seedMeetingVisibility, seedTranscripts, DEMO_FIREFLIES, DEMO_DOCS, DEMO_ME, DEMO_GUEST, DEMO_TEAM } from './seed.js'
+import { buildSeed, seedPins, seedIntern, seedTemplates, seedTermine, seedAnrufe, seedKalender, seedCloudTalk, seedMeetingVisibility, seedTranscripts, DEMO_FIREFLIES, DEMO_DOCS, DEMO_ME, DEMO_GUEST, DEMO_TEAM } from './seed.js'
 import { firefliesId, parseFirefliesMail, formatSentences } from '../lib/fireflies.js'
 import {
   prepareInsert,
@@ -49,6 +49,10 @@ import {
   memberView,
   meetingTranscriptClean,
   withoutTranscript,
+  phoneE164,
+  personForNumber,
+  callActivityRow,
+  closeCallbacks,
 } from './rules.js'
 import * as chat from './chat_rules.js'
 // „tr“ statt „t“, weil hier lokale Variablen „t“ heißen (Teammitglied, Zeitgeber)
@@ -104,6 +108,12 @@ export function createDemoApi({ asGuest = false, asMember = null } = {}) {
   if (!db.kalender_demo) {
     seedKalender(db)
     db.kalender_demo = true
+    local.set(KEY, db)
+  }
+  // CloudTalk (64_cloudtalk.sql): gemeldete Anrufe und Anrufe ohne Kontakt für ältere Demo-Stände
+  if (!db.cloudtalk_demo) {
+    seedCloudTalk(db)
+    db.cloudtalk_demo = true
     local.set(KEY, db)
   }
   // Mail-Vorlagen (59_mail_vorlagen.sql) gab es in älteren Demo-Ständen noch nicht
@@ -1013,6 +1023,63 @@ export function createDemoApi({ asGuest = false, asMember = null } = {}) {
     },
     async mailAttachmentLink() {
       throw dbError('demo', tr('Im Demo-Modus haben Anhänge keinen Inhalt.'))
+    },
+    // CloudTalk wie der Dienst „cloudtalk“ und 64_cloudtalk.sql. Im Demo-Modus hat jedes Teammitglied
+    // ein Konto, und CloudTalk „meldet“ den Anruf gleich nach dem Start als erreicht (2 Minuten).
+    async cloudtalk(action, p = {}) {
+      if (asGuest) throw notAllowed()
+      const name = (db.team_members.find((x) => x.email === me) || {}).name || me
+      if (action === 'status') return { eingerichtet: true, konto: { name, online: true, status: 'online', nummer: '+493099000000' } }
+      if (action !== 'anrufen') throw dbError('meldung', tr('Unbekannte Aktion.'))
+      const nummer = phoneE164(p.nummer)
+      if (!nummer) throw dbError('meldung', tr('Diese Nummer lässt sich nicht wählen. Bitte die Nummer prüfen.'))
+      const end = new Date()
+      const anruf = {
+        quelle: 'cloudtalk', call_id: 'demo-' + uid(), richtung: 'aus', nummer, start: new Date(end.getTime() - 130000).toISOString(),
+        ende: end.toISOString(), dauer_s: 130, gespraech_s: 118, warte_s: 12, verpasst: false, agent: me, agent_name: name,
+      }
+      const person = personForNumber(db, nummer)
+      if (person) {
+        db.aktivitaeten = [...db.aktivitaeten, callActivityRow(db, anruf, person.id, me)]
+        closeCallbacks(db, person.id, anruf, me)
+      } else {
+        db.anrufe_ohne_kontakt.push({
+          id: uid(), call_id: anruf.call_id, nummer, richtung: 'aus', start_at: anruf.start, agent: me, anruf,
+          status: 'offen', aktivitaet_id: null, erledigt_von: null, erledigt_at: null, created_at: anruf.start, updated_at: anruf.start,
+        })
+      }
+      save()
+      return { ok: true, nummer }
+    },
+    async unknownCalls() {
+      if (asGuest) return []
+      return clone((db.anrufe_ohne_kontakt || []).filter((r) => r.status === 'offen' && (!r.agent || r.agent === me || isAdmin())).sort((a, b) => String(b.start_at).localeCompare(String(a.start_at))))
+    },
+    async assignUnknownCall(id, personId, remember) {
+      if (asGuest) throw notAllowed()
+      const row = (db.anrufe_ohne_kontakt || []).find((r) => r.id === id && r.status === 'offen' && (!r.agent || r.agent === me || isAdmin()))
+      if (!row) throw dbError('P0002', tr('Diesen Anruf gibt es nicht mehr oder er ist schon zugeordnet.'))
+      const person = db.persons.find((x) => x.id === personId)
+      if (!person) throw dbError('P0002', tr('Diesen Kontakt gibt es nicht mehr.'))
+      let act = db.aktivitaeten.find((a) => a.external_id === 'cloudtalk:' + row.call_id)
+      if (!act) {
+        act = callActivityRow(db, row.anruf, person.id, row.agent)
+        db.aktivitaeten = [...db.aktivitaeten, act]
+        closeCallbacks(db, person.id, row.anruf, row.agent)
+      }
+      if (remember && row.nummer && !(person.phones || []).some((x) => phoneE164(x) === row.nummer)) {
+        db.persons = db.persons.map((x) => (x.id === person.id ? { ...x, phones: [...(x.phones || []), row.nummer], updated_at: new Date().toISOString() } : x))
+      }
+      Object.assign(row, { status: 'zugeordnet', aktivitaet_id: act.id, erledigt_von: me, erledigt_at: new Date().toISOString(), updated_at: new Date().toISOString() })
+      save()
+      return act.id
+    },
+    async ignoreUnknownCall(id) {
+      if (asGuest) throw notAllowed()
+      const row = (db.anrufe_ohne_kontakt || []).find((r) => r.id === id && r.status === 'offen' && (!r.agent || r.agent === me || isAdmin()))
+      if (!row) throw dbError('P0002', tr('Diesen Anruf gibt es nicht mehr oder er ist schon zugeordnet.'))
+      Object.assign(row, { status: 'ignoriert', erledigt_von: me, erledigt_at: new Date().toISOString(), updated_at: new Date().toISOString() })
+      save()
     },
     // Termine bearbeiten wie 62_termin_bearbeiten.sql und der Dienst „google-kalender“: schreiben in
     // eigenen und gemeinsamen Kalendern, weitere Kalender nur mit Schreibrecht und eingeschaltet

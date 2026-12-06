@@ -2,7 +2,7 @@
 // Datumsangaben sind relativ zu heute, damit die Demo immer überfällige und heutige Aufgaben zeigt.
 import { SETTINGS } from '../settings.js'
 import { uid, todayStr, addDays } from '../lib/util.js'
-import { emptyDb, recalcDeal, activityAreaSuggestion } from './rules.js'
+import { emptyDb, recalcDeal, activityAreaSuggestion, callActivityRow, phoneE164 } from './rules.js'
 
 const nowIsoDemo = () => new Date().toISOString()
 
@@ -1349,4 +1349,57 @@ export function seedKalender(db) {
       details: { gaeste: [{ email: A, name: null, status: 'accepted', organisator: true, optional: false }, { email: J, name: null, status: 'needsAction', organisator: false, optional: false }], serie: true },
     }))
   }
+}
+
+// CloudTalk (64_cloudtalk.sql): zwei gemeldete Anrufe an Kontakten (ein erreichter mit Tags,
+// Notiz und Zusammenfassung, ein verpasster als offener Rückruf) und zwei Anrufe ohne Kontakt.
+// Nummern und Inhalte sind erfunden (Nummern aus dem Bereich, den es nicht gibt: 030 99…).
+export function seedCloudTalk(db) {
+  db.anrufe_ohne_kontakt = db.anrufe_ohne_kontakt || []
+  if ((db.aktivitaeten || []).some((a) => String(a.external_id || '').startsWith('cloudtalk:demo'))) return
+  const withPhone = db.persons.filter((p) => (p.phones || []).some((x) => phoneE164(x)))
+  const iso = (days, hour, minute = 0) => {
+    const d = new Date()
+    d.setDate(d.getDate() - days)
+    d.setHours(hour, minute, 0, 0)
+    return d.toISOString()
+  }
+  const plus = (at, s) => new Date(Date.parse(at) + s * 1000).toISOString()
+  const calls = [
+    {
+      person: withPhone[0],
+      agent: A,
+      anruf: {
+        quelle: 'cloudtalk', call_id: 'demo-1', richtung: 'aus', start: iso(1, 11, 5), dauer_s: 312, gespraech_s: 296, warte_s: 16, aufnahme: true,
+        tags: ['Interesse', 'Rückruf vereinbart'], notizen: ['Will das Angebot bis Freitag.'],
+        zusammenfassung: 'Kurzes Gespräch zum Angebot. Der Kontakt möchte die Unterlagen bis Freitag und einen zweiten Termin mit der Geschäftsführung.',
+        agent_name: 'Anna Berger',
+      },
+    },
+    {
+      person: withPhone[1],
+      agent: null,
+      anruf: { quelle: 'cloudtalk', call_id: 'demo-2', richtung: 'ein', start: iso(0, 9, 42), dauer_s: 24, gespraech_s: 0, warte_s: 24, verpasst: true },
+    },
+  ]
+  calls.forEach((c) => {
+    if (!c.person) return
+    const anruf = { ...c.anruf, nummer: phoneE164(c.person.phones.find((x) => phoneE164(x))), ende: plus(c.anruf.start, c.anruf.dauer_s) }
+    const row = callActivityRow(db, anruf, c.person.id, c.agent)
+    // Verpasst ohne Person bei CloudTalk: zuständig wird wie in 64 die Betreuung, im Demo Anna
+    if (!row.zustaendig) row.zustaendig = A
+    db.aktivitaeten.push(row)
+  })
+  const unknown = [
+    { nummer: '+493099112233', richtung: 'ein', start: iso(0, 8, 15), dauer_s: 31, gespraech_s: 0, verpasst: true, agent: A },
+    { nummer: '+4917699887766', richtung: 'aus', start: iso(2, 16, 20), dauer_s: 184, gespraech_s: 170, agent: A, tags: ['Erstkontakt'] },
+    { nummer: '+493099445566', richtung: 'ein', start: iso(1, 14, 2), dauer_s: 75, gespraech_s: 60, agent: J },
+  ]
+  unknown.forEach((u, i) => {
+    const anruf = { quelle: 'cloudtalk', call_id: 'demo-u' + i, ...u, ende: plus(u.start, u.dauer_s), verpasst: u.verpasst ?? false }
+    db.anrufe_ohne_kontakt.push({
+      id: uid(), call_id: anruf.call_id, nummer: u.nummer, richtung: u.richtung, start_at: u.start, agent: u.agent, anruf,
+      status: 'offen', aktivitaet_id: null, erledigt_von: null, erledigt_at: null, created_at: u.start, updated_at: u.start,
+    })
+  })
 }

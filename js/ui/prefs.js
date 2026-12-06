@@ -41,6 +41,7 @@ import { squareJpeg } from '../lib/image.js'
 import { MailboxTile, CalendarSubTile, FirefliesTile } from './mailboxes.js'
 import { ClaudeTile } from './claude.js'
 import { TemplatesTile } from './templates.js'
+import { CallTile } from './calls.js'
 import { t, getLang } from '../i18n.js'
 import { canPromptInstall, promptInstall, installHowTo, justInstalled } from '../install.js'
 import {
@@ -568,6 +569,7 @@ export function SettingsPage() {
     <${InstallTile} />
     ${state.chat.available && html`<${PushTile} key=${state.prefsLoaded ? 'geladen' : 'leer'} />`}
     ${!isGuest() && html`<${MailNoticeTile} />`}
+    ${!isGuest() && html`<${CallTile} />`}
     ${!isGuest() && html`<${MailboxTile} />`}
     ${!isGuest() && html`<${CalendarSubTile} />`}
     ${!isGuest() && html`<${FirefliesTile} />`}

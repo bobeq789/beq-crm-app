@@ -152,7 +152,7 @@ export function OrgDetail({ id }) {
                 ${people.map(
                   (p) => html`<li key=${p.id} class="row-with-call">
                     <a href=${'#/kontakte/' + p.id}><${Avatar} name=${p.name} /><span><span class="pm-name">${p.name}</span>${p.position && html`<span class="muted small">${p.position}</span>`}</span></a>
-                    <${CallLink} name=${p.name} phones=${p.phones} />
+                    <${CallLink} name=${p.name} phones=${p.phones} personId=${p.id} />
                   </li>`
                 )}
               </ul>`
