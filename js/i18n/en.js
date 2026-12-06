@@ -7,5 +7,6 @@ import { EN_MORE } from './en-more.js'
 import { EN_INTERN } from './en-intern.js'
 import { EN_TRANSCRIPTS } from './en-transcripts.js'
 import { EN_CALLS } from './en-calls.js'
+import { EN_ADS } from './en-ads.js'
 
-export const EN = { ...EN_CALLS, ...EN_TRANSCRIPTS, ...EN_INTERN, ...EN_BASE, ...EN_BOARD, ...EN_COMM, ...EN_MORE }
+export const EN = { ...EN_ADS, ...EN_CALLS, ...EN_TRANSCRIPTS, ...EN_INTERN, ...EN_BASE, ...EN_BOARD, ...EN_COMM, ...EN_MORE }

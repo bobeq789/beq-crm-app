@@ -232,6 +232,7 @@ function DealEditor({ card, deal }) {
         <option value="">${t('Produkt hinzufügen …')}</option>
         ${products.map((p) => html`<option value=${p.id}>${p.name} (${fmtEuro(p.price_cents)})</option>`)}
       </select>
+      <button type="button" class="btn" onClick=${offerSoon}><${Icon} name="file" size=${16} /> ${t('Angebot erstellen')}</button>
     </div>
     ${items.length === 0
       ? html`<${Field} label="Wert in Euro, netto" htmlFor="deal-value" hint="Ohne Produkte gibst du den Wert direkt ein. Mit Produkten ergibt er sich aus den Zeilen.">
@@ -245,6 +246,12 @@ function DealEditor({ card, deal }) {
       <button type="button" class="btn btn-danger-text" onClick=${removeDeal}><${Icon} name="trash" size=${16} /> ${t('Wert und Status entfernen')}</button>
     </div>
   </section>`
+}
+
+// Angebot aus den Produkten (Wunsch vom 06.12.2026): PDF und Mail-Entwurf über den Dienst „angebot“.
+// Bis der Dienst eingespielt ist, sagt der Knopf nur „Kommt bald“.
+function offerSoon() {
+  toast(t('Kommt bald: Aus den Produkten entsteht hier ein Angebot als PDF mit Mail-Entwurf.'))
 }
 
 function ItemRow({ item, onChange, onRemove }) {

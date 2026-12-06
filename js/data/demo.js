@@ -1,7 +1,7 @@
 // Demo-Modus: Daten liegen nur in diesem Browser (localStorage). Gleiche Schnittstelle wie supabase.js.
 // Mit ?demo&gast sieht man die App so, wie ein Gast sie sieht.
-import { local, matches, uid } from '../lib/util.js'
-import { buildSeed, seedPins, seedIntern, seedTemplates, seedTermine, seedAnrufe, seedKalender, seedCloudTalk, seedMeetingVisibility, seedTranscripts, DEMO_FIREFLIES, DEMO_DOCS, DEMO_ME, DEMO_GUEST, DEMO_TEAM } from './seed.js'
+import { local, matches, uid, todayStr } from '../lib/util.js'
+import { buildSeed, seedPins, seedIntern, seedTemplates, seedTermine, seedAnrufe, seedKalender, seedCloudTalk, seedWerbekosten, demoAdCostRows, seedMeetingVisibility, seedTranscripts, DEMO_FIREFLIES, DEMO_DOCS, DEMO_ME, DEMO_GUEST, DEMO_TEAM } from './seed.js'
 import { firefliesId, parseFirefliesMail, formatSentences } from '../lib/fireflies.js'
 import {
   prepareInsert,
@@ -114,6 +114,12 @@ export function createDemoApi({ asGuest = false, asMember = null } = {}) {
   if (!db.cloudtalk_demo) {
     seedCloudTalk(db)
     db.cloudtalk_demo = true
+    local.set(KEY, db)
+  }
+  // Kosten pro Lead (67_werbekosten.sql): Kampagnen, Werbekosten und Leads für ältere Demo-Stände
+  if (!db.werbekosten_demo) {
+    seedWerbekosten(db)
+    db.werbekosten_demo = true
     local.set(KEY, db)
   }
   // Mail-Vorlagen (59_mail_vorlagen.sql) gab es in älteren Demo-Ständen noch nicht
@@ -1052,6 +1058,27 @@ export function createDemoApi({ asGuest = false, asMember = null } = {}) {
       }
       save()
       return { ok: true, nummer }
+    },
+    // Kosten pro Lead wie 67_werbekosten.sql und der Dienst „meta-kosten“: nur Admins
+    async adCosts() {
+      if (asGuest || !isAdmin()) return null
+      const st = db.meta_abruf || {}
+      const days = (db.werbekosten || []).map((r) => r.datum).sort()
+      return clone({
+        stand: { ...st, erster_tag: days[0] || null, letzter_tag: days[days.length - 1] || null },
+        kosten: db.werbekosten || [],
+        quellen: (db.lead_quellen || []).filter((q) => db.cards.some((c) => c.id === q.card_id)),
+      })
+    },
+    async fetchAdCosts(tage) {
+      if (asGuest || !isAdmin()) throw dbError('42501', tr('Werbekosten abrufen dürfen nur Admins.'))
+      const n = Math.min(90, Math.max(1, Math.round(Number(tage) || 7)))
+      const rows = demoAdCostRows(n)
+      const von = rows.length ? rows[rows.length - 1].datum : todayStr()
+      db.werbekosten = [...(db.werbekosten || []).filter((r) => r.datum < von), ...rows]
+      db.meta_abruf = { zuletzt_at: new Date().toISOString(), ok: true, fehler: null, von, bis: todayStr(), zeilen: rows.length }
+      save()
+      return { ok: true, zeilen: rows.length, von, bis: todayStr() }
     },
     async unknownCalls() {
       if (asGuest) return []

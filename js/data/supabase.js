@@ -769,6 +769,24 @@ export async function createSupabaseApi(config) {
       if (!res.ok) throw functionError(res, body)
       return body
     },
+    // Kosten pro Lead (67_werbekosten.sql), nur Admins: Stand des letzten Abrufs, Werbekosten je
+    // Kampagne und Tag, Kampagne je Lead. Vor 67 oder ohne Recht: null.
+    async adCosts() {
+      const stand = await client.rpc('werbekosten_stand')
+      if (stand.error) return null
+      const [kosten, quellen] = await Promise.all([
+        fetchAll('werbekosten').catch(() => []),
+        fetchAll('lead_quellen').catch(() => []),
+      ])
+      return { stand: stand.data || {}, kosten, quellen }
+    },
+    // Dienst „meta-kosten“ sofort starten (nur Admins), tage: wie weit zurück (höchstens 90)
+    async fetchAdCosts(tage) {
+      const res = await callFunction('meta-kosten', { action: 'abrufen', ...(tage ? { tage } : {}) })
+      const body = await res.json().catch(() => ({}))
+      if (!res.ok) throw functionError(res, body)
+      return body
+    },
     // Anrufe ohne Kontakt: eigene und ohne Person, Admins alle (Regel in 64). Vor 64: leer.
     async unknownCalls() {
       const { data, error } = await client.from('anrufe_ohne_kontakt').select('*').eq('status', 'offen').order('start_at', { ascending: false }).limit(200)

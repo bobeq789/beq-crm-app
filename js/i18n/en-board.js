@@ -331,6 +331,8 @@ export const EN_BOARD = {
   'Preis €': 'Price €',
   'Produkt hinzufügen': 'Add product',
   'Produkt hinzufügen …': 'Add product …',
+  'Angebot erstellen': 'Create offer',
+  'Kommt bald: Aus den Produkten entsteht hier ein Angebot als PDF mit Mail-Entwurf.': 'Coming soon: this will turn the products into an offer as a PDF with a draft email.',
   'Produkte': 'Products',
   'Rabatt %': 'Discount %',
   'Rechte Spalte': 'Right column',

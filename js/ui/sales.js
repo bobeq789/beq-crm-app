@@ -3,11 +3,12 @@
 // eigenen, Teamleads die ihres Sales-Teams, Admins alle. Die Seite rechnet nur.
 import { html, useState } from '../lib/preact.js'
 import { local, todayStr, fmtEuro, fmtDate, norm, addDays } from '../lib/util.js'
-import { state, myEmail, memberName, activeProjects, getCard, getStage, getOrg, getPerson, salesPeople } from '../store.js'
+import { state, myEmail, memberName, activeProjects, getCard, getStage, getOrg, getPerson, salesPeople, isAdmin } from '../store.js'
 import { Icon } from '../lib/icons.js'
 import { openCard } from '../router.js'
 import { PageHead, Tile, Empty, Field, useIsMobile, Segmented } from './common.js'
 import { TerminStats, terminLabels } from './termine.js'
+import { LeadCosts } from './leadkosten.js'
 import { t, getLang } from '../i18n.js'
 
 const MONTHS = ['Jan.', 'Feb.', 'März', 'Apr.', 'Mai', 'Juni', 'Juli', 'Aug.', 'Sept.', 'Okt.', 'Nov.', 'Dez.']
@@ -313,7 +314,9 @@ export function SalesPage() {
   const [owner, setOwner] = useState('')
   const [projectId, setProjectId] = useState('')
   // „Umsatz“ oder „Termine“ (60_termin_kennzahlen.sql), je Gerät gemerkt
-  const [tab, setTab] = useState(local.get('beqcrm-sales-tab', 'umsatz'))
+  // „Kosten pro Lead“ (67_werbekosten.sql) nur für Admins
+  const [savedTab, setTab] = useState(local.get('beqcrm-sales-tab', 'umsatz'))
+  const tab = savedTab === 'kosten' && !isAdmin() ? 'umsatz' : savedTab
   const [label, setLabel] = useState('')
   const people = salesPeople()
   const me = state.db.team_members.find((m) => norm(m.email) === norm(myEmail()))
@@ -340,7 +343,11 @@ export function SalesPage() {
     <div class="sales-tabs">
       <${Segmented}
         label="Ansicht"
-        options=${[{ value: 'umsatz', label: 'Umsatz' }, { value: 'termine', label: getLang() === 'en' ? 'Meetings and calls' : 'Termine und Anrufe' }]}
+        options=${[
+          { value: 'umsatz', label: 'Umsatz' },
+          { value: 'termine', label: getLang() === 'en' ? 'Meetings and calls' : 'Termine und Anrufe' },
+          ...(isAdmin() ? [{ value: 'kosten', label: 'Kosten pro Lead' }] : []),
+        ]}
         value=${tab}
         onChange=${(v) => {
           setTab(v)
@@ -348,7 +355,11 @@ export function SalesPage() {
         }}
       />
     </div>
-    <p class="muted">${scope} ${tab === 'umsatz' ? t('Alle Werte in Euro, netto ohne MwSt.') : t('Gezählt nach dem Datum des Termins oder Anrufs.')}</p>
+    <p class="muted">
+      ${tab === 'kosten'
+        ? t('Nur für Admins. Werbekosten aus Meta, Leads von der Landingpage.')
+        : html`${scope} ${tab === 'umsatz' ? t('Alle Werte in Euro, netto ohne MwSt.') : t('Gezählt nach dem Datum des Termins oder Anrufs.')}`}
+    </p>
 
     <div class="sales-filters">
       <${Field} label=${t('Zeitraum')} htmlFor="sales-period">
@@ -359,19 +370,20 @@ export function SalesPage() {
       ${period === 'eigen' &&
       html`<${Field} label=${t('Von')} htmlFor="sales-from"><input id="sales-from" type="date" value=${custom.from || from} onChange=${(e) => setCustom({ ...custom, from: e.target.value })} /><//>
         <${Field} label=${t('Bis')} htmlFor="sales-to"><input id="sales-to" type="date" value=${custom.to || to} onChange=${(e) => setCustom({ ...custom, to: e.target.value })} /><//>`}
-      ${people.length > 1 &&
+      ${tab !== 'kosten' && people.length > 1 &&
       html`<${Field} label=${t('Mitarbeiter')} htmlFor="sales-owner">
         <select id="sales-owner" value=${owner} onChange=${(e) => setOwner(e.target.value)}>
           <option value="">${t('Alle')}</option>
           ${people.map((p) => html`<option value=${p.email.toLowerCase()}>${p.name}</option>`)}
         </select>
       <//>`}
-      <${Field} label="Board" htmlFor="sales-board">
+      ${tab !== 'kosten' &&
+      html`<${Field} label="Board" htmlFor="sales-board">
         <select id="sales-board" value=${projectId} onChange=${(e) => setProjectId(e.target.value)}>
           <option value="">${t('Alle Boards')}</option>
           ${activeProjects().map((p) => html`<option value=${p.id}>${p.name}</option>`)}
         </select>
-      <//>
+      <//>`}
       ${tab === 'termine' &&
       html`<${Field} label="Label" htmlFor="sales-label">
         <select id="sales-label" value=${label} onChange=${(e) => setLabel(e.target.value)}>
@@ -382,6 +394,7 @@ export function SalesPage() {
     </div>
     <p class="muted small sales-range">${t('{from} bis {to}', { from: fmtDate(from), to: fmtDate(to) })}</p>
 
+    ${tab === 'kosten' && html`<${LeadCosts} from=${from} to=${to} />`}
     ${tab === 'termine' && html`<${TerminStats} from=${from} to=${to} owner=${owner} projectId=${projectId} label=${label} />`}
     ${tab === 'umsatz' &&
     html`

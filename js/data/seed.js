@@ -1403,3 +1403,97 @@ export function seedCloudTalk(db) {
     })
   })
 }
+
+// Kosten pro Lead (67_werbekosten.sql), alles erfunden: drei Kampagnen bei Meta mit Ausgaben je Tag,
+// eine Pipeline „Leads Landingpage“ mit Leads, Kampagne je Lead (mit und ohne Kampagnen-ID, einer
+// mit einer Kampagne, die es bei Meta nicht gibt), Termine mit Ergebnis und ein gewonnener Deal.
+export const DEMO_CAMPAIGNS = [
+  { id: '23850000000000101', name: 'beQ Leads Herbst', base: 1400, leadsEvery: 4 },
+  { id: '23850000000000102', name: 'beQ Leads Dezember', base: 2300, leadsEvery: 3 },
+  { id: '23850000000000103', name: 'beQ Retargeting', base: 650, leadsEvery: 9 },
+]
+
+// Ausgaben je Kampagne und Tag für die letzten „days“ Tage (fest gerechnet, damit Tests gleich bleiben)
+export function demoAdCostRows(days, today = todayStr()) {
+  const rows = []
+  for (let i = 0; i < days; i++) {
+    const datum = addDays(today, -i)
+    DEMO_CAMPAIGNS.forEach((c, k) => {
+      // „Herbst“ lief bis vor 20 Tagen, „Dezember“ seit 25 Tagen
+      if ((k === 0 && i < 20) || (k === 1 && i > 25)) return
+      const cents = c.base + ((i * 37 + k * 53) % 700)
+      rows.push({
+        datum, kampagne_id: c.id, kampagne: c.name, ausgaben: cents / 100,
+        impressionen: 800 + ((i * 91 + k * 17) % 900), klicks: 10 + ((i * 7 + k) % 25),
+        leads_meta: i % c.leadsEvery === 0 ? 1 : 0, waehrung: 'EUR', quelle: 'meta', abgerufen_at: new Date().toISOString(),
+      })
+    })
+  }
+  return rows
+}
+
+export function seedWerbekosten(db) {
+  db.werbekosten = demoAdCostRows(60)
+  db.lead_quellen = db.lead_quellen || []
+  db.meta_abruf = { zuletzt_at: daysAgo(0, 3, 23), ok: true, fehler: null, von: addDays(todayStr(), -6), bis: todayStr(), zeilen: 14 }
+  if (db.projects.some((p) => p.name === 'Leads Landingpage')) return
+  const created = daysAgo(50)
+  const pid = uid()
+  db.projects.push({ id: pid, name: 'Leads Landingpage', color: '#27836B', bereich: 'sales', sort: 30, archived: false, created_at: created, updated_at: created })
+  const stage = {}
+  SETTINGS.defaultStages.forEach((st, j) => {
+    const sid = uid()
+    stage[st.kind] = sid
+    db.stages.push({ id: sid, project_id: pid, name: st.name, kind: st.kind, sort: j + 1, probability: null, termin_ergebnis: null, created_at: created })
+  })
+  const [herbst, dezember, retarget] = DEMO_CAMPAIGNS
+  // [Name, Firma, vor Tagen, Kampagne, mit ID, Termin-Ergebnis („offen“ = geplant), gewonnen]
+  const leads = [
+    ['Lea Vogt', 'Vogt Immobilien', 44, herbst, true, 'erschienen', true],
+    ['Tim Brandt', 'Brandt Handel', 38, herbst, true, 'nicht_erschienen'],
+    ['Sara Lindner', 'Lindner Praxis', 33, herbst, true],
+    ['Paul Arnold', 'Arnold Bau', 27, herbst, false, 'erschienen'],
+    ['Nina Roth', 'Roth Wohnen', 22, dezember, true, 'erschienen'],
+    ['Jan Hofmann', 'Hofmann Retail', 18, dezember, true],
+    ['Eva Krüger', 'Krüger Pflege', 14, dezember, true, 'abgesagt'],
+    ['Max Weber', 'Weber Logistik', 11, dezember, false],
+    ['Lena Schulz', 'Schulz Hausverwaltung', 8, dezember, true, 'offen'],
+    ['Ole Becker', 'Becker Märkte', 5, retarget, true, 'offen'],
+    ['Ida Fuchs', 'Fuchs Apotheken', 3, dezember, true],
+    ['Ben Koch', 'Koch Gastro', 1, { name: 'Test Landingpage' }, false],
+  ]
+  const today = todayStr()
+  const jv1 = db.products.find((p) => p.name === 'Joint-Venture-Paket 1')
+  leads.forEach(([name, firma, ago, camp, withId, termin, won], i) => {
+    const at = daysAgo(ago, 9 + (i % 8), 15)
+    const cid = uid()
+    const leadId = 'demo-' + (i + 1)
+    db.cards.push({
+      id: cid, project_id: pid, stage_id: won ? stage.done : termin === 'erschienen' ? stage.doing : stage.todo,
+      title: `Lead: ${name}, ${firma}`, description: `Lead von der Landingpage (Kampagne „${camp.name}“).\nKennung: ${leadId}`,
+      priority: null, due_date: null, assignee: A, mitzustaendig: [], labels: ['Interessent'], person_id: null, org_id: null, meeting_id: null,
+      archived: false, external_id: 'lead:' + leadId, created_by: null, vergeben_von: null, nur_admins: false,
+      created_at: at, updated_at: at, stage_changed_at: at,
+    })
+    db.lead_quellen.push({ card_id: cid, lead_id: leadId, kampagne: camp.name, kampagne_id: withId ? camp.id : null, eingang_at: at })
+    if (termin) {
+      const day = termin === 'offen' ? addDays(today, 2 + (i % 3)) : addDays(today, -Math.max(1, ago - 4))
+      const decided = termin === 'offen' ? null : day + 'T17:00:00.000Z'
+      db.aktivitaeten.push({
+        id: uid(), owner: A, card_id: cid, person_id: null, org_id: null, art: 'termin', titel: 'Kennenlernen (Landingpage)',
+        faellig: day, uhrzeit: '10:00', zustaendig: A, bereich: 'sales', erledigt_at: decided, erledigt_von: decided ? A : null,
+        ergebnis: termin === 'offen' ? null : termin, ergebnis_at: decided, ergebnis_von: decided ? A : null,
+        termin_uid: null, termin_weg_at: termin === 'abgesagt' ? decided : null, created_by: A, created_at: at, updated_at: at,
+      })
+    }
+    if (won && jv1) {
+      const deal = {
+        id: uid(), card_id: cid, owner: A, status: 'gewonnen', value_cents: 0, probability: null, expected_close: null,
+        closed_at: addDays(today, -30), lost_reason: null, external_id: null, created_by: A, created_at: at, updated_at: at,
+      }
+      db.deals.push(deal)
+      db.deal_items.push({ id: uid(), deal_id: deal.id, product_id: jv1.id, name: jv1.name, quantity: 1, unit_price_cents: jv1.price_cents, discount_percent: 0, places: jv1.places, bonus_places: jv1.bonus_places, sort: 1, created_at: at })
+      recalcDeal(db, deal.id)
+    }
+  })
+}
