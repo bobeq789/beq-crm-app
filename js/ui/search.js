@@ -13,7 +13,7 @@
 // Escape schließt.
 import { html, useState, useRef, useEffect, useLayoutEffect } from '../lib/preact.js'
 import { Icon } from '../lib/icons.js'
-import { norm, matches, fmtEuro, fmtDate, local } from '../lib/util.js'
+import { norm, matches, fmtEuro, fmtDate, local, telHref } from '../lib/util.js'
 import {
   state,
   myEmail,
@@ -32,6 +32,7 @@ import {
   openDialog,
   closeDialog,
   toast,
+  beginCall,
 } from '../store.js'
 import { openCard, navigate } from '../router.js'
 import { Modal, PriorityPicker, ProjectSelect, AssigneeSelect, Field, dialogKinds } from './common.js'
@@ -144,6 +145,40 @@ export function searchAll(query) {
   return groups
 }
 
+// Befehle (neues Design vom 06.12.2026, Befehlszeile): Sprungziele und Anlegen. Gesucht wird im
+// angezeigten Namen und in ein paar Stichworten, auf Deutsch und Englisch.
+const COMMANDS = [
+  { id: 'uebersicht', label: 'Übersicht', icon: 'home', path: '/', words: 'start home overview dashboard' },
+  { id: 'board', label: 'Board', icon: 'board', path: '/board', words: 'pipeline deals' },
+  { id: 'postfach', label: 'Postfach', icon: 'mail', path: '/postfach', words: 'mails inbox email' },
+  { id: 'chat', label: 'Chat', icon: 'chat', path: '/chat', words: 'nachrichten messages' },
+  { id: 'kalender', label: 'Kalender', icon: 'calendar', path: '/kalender', words: 'termine calendar events' },
+  { id: 'meetings', label: 'Meetings', icon: 'meetings', path: '/meetings', words: 'transkript protokoll' },
+  { id: 'sales', label: 'Sales', icon: 'sales', path: '/sales', words: 'umsatz zahlen kennzahlen leads kosten' },
+  { id: 'kontakte', label: 'Kontakte', icon: 'contacts', path: '/kontakte', words: 'personen contacts people' },
+  { id: 'firmen', label: 'Firmen', icon: 'orgs', path: '/firmen', words: 'companies organisationen' },
+  { id: 'intern', label: 'beQ intern', icon: 'book', path: '/intern', words: 'links dateien intranet' },
+  { id: 'einstellungen', label: 'Einstellungen', icon: 'gear', path: '/einstellungen', words: 'settings profil postfächer sprache' },
+  { id: 'neu-kontakt', label: 'Neuer Kontakt', icon: 'plus', path: '/kontakte/neu', words: 'kontakt anlegen new contact' },
+  { id: 'neu-firma', label: 'Neue Firma', icon: 'plus', path: '/firmen/neu', words: 'firma anlegen new company' },
+  { id: 'neu-meeting', label: 'Neues Meeting', icon: 'plus', path: '/meetings/neu', words: 'meeting anlegen new' },
+]
+// Befehle passen, wenn ein Wort aus Name oder Stichworten mit dem Suchbegriff beginnt
+function commandsFor(q) {
+  const qn = norm(q)
+  if (qn.length < 2) return []
+  return COMMANDS.filter((c) => norm(t(c.label) + ' ' + c.label + ' ' + c.words).split(/\s+/).some((w) => w.startsWith(qn))).slice(0, 4)
+}
+
+// Kontakt, auf den sich die Aktionen beziehen: der erste Kontakt-Treffer, wenn der Name mit dem
+// Suchbegriff beginnt oder ein Wort darin
+function actionPerson(groups, q) {
+  const g = groups.find((x) => x.key === 'kontakte')
+  if (!g) return null
+  const p = getPerson(g.items[0].id.slice('kontakt-'.length))
+  return p && score(q, p.name) >= 2 ? p : null
+}
+
 // Fensterbreite als Zustand (für die Stufen der Kopfleiste)
 function useMedia(query) {
   const [hit, setHit] = useState(() => window.matchMedia(query).matches)
@@ -168,14 +203,36 @@ function SearchBox({ sheet, onClose, inputRef }) {
   const groups = open ? searchAll(query) : []
   const q = query.trim()
 
-  // Alle wählbaren Einträge in Reihenfolge: Treffer, dann die Aktionen
-  const actions = q
-    ? [
-        { id: 'neu', icon: 'plus', title: t('„{q}“ als Deal anlegen', { q }), run: () => openDialog({ kind: 'new-task', title: q }) },
-        { id: 'mails', icon: 'mail', title: t('In den Mails suchen'), sub: t('nur in deinen Postfächern'), run: () => navigate('/postfach', { q }) },
-      ]
-    : [{ id: 'neu', icon: 'plus', title: t('Neuer Deal'), run: () => openDialog({ kind: 'new-task', title: '' }) }]
-  const flat = [...groups.flatMap((g) => g.items), ...actions]
+  // Alle wählbaren Einträge in Reihenfolge: Treffer, Befehle, dann die Aktionen
+  const person = q ? actionPerson(groups, q) : null
+  const phone = person && (person.phones || []).find((x) => telHref(x))
+  const mail = person && (person.emails || []).find(Boolean)
+  const newDeal = q
+    ? { id: 'neu', icon: 'plus', title: t('Neuen Deal „{q}“ anlegen', { q }), sub: t('mit Prüfung auf Doppelte'), kbd: t('Strg Enter'), run: () => openDialog({ kind: 'new-task', title: q }) }
+    : { id: 'neu', icon: 'plus', title: t('Neuer Deal'), kbd: t('Strg Enter'), run: () => openDialog({ kind: 'new-task', title: '' }) }
+  const actions = [
+    phone && {
+      id: 'anrufen',
+      icon: 'phone',
+      title: t('{name} anrufen', { name: person.name }),
+      sub: phone,
+      run: () => {
+        if (beginCall({ phone, name: person.name, personId: person.id })) location.href = telHref(phone)
+      },
+    },
+    mail && {
+      id: 'mail',
+      icon: 'mail',
+      title: t('Mail an {name} schreiben', { name: person.name }),
+      sub: t('mit Vorlage, wenn du willst'),
+      run: () => openDialog({ kind: 'mail-compose', mode: 'neu', to: mail }),
+    },
+    newDeal,
+    q && { id: 'mails', icon: 'search', title: t('In allen Mails nach „{q}“ suchen', { q }), sub: t('nur in deinen Postfächern'), run: () => navigate('/postfach', { q }) },
+    ...(q ? [] : [COMMANDS.find((c) => c.id === 'neu-kontakt'), COMMANDS.find((c) => c.id === 'neu-meeting')].map((c) => ({ id: 'cmd-' + c.id, icon: c.icon, title: t(c.label), run: () => navigate(c.path) }))),
+  ].filter(Boolean)
+  const commands = commandsFor(q).map((c) => ({ id: 'cmd-' + c.id, icon: c.icon, title: t(c.label), run: () => navigate(c.path) }))
+  const flat = [...groups.flatMap((g) => g.items), ...commands, ...actions]
   const current = Math.min(active, flat.length - 1)
 
   useEffect(() => setActive(0), [query])
@@ -217,6 +274,10 @@ function SearchBox({ sheet, onClose, inputRef }) {
     } else if (e.key === 'ArrowUp') {
       e.preventDefault()
       setActive((current - 1 + flat.length) % flat.length)
+    } else if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) {
+      // Strg+Enter legt direkt einen Deal aus dem Suchbegriff an (mit Prüfung auf Doppelte)
+      e.preventDefault()
+      choose(newDeal)
     } else if (e.key === 'Enter') {
       e.preventDefault()
       if (flat[current]) choose(flat[current])
@@ -245,6 +306,7 @@ function SearchBox({ sheet, onClose, inputRef }) {
         <span class="search-title">${item.title}</span>
         ${item.sub && html`<span class="search-sub">${item.sub}</span>`}
       </span>
+      ${item.kbd && html`<kbd class="search-kbd search-item-kbd" aria-hidden="true">${isMac ? '⌘ ↵' : item.kbd}</kbd>`}
     </li>`
   }
 
@@ -252,18 +314,30 @@ function SearchBox({ sheet, onClose, inputRef }) {
     open &&
     html`<div class="search-panel" onPointerDown=${(e) => e.target.closest('.search-item') && e.preventDefault()}>
       <ul class="search-list" role="listbox" id="such-liste" aria-label=${t('Suchergebnisse')}>
-        ${!q && html`<li class="search-hint" role="presentation">${t('Findet Deals, Kontakte, Firmen und Meetings.')}</li>`}
-        ${q && !groups.length && html`<li class="search-hint" role="presentation">${t('Nichts gefunden für „{q}“.', { q })}</li>`}
+        ${!q && html`<li class="search-hint" role="presentation">${t('Findet Deals, Kontakte, Firmen und Meetings. Auch Bereiche wie „Kalender“ oder „Neuer Kontakt“.')}</li>`}
+        ${q && !groups.length && !commands.length && html`<li class="search-hint" role="presentation">${t('Nichts gefunden für „{q}“.', { q })}</li>`}
         ${groups.map(
           (g) => html`<li class="search-group" role="presentation" key=${g.key}>
             <div class="search-group-title">${t(g.label)}${g.total > g.items.length && html` <span class="count">${t('{n} von {total}', { n: g.items.length, total: g.total })}</span>`}</div>
             <ul role="presentation">${g.items.map(row)}</ul>
           </li>`
         )}
+        ${commands.length > 0 &&
+        html`<li class="search-group" role="presentation">
+          <div class="search-group-title">${t('Springen zu')}</div>
+          <ul role="presentation">${commands.map(row)}</ul>
+        </li>`}
         <li class="search-group search-actions" role="presentation">
+          <div class="search-group-title">${t('Aktionen')}</div>
           <ul role="presentation">${actions.map(row)}</ul>
         </li>
       </ul>
+      ${sheet &&
+      html`<div class="search-foot" aria-hidden="true">
+        <span><kbd class="search-kbd">↑</kbd><kbd class="search-kbd">↓</kbd> ${t('auswählen')}</span>
+        <span><kbd class="search-kbd">Enter</kbd> ${t('öffnen')}</span>
+        <span><kbd class="search-kbd">Esc</kbd> ${t('schließen')}</span>
+      </div>`}
     </div>`
 
   return html`<div class=${'gsearch' + (sheet ? ' search-sheet' : '')} ref=${boxRef}>
@@ -297,8 +371,11 @@ function SearchBox({ sheet, onClose, inputRef }) {
 }
 
 // In der Kopfleiste: breites Fenster Feld, schmales Fenster Lupe mit Fläche darüber
-export function TopSearch() {
-  const compact = useMedia('(max-width: 1199px)')
+// sidebar: in der Seitenleiste (neues Design, ab 1024 px) immer als Befehlszeile über der Seite,
+// der Knopf sieht dort wie ein Suchfeld aus
+export function TopSearch({ sidebar = false }) {
+  const narrow = useMedia('(max-width: 1199px)')
+  const compact = sidebar || narrow
   const [sheetOpen, setSheetOpen] = useState(false)
   const inputRef = useRef()
 
@@ -328,9 +405,16 @@ export function TopSearch() {
   }, [compact])
 
   if (!compact) return html`<${SearchBox} sheet=${false} inputRef=${inputRef} />`
-  return html`<button type="button" class="header-icon search-button" aria-label=${t('Suchen')} title=${t('Suchen')} onClick=${() => setSheetOpen(true)}>
+  const opener = sidebar
+    ? html`<button type="button" class="side-search-btn" onClick=${() => setSheetOpen(true)}>
+        <${Icon} name="search" size=${16} />
+        <span class="side-search-text">${t('Suchen oder Befehl')}</span>
+        <kbd class="search-kbd">${isMac ? '⌘ K' : t('Strg K')}</kbd>
+      </button>`
+    : null
+  return html`${opener || html`<button type="button" class="header-icon search-button" aria-label=${t('Suchen')} title=${t('Suchen')} onClick=${() => setSheetOpen(true)}>
       <${Icon} name="search" size=${22} />
-    </button>
+    </button>`}
     ${sheetOpen &&
     html`<div class="search-backdrop" onClick=${(e) => e.target === e.currentTarget && setSheetOpen(false)}>
       <${SearchBox} sheet=${true} inputRef=${inputRef} onClose=${() => setSheetOpen(false)} />

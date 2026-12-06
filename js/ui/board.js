@@ -51,8 +51,9 @@ import {
   TERMIN_STAGE_KINDS,
 } from '../store.js'
 import { navigate, openCard } from '../router.js'
-import { PageHead, Dot, Avatar, PrioBadge, DueBadge, NewBadge, Modal, Field, Empty, Labels, CardActivityBadges, dialogKinds, useIsMobile, Segmented } from './common.js'
+import { PageHead, Dot, Avatar, PrioBars, nextStepState, DueBadge, NewBadge, Modal, Field, Empty, Labels, CardActivityBadges, dialogKinds, useIsMobile, Segmented } from './common.js'
 import { CardTable } from './cardtable.js'
+import { rememberProject } from './sidebar.js'
 import { t, stageLabel, locale } from '../i18n.js'
 
 const DONE_LIMIT = 15
@@ -68,6 +69,9 @@ export function BoardCard({ card, draggable, viewer = null, showProject = false,
   const project = showProject ? getProject(card.project_id) : null
   const who = norm(viewer || myEmail())
   const others = cardHolders(card).filter((e) => e !== who)
+  // „Kein nächster Schritt“ nur in Sales-Pipelines, dort fällt ein Deal ohne Termin sonst durch
+  const noNext = !isDone && nextStepState(card, isDone) === 'none' && projectArea(getProject(card.project_id)) === 'sales'
+  const deal = dealOf(card.id)
   return html`<li
     class="board-card"
     draggable=${draggable}
@@ -80,22 +84,25 @@ export function BoardCard({ card, draggable, viewer = null, showProject = false,
   >
     <button type="button" class="board-card-btn" onClick=${() => openCard(card.id)}>
       ${project && html`<span class="bc-project"><${Dot} color=${project.color} />${project.name}</span>`}
-      <span class="bc-title">${card.title}</span>
+      <span class="bc-head"><${PrioBars} priority=${card.priority} /><span class="bc-title">${card.title}</span></span>
       ${note && html`<span class="bc-note">${note}</span>`}
       ${(person || org) && html`<span class="bc-sub">${[person && person.name, org && org.name].filter(Boolean).join(' · ')}</span>`}
       ${(card.labels || []).length > 0 && html`<span class="bc-labels"><${Labels} labels=${card.labels} /></span>`}
       <span class="bc-meta">
         ${answerFor(card.id) && html`<span class="badge badge-new" title=${t('Ein Kontakt hat geantwortet')}>${t('Antwort da')}</span>`}
         <${NewBadge} cardId=${card.id} />
-        ${others.slice(0, 3).map((e) => html`<${Avatar} email=${e} key=${e} />`)}
-        <${PrioBadge} priority=${card.priority} />
         <${DueBadge} due=${card.due_date} done=${isDone} />
         ${sharesOf(card.id).length > 0 && html`<span class="bc-notes" title=${t('Mit einem Gast geteilt')}><${Icon} name="share" size=${14} /></span>`}
         ${noteCount > 0 && html`<span class="bc-notes" title=${noteCount === 1 ? t('1 Notiz') : t('{n} Notizen', { n: noteCount })}><${Icon} name="note" size=${14} />${noteCount}</span>`}
         ${card.archived && html`<span class="badge">${t('Archiv')}</span>`}
         <${CardActivityBadges} cardId=${card.id} done=${isDone} />
-        <${DealBadge} card=${card} />
+        ${noNext && html`<span class="badge badge-empty">${t('Kein nächster Schritt')}</span>`}
       </span>
+      ${(deal || others.length > 0) &&
+      html`<span class="bc-foot">
+        <span class="bc-people">${others.slice(0, 3).map((e) => html`<${Avatar} email=${e} key=${e} />`)}</span>
+        <${DealBadge} card=${card} />
+      </span>`}
     </button>
   </li>`
 }
@@ -107,6 +114,39 @@ export function DealBadge({ card }) {
   const cls = deal.status === 'gewonnen' ? ' deal-won' : deal.status === 'verloren' ? ' deal-lost' : ''
   const label = deal.status === 'offen' ? '' : deal.status === 'gewonnen' ? ' ' + t('gewonnen') : ' ' + t('verloren')
   return html`<span class=${'badge deal-badge' + cls} title=${t('Wert') + label}>${fmtEuro(deal.value_cents)}${label}</span>`
+}
+
+// Schnellfilter über dem Board und rechts die Zahl der sichtbaren Deals mit offenem Wert
+const QUICK = [
+  { value: '', label: 'Alle' },
+  { value: 'mine', label: 'Meine' },
+  { value: 'answer', label: 'Antwort da', dot: 'green' },
+  { value: 'overdue', label: 'Überfällig', dot: 'red' },
+  { value: 'nonext', label: 'Ohne nächsten Schritt' },
+]
+function QuickFilters({ value, onChange, cards }) {
+  const open = cards.reduce((sum, c) => {
+    const d = dealOf(c.id)
+    return d && d.status === 'offen' ? sum + Number(d.value_cents || 0) : sum
+  }, 0)
+  return html`<div class="quick-filters">
+    <div class="quick-chips" role="group" aria-label=${t('Schnellfilter')}>
+      ${QUICK.map(
+        (q) => html`<button
+          type="button"
+          key=${q.value}
+          class=${'quick-chip' + (value === q.value ? ' active' : '')}
+          aria-pressed=${value === q.value}
+          onClick=${() => onChange(value === q.value ? '' : q.value)}
+        >
+          ${q.dot && html`<span class=${'qdot qdot-' + q.dot} aria-hidden="true"></span>`}${t(q.label)}
+        </button>`
+      )}
+    </div>
+    <span class="quick-sum">
+      ${cards.length === 1 ? t('1 Deal') : t('{n} Deals', { n: cards.length })}${open ? html` · <strong>${t('{v} offen', { v: fmtEuro(open) })}</strong>` : ''}
+    </span>
+  </div>`
 }
 
 // Summe der offenen und gewonnenen Deals einer Spalte
@@ -638,6 +678,8 @@ export function Board({ projectId, archiveOpen = false, archiveQuery = '' }) {
   const [query, setQuery] = useState('')
   const [assignee, setAssignee] = useState('')
   const [label, setLabel] = useState('')
+  // Schnellfilter (neues Design vom 06.12.2026): Meine, Antwort da, Überfällig, Ohne nächsten Schritt
+  const [quick, setQuick] = useState('')
   const [mobileStage, setMobileStage] = useState(null)
   const [renaming, setRenaming] = useState(null)
   const [addingAt, setAddingAt] = useState(null)
@@ -649,7 +691,10 @@ export function Board({ projectId, archiveOpen = false, archiveQuery = '' }) {
   }
 
   useEffect(() => {
-    if (current) local.set('beqcrm-last-project', current.id)
+    if (current) {
+      local.set('beqcrm-last-project', current.id)
+      rememberProject(current.id)
+    }
   }, [current && current.id])
 
   if (!current) {
@@ -660,6 +705,12 @@ export function Board({ projectId, archiveOpen = false, archiveQuery = '' }) {
   const stages = stagesOf(current.id)
   // Suche und Filter gelten für Deals dieser Pipeline und für angeheftete Verweise gleich
   const passes = (c) => {
+    if (quick === 'mine' && !cardHolders(c).includes(norm(myEmail()))) return false
+    if (quick === 'answer' && !answerFor(c.id)) return false
+    if (quick === 'overdue' || quick === 'nonext') {
+      const st = nextStepState(c, (getStage(c.stage_id) || {}).kind === 'done')
+      if (st !== (quick === 'overdue' ? 'overdue' : 'none')) return false
+    }
     if (assignee === '__none' && c.assignee) return false
     if (assignee && assignee !== '__none' && (c.assignee || '').toLowerCase() !== assignee.toLowerCase()) return false
     if (label) {
@@ -786,6 +837,7 @@ export function Board({ projectId, archiveOpen = false, archiveQuery = '' }) {
         ${allLabels().map((l) => html`<option value=${l}>${l}</option>`)}
       </select>
     </div>
+    <${QuickFilters} value=${quick} onChange=${setQuick} cards=${filtered} />
     ${archiveHits > 0 &&
     html`<p class="archive-hits">
       <a href=${'#/board/' + current.id + '/archiv'} onClick=${(e) => (e.preventDefault(), openArchive(current.id, query.trim()))}>

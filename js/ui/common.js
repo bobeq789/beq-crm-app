@@ -181,10 +181,37 @@ export function NewBadge({ cardId }) {
   return html`<span class="badge badge-new" title=${t('Kollegen haben seit deinem letzten Öffnen etwas geändert')}>${t('Neu')}</span>`
 }
 
+// Dringlichkeit als drei Balken (neues Design vom 06.12.2026): Hoch drei, Mittel zwei, Niedrig einer
+const PRIO_BARS = { hoch: 3, mittel: 2, niedrig: 1 }
+export function PrioBars({ priority }) {
+  const n = PRIO_BARS[priority]
+  if (!n) return null
+  const p = SETTINGS.priorities.find((x) => x.value === priority)
+  const label = t('Dringlichkeit: {p}', { p: p ? t(p.label) : priority })
+  return html`<svg class=${'prio-bars prio-bars-' + priority} width="12" height="11" viewBox="0 0 12 11" role="img" aria-label=${label}>
+    <title>${label}</title>
+    <rect x="0" y="7" width="3" height="4" rx="0.6" class=${n >= 1 ? 'on' : ''} />
+    <rect x="4.5" y="4" width="3" height="7" rx="0.6" class=${n >= 2 ? 'on' : ''} />
+    <rect x="9" y="0" width="3" height="11" rx="0.6" class=${n >= 3 ? 'on' : ''} />
+  </svg>`
+}
 export function PrioBadge({ priority }) {
   if (!priority) return null
   const p = SETTINGS.priorities.find((x) => x.value === priority)
-  return html`<span class=${'badge prio-' + priority}>${p ? t(p.label) : priority}</span>`
+  return html`<span class=${'badge prio-' + priority}><${PrioBars} priority=${priority} />${p ? t(p.label) : priority}</span>`
+}
+
+// Nächster Schritt eines offenen Deals (Schnellfilter am Board, Hinweis auf der Karte):
+// 'overdue' wenn Frist oder nächste Aktivität vor heute liegt, 'none' ohne Frist und ohne offene
+// Aktivität, sonst null. Erledigte und archivierte Deals haben keinen.
+export function nextStepState(card, isDone) {
+  if (!card || card.archived || isDone) return null
+  const open = openActivitiesOfCard(card.id)
+  const today = todayStr()
+  const dates = [card.due_date, open[0] && open[0].faellig].filter(Boolean)
+  if (dates.some((d) => d < today)) return 'overdue'
+  if (!card.due_date && !open.length) return 'none'
+  return null
 }
 
 export function Labels({ labels }) {
@@ -853,16 +880,22 @@ export function Notes({ field, id }) {
 
 // Handybreite? (unter 760 Pixel)
 export function useIsMobile() {
-  const query = '(max-width: 759px)'
-  const [mobile, setMobile] = useState(() => window.matchMedia(query).matches)
+  return useMedia('(max-width: 759px)')
+}
+// Passt die Fensterbreite zur Media-Query (folgt Änderungen)
+export function useMedia(query) {
+  const [hit, setHit] = useState(() => window.matchMedia(query).matches)
   useEffect(() => {
     const mq = window.matchMedia(query)
-    const fn = () => setMobile(mq.matches)
+    const fn = () => setHit(mq.matches)
+    fn()
     mq.addEventListener('change', fn)
     return () => mq.removeEventListener('change', fn)
-  }, [])
-  return mobile
+  }, [query])
+  return hit
 }
+// Ab hier Seitenleiste statt Kopfleiste (neues Design, Stufe 1), gleich mit styles.css
+export const SIDEBAR_QUERY = '(min-width: 1024px)'
 
 // Klappliste mit Häkchen für mehrere Werte (Wunsch vom 24.11.2026, zum Beispiel „Weitere zuständig“).
 // Knopf zeigt die Auswahl, ein Klick öffnet die Liste darunter. Ein Häkchen speichert sofort.

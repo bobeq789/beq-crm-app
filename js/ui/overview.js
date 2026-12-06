@@ -6,7 +6,7 @@
 // overviewPlan() verteilt alles einmal, die Kacheln zeigen nur, was ihnen zugeteilt ist.
 import { html, useState } from '../lib/preact.js'
 import { Icon } from '../lib/icons.js'
-import { todayStr, endOfWeekStr, addDays, fmtDateLong, fmtDateTime, fmtTimeRange, fmtRelative, firstName, sinceLabel, local, ymd, norm } from '../lib/util.js'
+import { fmtEuro, todayStr, endOfWeekStr, addDays, fmtDateLong, fmtDateTime, fmtTimeRange, fmtRelative, firstName, sinceLabel, local, ymd, norm } from '../lib/util.js'
 import {
   state,
   myEmail,
@@ -82,21 +82,23 @@ function TodoTile({ cards, later = [], drag }) {
   const [showLater, setShowLater] = useState(false)
   const today = todayStr()
   const weekEnd = endOfWeekStr()
-  const groups = { today: [], urgent: [], week: [], rest: [] }
+  const groups = { overdue: [], today: [], urgent: [], week: [], rest: [] }
   // Jede Aufgabe nur in der ersten passenden Gruppe. Was heute dran ist (Frist oder
-  // Aktivität), steht immer oben und nie hinter „Alle anzeigen“.
+  // Aktivität), steht immer oben und nie hinter „Alle anzeigen“. Überfälliges steht davor in Rot
+  // (neues Design vom 06.12.2026, vorher „Überfällig und heute“ in einer Gruppe).
   cards.forEach((c) => {
     const date = effectiveDate(c)
-    if (date && date <= today) groups.today.push(c)
+    if (date && date < today) groups.overdue.push(c)
+    else if (date && date === today) groups.today.push(c)
     else if (c.priority === 'hoch') groups.urgent.push(c)
     else if (date && date <= weekEnd) groups.week.push(c)
     else groups.rest.push(c)
   })
   Object.values(groups).forEach((g) => g.sort(taskSort))
   const rest = showAll ? groups.rest : groups.rest.slice(0, 8)
-  const section = (title, list, extra) =>
+  const section = (title, list, extra, cls = '') =>
     list.length
-      ? html`<div class="task-group">
+      ? html`<div class=${'task-group' + cls}>
           <h3 class="group-title">${t(title)} <span class="count">${list.length}</span></h3>
           <ul class="task-list">${list.map((c) => html`<${TaskRow} card=${c} key=${c.id} />`)}</ul>
           ${extra}
@@ -105,7 +107,8 @@ function TodoTile({ cards, later = [], drag }) {
   const addTask = html`<button type="button" class="link-btn" onClick=${() => openDialog({ kind: 'new-task', title: '' })}><${Icon} name="plus" size=${16} /> ${t('Deal')}</button>`
   return html`<${Tile} title="Zu erledigen (Deals)" count=${cards.length} cls="tile-todo" drag=${drag} actions=${addTask}>
     ${cards.length === 0 && !later.length && html`<${Empty}>${t('Nichts offen. Schön.')}<//>`}
-    ${section('Überfällig und heute', groups.today)}
+    ${section('Überfällig', groups.overdue, null, ' group-overdue')}
+    ${section('Heute', groups.today)}
     ${section('Dringend', groups.urgent)}
     ${section('Diese Woche', groups.week)}
     ${groups.rest.length
@@ -502,6 +505,51 @@ function MeetingsTile({ drag }) {
   <//>`
 }
 
+// Kennzahlen oben (neues Design vom 06.12.2026): heute dran, Antwort da, offener Wert, Termine heute.
+// Rechnen mit dem, was die Kacheln schon zeigen (plan), damit die Zahlen zu den Listen passen.
+// „Meine“: Deals, für die ich zuständig bin, „Alle“: alle, die ich sehe. Ein Klick springt zur Kachel.
+function OverviewStats({ plan, scope }) {
+  const today = todayStr()
+  const dueToday = plan.todo.filter((c) => {
+    const d = effectiveDate(c)
+    return d && d <= today
+  }).length + plan.follow.due.length
+  const overdue = plan.todo.filter((c) => {
+    const d = effectiveDate(c)
+    return d && d < today
+  }).length
+  const answers = plan.follow.answers.length
+  const open = (state.db.deals || []).filter((d) => {
+    if (d.status !== 'offen') return false
+    const card = state.db.cards.find((c) => c.id === d.card_id)
+    return card && !card.archived && (scope !== 'mine' || isMine(card))
+  })
+  const openValue = open.reduce((sum, d) => sum + Number(d.value_cents || 0), 0)
+  const eventsToday = eventsTodayTomorrow(scope === 'mine', isMyEvent).filter((e) => ymd(new Date(e.start_at)) <= today).length
+  const jump = (sel) => () => {
+    const el = document.querySelector(sel)
+    if (el) el.scrollIntoView({ behavior: 'smooth', block: 'start' })
+  }
+  const stat = (n, label, sub, onClick, cls = '') => html`<button type="button" class=${'ov-stat' + cls} onClick=${onClick}>
+    <span class="ov-stat-label">${label}</span>
+    <span class="ov-stat-num">${n}</span>
+    <span class="ov-stat-sub">${sub}</span>
+  </button>`
+  return html`<div class="ov-stats">
+    ${stat(dueToday, t('Heute dran'), overdue ? t('davon {n} überfällig', { n: overdue }) : t('nichts überfällig'), jump('.tile-todo'), dueToday ? ' is-key' : '')}
+    ${stat(answers, t('Antwort da'), answers ? t('Mails seit deinem letzten Schritt') : t('keine neuen Antworten'), jump('[data-tile="wiedervorlagen"]'))}
+    ${stat(fmtEuro(openValue), t('Offener Wert'), open.length === 1 ? t('1 offener Deal, netto') : t('{n} offene Deals, netto', { n: open.length }), () => navigate('/sales'))}
+    ${stat(eventsToday, t('Termine heute'), t('im Kalender'), () => navigate('/kalender'))}
+  </div>`
+}
+
+// Begrüßung nach Tageszeit
+function greeting(name) {
+  const h = new Date().getHours()
+  const base = h < 11 ? 'Guten Morgen, {name}' : h < 18 ? 'Hallo {name}' : 'Guten Abend, {name}'
+  return t(base, { name })
+}
+
 // Hinweis am Handy im Browser (Wunsch vom 26.11.2026): Als App gibt es Vollbild und, auf dem iPhone,
 // Mitteilungen. „Nicht mehr zeigen“ merkt sich das Gerät. In der App selbst nie sichtbar.
 function InstallHint() {
@@ -578,7 +626,7 @@ export function Overview() {
   return html`<div class="page">
     <${PageHead}
       kicker=${fmtDateLong()}
-      title=${name ? t('Hallo {name}', { name }) : t('Übersicht')}
+      title=${name ? greeting(name) : t('Übersicht')}
       actions=${html`<div class="ov-head-actions">
         <${Segmented}
           label="Welche Deals"
@@ -595,6 +643,7 @@ export function Overview() {
       </div>`}
     />
     <${InstallHint} />
+    ${!arranging && html`<${OverviewStats} plan=${plan} scope=${scope} />`}
     ${arranging
       ? html`<${ArrangeView}
           layout=${isMobile ? { reihe: mobileOrder, breit: layout.breit } : layout}

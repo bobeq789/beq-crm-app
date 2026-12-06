@@ -2,7 +2,7 @@
 // Gäste sehen eine schlanke Fassung: nur Spalte, Dringlichkeit und Fälligkeit änderbar, dazu Notizen.
 import { html, useState, useEffect, useRef } from '../lib/preact.js'
 import { Icon } from '../lib/icons.js'
-import { fmtDate, fmtDateTime, fmtRelative, norm, telHref, firstName } from '../lib/util.js'
+import { fmtDate, fmtDateTime, fmtRelative, norm, telHref, firstName, fmtEuro } from '../lib/util.js'
 import {
   getCard,
   getProject,
@@ -32,10 +32,13 @@ import {
   answerFor,
   activeMembers,
   saveCardPatch,
+  getStage,
+  dealOf,
+  notesFor,
 } from '../store.js'
 import { closeCard, setLeaveGuard } from '../router.js'
 import { draftFromCard, cardDraftPatch, isDraftDirty, rebaseDraft } from '../lib/draft.js'
-import { Field, MultiSelect, PriorityPicker, ProjectSelect, EntityPicker, Notes, Dot, LinkText, brandSafe, LabelPicker, Labels, useOverlay, Modal, CallButton } from './common.js'
+import { Field, MultiSelect, PrioBadge, PriorityPicker, ProjectSelect, EntityPicker, Notes, Dot, LinkText, brandSafe, LabelPicker, Labels, useOverlay, Modal, CallButton } from './common.js'
 import { History } from './history.js'
 import { CardFiles } from './files.js'
 import { CardDeal } from './deal.js'
@@ -152,14 +155,48 @@ function ContactActions({ person, cardId }) {
   </div>`
 }
 
+// Aktionsleiste unten am Handy (neues Design vom 06.12.2026, Stufe 4): Anrufen und Mail an den
+// gespeicherten Kontakt, Notiz springt zum Notizfeld. Am Rechner ausgeblendet (styles.css).
+function MobileDealBar({ card }) {
+  const person = getPerson(card.person_id)
+  const phone = person && (person.phones || []).find((x) => telHref(x))
+  const email = person && (person.emails || [])[0]
+  const canSend = myActiveMailboxes().length > 0
+  const toNotes = () => {
+    const sec = document.getElementById('deal-sec-notes')
+    if (!sec) return
+    sec.scrollIntoView({ behavior: 'smooth', block: 'start' })
+    const field = sec.querySelector('textarea')
+    if (field) setTimeout(() => field.focus({ preventScroll: true }), 350)
+  }
+  return html`<div class="deal-mobile-bar" role="toolbar" aria-label=${t('Schnellaktionen')}>
+    ${phone
+      ? html`<${CallButton} cls="deal-bar-btn" phone=${phone} name=${person.name} personId=${person.id} cardId=${card.id} label=${t('{name} anrufen', { name: person.name })}>
+          <${Icon} name="phone" size=${20} /><span>${t('Anrufen')}</span>
+        <//>`
+      : html`<button type="button" class="deal-bar-btn" disabled title=${t('Keine Telefonnummer am Kontakt')}><${Icon} name="phone" size=${20} /><span>${t('Anrufen')}</span></button>`}
+    ${email && canSend
+      ? html`<button type="button" class="deal-bar-btn" onClick=${() => openNewMail(email)}><${Icon} name="mail" size=${20} /><span>${t('Mail')}</span></button>`
+      : email
+        ? html`<a class="deal-bar-btn" href=${'mailto:' + email}><${Icon} name="mail" size=${20} /><span>${t('Mail')}</span></a>`
+        : html`<button type="button" class="deal-bar-btn" disabled title=${t('Keine E-Mail-Adresse am Kontakt')}><${Icon} name="mail" size=${20} /><span>${t('Mail')}</span></button>`}
+    <button type="button" class="deal-bar-btn" onClick=${toNotes}><${Icon} name="note" size=${20} /><span>${t('Notiz')}</span></button>
+  </div>`
+}
+
 // save: { dirty, saving, onSave } nur im Deal-Fenster für das Team (App Version 63), Gäste speichern
 // weiter jedes Feld sofort
 function PanelFrame({ card, project, save, children }) {
+  const stage = card ? getStage(card.stage_id) : null
   return html`<div class="backdrop" onClick=${closeCard}>
     <aside class="panel" role="dialog" aria-modal="true" aria-label=${t('Deal') + ' ' + (card ? card.title : '')} onClick=${(e) => e.stopPropagation()}>
       <div class="panel-head">
         <div class="panel-head-main">
-          <div class="kicker">${project && html`<${Dot} color=${project.color} />`}${t('Deal')}${project ? ' · ' : ''}${project ? brandSafe(project.name) : ''}</div>
+          <div class="panel-crumb">
+            ${project && html`<${Dot} color=${project.color} />`}
+            <span class="panel-crumb-project">${project ? brandSafe(project.name) : t('Deal')}</span>
+            ${stage && html`<span class="panel-crumb-sep" aria-hidden="true">/</span><span class="panel-crumb-stage">${stageLabel(stage.name)}</span>`}
+          </div>
           ${save && save.dirty && html`<span class="unsaved-hint" role="status">${t('Nicht gespeichert')}</span>`}
         </div>
         <div class="panel-head-actions">
@@ -215,10 +252,11 @@ function PinButton({ card }) {
     type="button"
     class=${'btn btn-small pin-btn' + (on ? ' on' : '')}
     aria-pressed=${on}
+    aria-label=${on ? t('Angeheftet') : t('Anheften')}
     title=${on ? t('Lösen') : t('Oben in deinen Pipelines anheften')}
     onClick=${() => togglePin(card.id)}
   >
-    <${Icon} name="pin" size=${16} /> ${on ? t('Angeheftet') : t('Anheften')}
+    <${Icon} name="pin" size=${16} /> <span class="pin-btn-label">${on ? t('Angeheftet') : t('Anheften')}</span>
   </button>`
 }
 
@@ -467,7 +505,26 @@ export function CardPanel({ id }) {
 
   const saveProps = { dirty, saving: busy, onSave: saveAndClose }
 
+  const deal = dealOf(card.id)
+  const draftStage = getStage(draft.stage_id)
+  const noteCount = notesFor('card_id', card.id).length
+  const openActs = activitiesOfCard(card.id).filter((a) => !a.erledigt_at).length
+  // Sprungleiste (neues Design vom 06.12.2026): alle Abschnitte bleiben untereinander, ein Klick
+  // scrollt im Fenster dorthin
+  const jumps = [
+    { id: 'deal-sec-overview', label: t('Überblick') },
+    { id: 'deal-sec-value', label: t('Wert und Status') },
+    { id: 'deal-sec-acts', label: t('Aktivitäten'), n: openActs },
+    { id: 'deal-sec-notes', label: t('Notizen'), n: noteCount },
+    { id: 'deal-sec-files', label: t('Dateien') },
+    { id: 'deal-sec-history', label: t('Verlauf') },
+  ]
+  const jump = (id) => {
+    const el = document.getElementById(id)
+    if (el) el.scrollIntoView({ behavior: 'smooth', block: 'start' })
+  }
   return html`<${PanelFrame} card=${card} project=${project} save=${saveProps}>
+    <div class="kicker deal-kicker">${t('Deal')}</div>
     <textarea
       class="title-input"
       rows="2"
@@ -481,6 +538,24 @@ export function CardPanel({ id }) {
         }
       }}
     ></textarea>
+    <div class="deal-chips">
+      ${draftStage && html`<span class="badge deal-chip-stage"><span class="qdot qdot-${draftStage.kind === 'done' ? 'green' : 'navy'}" aria-hidden="true"></span>${stageLabel(draftStage.name)}</span>`}
+      <${PrioBadge} priority=${draft.priority} />
+      ${deal &&
+      html`<span class=${'badge deal-chip-value' + (deal.status === 'gewonnen' ? ' is-won' : deal.status === 'verloren' ? ' is-lost' : '')}>
+        <span class=${'qdot qdot-' + (deal.status === 'verloren' ? 'grey' : 'green')} aria-hidden="true"></span>
+        ${deal.status === 'gewonnen'
+          ? t('{v} gewonnen', { v: fmtEuro(deal.value_cents) })
+          : deal.status === 'verloren'
+            ? t('{v} verloren', { v: fmtEuro(deal.value_cents) })
+            : t('{v} offen', { v: fmtEuro(deal.value_cents) })}
+      </span>`}
+    </div>
+    <nav class="deal-jump" aria-label=${t('Abschnitte')}>
+      ${jumps.map(
+        (j) => html`<button type="button" key=${j.id} onClick=${() => jump(j.id)}>${j.label}${j.n ? html` <span class="deal-jump-n">${j.n}</span>` : ''}</button>`
+      )}
+    </nav>
     <${AnswerNotice} card=${card} />
     <${TrackedMailNotice} card=${card} />
     ${card.archived &&
@@ -490,8 +565,8 @@ export function CardPanel({ id }) {
 
     ${/* Abschnitte (Wunsch vom 24.11.2026): Überblick, Wert und Status, Aktivitäten, dann Beschreibung,
       Notizen, Dateien und Verlauf. Jeder Abschnitt als Fläche mit Überschrift. */ ''}
-    <section class="deal-section" aria-labelledby="deal-sec-overview">
-      <h3 class="deal-section-title" id="deal-sec-overview">${t('Überblick')}</h3>
+    <section class="deal-section deal-props" id="deal-sec-overview" aria-labelledby="deal-sec-overview-t">
+      <h3 class="deal-section-title" id="deal-sec-overview-t">${t('Überblick')}</h3>
       <div class="field-grid">
         <${StagePicker} card=${card} projectId=${draft.project_id} value=${draft.stage_id} onChange=${(v) => edit({ stage_id: v })} />
         <${Field} label="Pipeline" htmlFor="card-project">
@@ -523,11 +598,11 @@ export function CardPanel({ id }) {
       <${ShareRow} card=${card} />
     </section>
 
-    <section class="deal-section deal-section-sales">
+    <section class="deal-section deal-section-sales" id="deal-sec-value">
       <${CardDeal} card=${card} />
     </section>
 
-    <section class="deal-section">
+    <section class="deal-section" id="deal-sec-acts">
       <${ActivitySection} list=${activitiesOfCard(card.id)} here="card" target=${{ card_id: card.id }} card=${card} />
     </section>
 
@@ -547,16 +622,16 @@ export function CardPanel({ id }) {
       </p>`}
     </section>
 
-    <section class="deal-section" aria-labelledby="deal-sec-notes">
-      <h3 class="deal-section-title" id="deal-sec-notes">${t('Notizen')}</h3>
+    <section class="deal-section" id="deal-sec-notes" aria-labelledby="deal-sec-notes-t">
+      <h3 class="deal-section-title" id="deal-sec-notes-t">${t('Notizen')}</h3>
       <${Notes} field="card_id" id=${card.id} />
     </section>
 
-    <section class="deal-section">
+    <section class="deal-section" id="deal-sec-files">
       <${CardFiles} card=${card} />
     </section>
 
-    <section class="deal-section">
+    <section class="deal-section" id="deal-sec-history">
       <${History} card=${card} />
     </section>
 
@@ -569,6 +644,7 @@ export function CardPanel({ id }) {
         </button>
       </div>
     </div>
+    <${MobileDealBar} card=${card} />
   <//>
   ${asking && html`<${LeaveDialog} saving=${busy} onSave=${leaveSave} onDiscard=${leaveDiscard} onStay=${() => setAsking(null)} />`}`
 }

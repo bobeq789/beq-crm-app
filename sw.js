@@ -4,7 +4,7 @@
 // Anfragen an Supabase (andere Adresse) laufen nie über den Cache.
 // Zeigt Mitteilungen aus dem Chat an (34_chat_push.sql, Edge Function „chat-push“) und öffnet beim
 // Antippen die App an der richtigen Stelle.
-const VERSION = 'beqcrm-v80'
+const VERSION = 'beqcrm-v81'
 const FILES = [
   './',
   'index.html',
@@ -59,6 +59,7 @@ const FILES = [
   'js/ui/activities.js',
   'js/ui/tiles.js',
   'js/ui/search.js',
+  'js/ui/sidebar.js',
   'js/ui/claude.js',
   'js/ui/intern.js',
   'js/ui/templates.js',
@@ -73,6 +74,7 @@ const FILES = [
   'js/i18n/en-transcripts.js',
   'js/i18n/en-calls.js',
   'js/i18n/en-ads.js',
+  'js/i18n/en-design.js',
   'js/i18n/en-board.js',
   'js/i18n/en-comm.js',
   'js/i18n/en-more.js',

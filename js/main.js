@@ -6,7 +6,8 @@ import './install.js'
 import { useStore, boot, isDemo, isGuest, isSuperAdmin, state, getCard, internProjectOf, myEmail } from './store.js'
 import { useRoute } from './router.js'
 import { local } from './lib/util.js'
-import { Dialogs, Toasts } from './ui/common.js'
+import { Dialogs, Toasts, useMedia, SIDEBAR_QUERY } from './ui/common.js'
+import { Sidebar } from './ui/sidebar.js'
 import { Overview, overviewCount } from './ui/overview.js'
 import { Board } from './ui/board.js'
 import { TeamPage } from './ui/team.js'
@@ -52,7 +53,8 @@ const NAV_GUEST = [
 // „Meine Pipeline“ / „Pipeline von …“ gibt es nicht mehr (Entscheidung vom 24.11.2026): Jede Person
 // hat das Board „Intern <Name>“. Die alten Adressen #/pipeline und #/board/meine (Mitteilungen, Links)
 // öffnen dieses Board, mit ?karte= das Board der Karte (pipelineTarget()).
-const MOBILE_MAIN = ['', 'board', 'chat', 'postfach', 'kalender']
+// Neues Design (Entscheidung vom 06.12.2026): vier Bereiche und „Mehr“, der Kalender steht unter „Mehr“
+const MOBILE_MAIN = ['', 'board', 'chat', 'postfach']
 // Am Rechner zwischen 760 und 1279 px stecken diese zusätzlich hinter „Mehr“ (styles.css, .nav-minor)
 const NAV_MINOR = ['meetings', 'firmen', 'team']
 
@@ -162,8 +164,13 @@ function Shell({ route }) {
   const cardId = route.params.get('karte')
   const eventId = guest ? null : route.params.get('termin')
   const home = guest ? '#/geteilt' : '#/'
-  return html`<div class="shell">
-    <header class="topbar">
+  // Ab 1024 px Seitenleiste statt Kopfleiste (neues Design, nicht für Gäste)
+  const side = useMedia(SIDEBAR_QUERY) && !guest
+  const boardId = section === 'board' ? route.parts[1] || local.get('beqcrm-last-project') : null
+  return html`<div class=${'shell' + (side ? ' shell-side' : '')}>
+    ${side
+      ? html`<${Sidebar} section=${section} boardId=${boardId} counts=${counts} countText=${countText} />`
+      : html`<header class="topbar">
       <a class="brand" href=${home} aria-label=${t('beQ CRM, zur Startseite')}>
         <img src="img/logo-dunkel.svg" alt="beQ CRM" width="104" height="26" />
       </a>
@@ -205,7 +212,7 @@ function Shell({ route }) {
           <${Icon} name="gear" size=${22} />
         </a>
       </div>
-    </header>
+    </header>`}
     <main class=${'content' + (section === 'board' ? ' content-wide' : '')} id="inhalt">
       <${Page} route=${route} />
     </main>
