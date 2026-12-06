@@ -484,10 +484,35 @@ select { appearance: auto; }
 .search .icon { position: absolute; left: 12px; top: 50%; transform: translateY(-50%); color: var(--faint); pointer-events: none; }
 .search input { padding-left: 40px; }
 
-.board { display: flex; gap: 14px; align-items: flex-start; overflow-x: auto; padding-bottom: 16px; }
-.column { flex: 1 0 230px; max-width: 340px; background: var(--surface); border-radius: var(--radius); padding: 10px; min-height: 120px; }
+/* Spalten teilen sich die Breite und werden bis 160 px schmaler, erst dann scrollt das Board
+   (Wunsch vom 06.12.2026). Das Board nutzt dafür die ganze Fensterbreite (.content-wide). */
+.content.content-wide { max-width: none; }
+.board { display: flex; gap: 10px; align-items: flex-start; overflow-x: auto; padding-bottom: 16px; }
+.column { flex: 1 1 0; min-width: 160px; max-width: 360px; background: var(--surface); border-radius: var(--radius); padding: 10px; min-height: 120px; position: relative; container-type: inline-size; }
+/* Spalten ziehen: grüner Strich zeigt, wo die Spalte landet */
+.column.stage-dragging { opacity: 0.45; }
+.column.stage-drop-before::before, .column.stage-drop-after::after {
+  content: ''; position: absolute; top: 0; bottom: 0; width: 4px; border-radius: 2px; background: var(--green); pointer-events: none;
+}
+.column.stage-drop-before::before { left: -7px; }
+.column.stage-drop-after::after { right: -7px; }
 .column.drop-over { outline: 2px dashed var(--green); outline-offset: -2px; }
 .column-head { display: flex; align-items: center; justify-content: space-between; padding: 2px 2px 8px 6px; }
+.column-head.column-grab { cursor: grab; }
+/* Schmale Spalten: weniger Innenabstand, Summe unter dem Namen, Marken dürfen umbrechen,
+   lange Wörter mit Trennstrich statt mitten im Wort */
+@container (max-width: 240px) {
+  .column-head { padding-left: 2px; align-items: flex-start; }
+  .column-title { font-size: 14px; }
+  .column-value { display: block; margin-left: 0; }
+  .column-actions .icon-btn { width: 30px; min-width: 30px; }
+  .board-card-btn { padding: 8px 9px; }
+  .column-cards { gap: 6px; }
+  .bc-title { hyphens: auto; overflow-wrap: break-word; }
+  .bc-meta { gap: 4px 6px; }
+  .bc-meta > * { max-width: 100%; min-width: 0; }
+  .bc-meta .badge { white-space: normal; overflow-wrap: anywhere; max-width: 100%; line-height: 16px; padding-top: 2px; padding-bottom: 2px; }
+}
 .column-title { font-size: 15px; font-weight: 700; }
 .column-cards { display: flex; flex-direction: column; gap: 8px; }
 .column-empty { color: var(--faint); font-size: 14px; padding: 6px; margin: 0; }
@@ -1012,6 +1037,8 @@ button.att-btn:disabled { cursor: progress; }
 .column-actions { display: flex; align-items: center; gap: 2px; }
 .column-add { flex: 0 0 auto; padding-top: 2px; }
 .column-add .btn { white-space: nowrap; }
+/* Schmal, damit acht Spalten auch bei 1440 Pixeln ohne Scrollen passen */
+.column-add-btn { width: 36px; min-width: 36px; height: 44px; border-radius: var(--radius); background: var(--surface); }
 /* Spalten direkt im Board (B3): Name zum Anklicken, Umbenennen im Kopf, Menü, Platzhalterspalte */
 .column-title { flex: 1; min-width: 0; overflow-wrap: break-word; }
 .column-actions { flex: none; }

@@ -206,7 +206,7 @@ function Shell({ route }) {
         </a>
       </div>
     </header>
-    <main class="content" id="inhalt">
+    <main class=${'content' + (section === 'board' ? ' content-wide' : '')} id="inhalt">
       <${Page} route=${route} />
     </main>
     ${nav.length > 1 &&

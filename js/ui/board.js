@@ -39,6 +39,7 @@ import {
   isAdmin,
   addStage,
   moveStage,
+  moveStageTo,
   canMoveStage,
   deleteStage,
   countStageCards,
@@ -397,28 +398,83 @@ function NewStageColumn({ onCreate, onCancel }) {
   </form>`
 }
 
-function Column({ stage, cards, pins = [], onDropCard, onAdd, draggable, canEdit, renaming, onRename, onRenameDone, onAddAt, archiveCount = 0, onArchive }) {
+// Spalten ziehen (Wunsch vom 06.12.2026): am Kopf einer Spalte greifen und vor oder hinter eine
+// andere Spalte ziehen. Eigener Datentyp, damit Deals und Spalten sich beim Ablegen nicht
+// verwechseln. Welche Spalte gerade gezogen wird, steht hier, weil der Browser die Daten erst
+// beim Ablegen herausgibt. „Erledigt“ bleibt hinten (stageOrderAfterDrop() in store.js).
+// Ohne Maus: im Menü der Spalte „Nach links“ und „Nach rechts“.
+const STAGE_DRAG = 'application/x-beq-spalte'
+let draggedStage = null
+const isStageDrag = (e) => Array.from(e.dataTransfer.types || []).includes(STAGE_DRAG)
+
+function Column({ stage, cards, pins = [], onDropCard, onAdd, draggable, stageDraggable = false, canEdit, renaming, onRename, onRenameDone, onAddAt, archiveCount = 0, onArchive }) {
   const [over, setOver] = useState(false)
+  const [stageOver, setStageOver] = useState(null)
+  const [dragging, setDragging] = useState(false)
   const [adding, setAdding] = useState(false)
   const [showAll, setShowAll] = useState(false)
   const isDone = stage.kind === 'done'
   const shown = isDone && !showAll ? cards.slice(0, DONE_LIMIT) : cards
+  const canGrab = stageDraggable && canEdit && !isDone && !renaming
+  // Linke oder rechte Hälfte der Zielspalte: davor oder dahinter. Auf „Erledigt“ immer davor.
+  const sideOf = (e) => {
+    if (isDone) return 'before'
+    const r = e.currentTarget.getBoundingClientRect()
+    return e.clientX > r.left + r.width / 2 ? 'after' : 'before'
+  }
   return html`<section
-    class=${'column' + (over ? ' drop-over' : '')}
+    class=${'column' + (over ? ' drop-over' : '') + (stageOver ? ' stage-drop-' + stageOver : '') + (dragging ? ' stage-dragging' : '')}
+    data-stage=${stage.id}
     onDragOver=${(e) => {
+      if (isStageDrag(e)) {
+        if (!stageDraggable || !draggedStage || draggedStage === stage.id) return
+        e.preventDefault()
+        e.dataTransfer.dropEffect = 'move'
+        const side = sideOf(e)
+        if (side !== stageOver) setStageOver(side)
+        return
+      }
       e.preventDefault()
       e.dataTransfer.dropEffect = 'move'
       if (!over) setOver(true)
     }}
-    onDragLeave=${(e) => !e.currentTarget.contains(e.relatedTarget) && setOver(false)}
+    onDragLeave=${(e) => {
+      if (e.currentTarget.contains(e.relatedTarget)) return
+      setOver(false)
+      setStageOver(null)
+    }}
     onDrop=${(e) => {
       e.preventDefault()
       setOver(false)
+      setStageOver(null)
+      if (isStageDrag(e)) {
+        const id = e.dataTransfer.getData(STAGE_DRAG) || draggedStage
+        draggedStage = null
+        if (id && id !== stage.id) moveStageTo(id, stage.id, sideOf(e) === 'after')
+        return
+      }
       const id = e.dataTransfer.getData('text/plain')
       if (id) onDropCard(id, stage.id)
     }}
   >
-    <div class="column-head">
+    <div
+      class=${'column-head' + (canGrab ? ' column-grab' : '')}
+      draggable=${canGrab}
+      title=${canGrab ? t('Zum Verschieben der Spalte am Kopf ziehen') : undefined}
+      onDragStart=${(e) => {
+        if (!canGrab || e.target !== e.currentTarget) return
+        draggedStage = stage.id
+        e.dataTransfer.setData(STAGE_DRAG, stage.id)
+        e.dataTransfer.effectAllowed = 'move'
+        const col = e.currentTarget.closest('.column')
+        if (col && e.dataTransfer.setDragImage) e.dataTransfer.setDragImage(col, Math.min(40, col.offsetWidth / 2), 20)
+        setTimeout(() => setDragging(true), 0)
+      }}
+      onDragEnd=${() => {
+        draggedStage = null
+        setDragging(false)
+      }}
+    >
       ${renaming
         ? html`<${StageNameInput} stage=${stage} onDone=${onRenameDone} />`
         : html`<h2 class="column-title">
@@ -683,7 +739,7 @@ export function Board({ projectId, archiveOpen = false, archiveQuery = '' }) {
   const desktopColumns = []
   stages.forEach((s, i) => {
     if (addingAt === i) desktopColumns.push(placeholder)
-    desktopColumns.push(html`<${Column} ...${columnProps(s)} draggable=${true} key=${s.id} />`)
+    desktopColumns.push(html`<${Column} ...${columnProps(s)} draggable=${true} stageDraggable=${true} key=${s.id} />`)
   })
   if (addingAt !== null && addingAt >= stages.length) desktopColumns.push(placeholder)
 
@@ -810,7 +866,7 @@ export function Board({ projectId, archiveOpen = false, archiveQuery = '' }) {
           ${canEdit &&
           addingAt === null &&
           html`<div class="column-add">
-            <button type="button" class="btn" onClick=${() => setAddingAt(beforeDone)}><${Icon} name="plus" size=${16} /> ${t('Spalte')}</button>
+            <button type="button" class="icon-btn column-add-btn" aria-label=${t('Neue Spalte')} title=${t('Neue Spalte')} onClick=${() => setAddingAt(beforeDone)}><${Icon} name="plus" size=${18} /></button>
           </div>`}
         </div>`}
     ${archiveOpen && html`<${ArchiveWindow} project=${current} initialQuery=${archiveQuery} />`}

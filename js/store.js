@@ -2596,6 +2596,26 @@ export async function moveStage(stageId, dir) {
   await saveStageOrder(ids)
 }
 
+// Spalte per Ziehen vor oder hinter eine andere Spalte (Wunsch vom 06.12.2026). Spalten der Art
+// „Erledigt“ bleiben hinten und lassen sich nicht ziehen, ein Ablegen auf ihnen heißt „davor“.
+// Gibt die neue Reihenfolge zurück oder null, wenn sich nichts ändert (reine Rechnung).
+export function stageOrderAfterDrop(list, stageId, targetId, after) {
+  const open = list.filter((s) => s.kind !== 'done').map((s) => s.id)
+  const done = list.filter((s) => s.kind === 'done').map((s) => s.id)
+  if (!open.includes(stageId) || stageId === targetId) return null
+  const rest = open.filter((id) => id !== stageId)
+  const pos = rest.includes(targetId) ? rest.indexOf(targetId) + (after ? 1 : 0) : rest.length
+  rest.splice(pos, 0, stageId)
+  const ids = [...rest, ...done]
+  return ids.join() === list.map((s) => s.id).join() ? null : ids
+}
+export async function moveStageTo(stageId, targetId, after) {
+  const stage = getStage(stageId)
+  if (!stage) return
+  const ids = stageOrderAfterDrop(stagesOf(stage.project_id), stageId, targetId, after)
+  if (ids) await saveStageOrder(ids)
+}
+
 // Ist das die einzige Spalte ihrer Art im Projekt? Dann landen Aufgaben, die eine Spalte dieser
 // Art suchen (stageOfKind), danach in der ersten Spalte.
 export function lastOfKindHint(stage) {

@@ -527,4 +527,6 @@ export const EN_BOARD = {
   'Bei „Nur Admins“ sehen alle anderen weder die Pipeline noch ihre Deals und Zahlen. Kontakte und Firmen bleiben für alle sichtbar.': 'With “Admins only”, everyone else sees neither the pipeline nor its deals and figures. Contacts and companies stay visible to everyone.',
   'Nur für Admins sichtbar': 'Visible to admins only',
   'nur für Admins sichtbar': 'visible to admins only',
+  // Spalten ziehen
+  'Zum Verschieben der Spalte am Kopf ziehen': 'Drag the header to move the column',
 }
