@@ -2376,6 +2376,16 @@ export const TERMIN_RESULTS = [
   { value: 'abgesagt', get label() { return t('Abgesagt/verschoben') }, tone: 'off' },
 ]
 export const terminResult = (value) => TERMIN_RESULTS.find((r) => r.value === value) || null
+// Anrufe mit Ergebnis (61_anruf_ergebnis.sql): erreicht, nicht erreicht, Mailbox. Mailbox zählt als
+// nicht erreicht, steht aber getrennt. Spalten bewegt ein Anruf-Ergebnis nicht.
+export const ANRUF_RESULTS = [
+  { value: 'erreicht', get label() { return t('Erreicht') }, tone: 'won' },
+  { value: 'nicht_erreicht', get label() { return t('Nicht erreicht') }, tone: 'lost' },
+  { value: 'mailbox', get label() { return t('Mailbox') }, tone: 'off' },
+]
+// Ergebnisse je Art der Aktivität (leer heißt: diese Art hat kein Ergebnis)
+export const resultsFor = (art) => (art === 'termin' ? TERMIN_RESULTS : art === 'anruf' ? ANRUF_RESULTS : [])
+export const activityResult = (a) => (a && a.ergebnis ? resultsFor(a.art).find((r) => r.value === a.ergebnis) || null : null)
 // Spalten mit Termin-Bezug (Einstellung je Spalte in den Pipeline-Einstellungen)
 export const TERMIN_STAGE_KINDS = [
   { value: 'gelegt', get label() { return t('Termin gelegt') } },
@@ -2386,7 +2396,8 @@ export async function setActivityResult(a, ergebnis) {
   const before = a.ergebnis || null
   const saved = await update('aktivitaeten', a.id, { ergebnis })
   if (saved && ergebnis) {
-    toast(t('Termin: {result}', { result: terminResult(ergebnis).label }), {
+    const label = (resultsFor(a.art).find((r) => r.value === ergebnis) || { label: ergebnis }).label
+    toast(a.art === 'anruf' ? t('Anruf: {result}', { result: label }) : t('Termin: {result}', { result: label }), {
       action: { label: t('Rückgängig'), run: () => update('aktivitaeten', a.id, before ? { ergebnis: before } : { ergebnis: null, erledigt_at: null }) },
     })
   }

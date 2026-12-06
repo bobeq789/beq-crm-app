@@ -27,8 +27,8 @@ import {
   myEmail,
   isGuest,
   activityAreaFor,
-  TERMIN_RESULTS,
-  terminResult,
+  resultsFor,
+  activityResult,
   setActivityResult,
 } from '../store.js'
 import { openCard } from '../router.js'
@@ -141,11 +141,14 @@ function ActivityContext({ a, here }) {
 
 // Ergebnis eines Termins setzen (60_termin_kennzahlen.sql). Mit Ergebnis ist er erledigt, die
 // Datenbank schiebt den Deal in die passende Spalte, wenn die Pipeline eine hat.
+// Bei Anrufen (61_anruf_ergebnis.sql) dasselbe mit erreicht, nicht erreicht, Mailbox, ohne Spalte.
 export function TerminResultButtons({ a, compact = false }) {
   if (isGuest()) return null
-  return html`<div class="act-results" role="group" aria-label=${t('Ergebnis des Termins')}>
+  const list = resultsFor(a.art)
+  if (!list.length) return null
+  return html`<div class="act-results" role="group" aria-label=${a.art === 'anruf' ? t('Ergebnis des Anrufs') : t('Ergebnis des Termins')}>
     ${!compact && html`<span class="muted small">${t('Ergebnis:')}</span>`}
-    ${TERMIN_RESULTS.map(
+    ${list.map(
       (r) => html`<button type="button" class="chip-btn small" key=${r.value} onClick=${() => setActivityResult(a, r.value)}>${r.label}</button>`
     )}
   </div>`
@@ -161,8 +164,8 @@ function ActivityItem({ a, here, onEdit, onDone }) {
   const kind = activityKind(a.art)
   const when = activityWhen(a)
   const other = a.zustaendig && norm(a.zustaendig) !== norm(myEmail())
-  // Termin ist dran oder vorbei: Ergebnis gleich hier setzen
-  const askResult = a.art === 'termin' && a.faellig <= todayStr()
+  // Termin oder Anruf ist dran oder vorbei: Ergebnis gleich hier setzen
+  const askResult = (a.art === 'termin' || a.art === 'anruf') && a.faellig <= todayStr()
   return html`<li class=${'act-item' + (askResult ? ' act-termin' : '')}>
     <button type="button" class="check" title=${t('Abhaken')} aria-label=${t('Abhaken: {text}', { text: activityText(a) })} onClick=${() => onDone(a)}>
       <${Icon} name="check" size=${16} />
@@ -183,9 +186,9 @@ function ActivityItem({ a, here, onEdit, onDone }) {
 
 function DoneItem({ a, here }) {
   const kind = activityKind(a.art)
-  const result = terminResult(a.ergebnis)
-  // Termin ohne Ergebnis nur abgehakt: Ergebnis nachtragen
-  const askResult = a.art === 'termin' && !a.ergebnis
+  const result = activityResult(a)
+  // Termin oder Anruf ohne Ergebnis nur abgehakt: Ergebnis nachtragen
+  const askResult = (a.art === 'termin' || a.art === 'anruf') && !a.ergebnis
   return html`<li class=${'act-item act-done' + (askResult ? ' act-termin' : '')}>
     <span class="check checked" aria-hidden="true"><${Icon} name="check" size=${16} /></span>
     <div class="act-body">

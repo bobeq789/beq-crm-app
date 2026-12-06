@@ -809,10 +809,13 @@ export function internEntryCheck(row, old, me) {
 // Termine mit Ergebnis (60_termin_kennzahlen.sql), für Demo und die sofortige Anzeige
 // ------------------------------------------------------------
 export const TERMIN_RESULT_VALUES = ['erschienen', 'nicht_erschienen', 'abgesagt']
-// Wie tg_aktivitaeten_ergebnis(): nur bei Terminen, wer und wann, mit Ergebnis erledigt
+export const ANRUF_RESULT_VALUES = ['erreicht', 'nicht_erreicht', 'mailbox']
+// Wie tg_aktivitaeten_ergebnis() (61): nur bei Terminen und Anrufen, je Art eigene Werte,
+// wer und wann, mit Ergebnis erledigt
 export function activityResultClean(r, old, me) {
-  if (r.ergebnis && r.art !== 'termin') throw dbError('23514', t('Ein Ergebnis gibt es nur bei Terminen.'))
-  if (r.ergebnis && !TERMIN_RESULT_VALUES.includes(r.ergebnis)) throw dbError('23514', 'aktivitaeten_ergebnis_check')
+  if (r.ergebnis && r.art === 'termin' && !TERMIN_RESULT_VALUES.includes(r.ergebnis)) throw dbError('23514', t('Dieses Ergebnis gibt es nur bei Anrufen.'))
+  if (r.ergebnis && r.art === 'anruf' && !ANRUF_RESULT_VALUES.includes(r.ergebnis)) throw dbError('23514', t('Dieses Ergebnis gibt es nur bei Terminen.'))
+  if (r.ergebnis && r.art !== 'termin' && r.art !== 'anruf') throw dbError('23514', t('Ein Ergebnis gibt es nur bei Terminen und Anrufen.'))
   if (!old || (r.ergebnis || null) !== (old.ergebnis || null)) {
     if (!r.ergebnis) {
       r.ergebnis = r.ergebnis_at = r.ergebnis_von = null

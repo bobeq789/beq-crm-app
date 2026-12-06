@@ -340,7 +340,7 @@ export function SalesPage() {
     <div class="sales-tabs">
       <${Segmented}
         label="Ansicht"
-        options=${[{ value: 'umsatz', label: 'Umsatz' }, { value: 'termine', label: getLang() === 'en' ? 'Meetings' : 'Termine' }]}
+        options=${[{ value: 'umsatz', label: 'Umsatz' }, { value: 'termine', label: getLang() === 'en' ? 'Meetings and calls' : 'Termine und Anrufe' }]}
         value=${tab}
         onChange=${(v) => {
           setTab(v)
@@ -348,7 +348,7 @@ export function SalesPage() {
         }}
       />
     </div>
-    <p class="muted">${scope} ${tab === 'umsatz' ? t('Alle Werte in Euro, netto ohne MwSt.') : t('Gezählt nach dem Datum des Termins.')}</p>
+    <p class="muted">${scope} ${tab === 'umsatz' ? t('Alle Werte in Euro, netto ohne MwSt.') : t('Gezählt nach dem Datum des Termins oder Anrufs.')}</p>
 
     <div class="sales-filters">
       <${Field} label=${t('Zeitraum')} htmlFor="sales-period">

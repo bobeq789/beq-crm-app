@@ -906,8 +906,8 @@ button.att-btn:disabled { cursor: progress; }
 /* Tabellen der Termin-Zahlen: bei wenig Platz waagerecht blättern statt die Seite zu verbreitern */
 .table-scroll { overflow-x: auto; }
 .sales-grid > .tile { min-width: 0; }
-.termin-grid { grid-template-columns: repeat(auto-fit, minmax(440px, 1fr)); }
-@media (max-width: 759px) { .termin-grid { grid-template-columns: 1fr; } }
+/* Tabellen der Termine und Anrufe haben acht Spalten: untereinander über die volle Breite */
+.sales-grid.termin-grid { grid-template-columns: 1fr; }
 .sales-tabs { margin: 4px 0 14px; }
 .termin-open-list { list-style: none; margin: 0; padding: 0; }
 .termin-open-list li { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; padding: 8px 0; border-top: 1px solid var(--border); }

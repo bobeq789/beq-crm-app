@@ -1265,3 +1265,51 @@ export function seedTermine(db) {
     if (x.spalte && card.project_id === project.id) card.stage_id = stage[x.spalte]
   })
 }
+
+// Anrufe mit Ergebnis (61_anruf_ergebnis.sql) an offenen Deals in Sales-Pipelines: erledigte mit
+// „Erreicht“, „Nicht erreicht“, „Mailbox“, einer nur abgehakt, einer heute noch offen.
+export function seedAnrufe(db) {
+  if ((db.aktivitaeten || []).some((a) => a.art === 'anruf' && a.ergebnis)) return
+  const salesIds = new Set(db.projects.filter((p) => p.bereich === 'sales' && !p.archived).map((p) => p.id))
+  const doneStages = new Set(db.stages.filter((s) => s.kind === 'done').map((s) => s.id))
+  const open = db.cards.filter((c) => salesIds.has(c.project_id) && !c.archived && !doneStages.has(c.stage_id))
+  if (!open.length) return
+  const today = todayStr()
+  const plan = [
+    { inDays: -6, ergebnis: 'erreicht', von: A, titel: 'Erstkontakt' },
+    { inDays: -5, ergebnis: 'mailbox', von: J, titel: 'Nachfassen' },
+    { inDays: -4, ergebnis: 'nicht_erreicht', von: A, titel: 'Nachfassen' },
+    { inDays: -3, ergebnis: 'erreicht', von: J, titel: 'Angebot besprechen' },
+    { inDays: -2, ergebnis: null, done: true, von: A, titel: 'Rückruf' },
+    { inDays: -1, ergebnis: 'mailbox', von: A, titel: 'Termin vereinbaren' },
+    { inDays: 0, ergebnis: null, von: null, titel: 'Nachfassen' },
+  ]
+  plan.forEach((x, i) => {
+    const card = open[(i + 5) % open.length]
+    const at = daysAgo(Math.max(1, -x.inDays + 1))
+    const decided = x.ergebnis || x.done ? addDays(today, x.inDays) + 'T15:00:00.000Z' : null
+    db.aktivitaeten.push({
+      id: uid(),
+      owner: A,
+      card_id: card.id,
+      person_id: null,
+      org_id: null,
+      art: 'anruf',
+      titel: x.titel,
+      faellig: addDays(today, x.inDays),
+      uhrzeit: null,
+      zustaendig: null,
+      bereich: 'sales',
+      erledigt_at: decided,
+      erledigt_von: decided ? x.von : null,
+      ergebnis: x.ergebnis,
+      ergebnis_at: x.ergebnis ? decided : null,
+      ergebnis_von: x.ergebnis ? x.von : null,
+      termin_uid: null,
+      termin_weg_at: null,
+      created_by: A,
+      created_at: at,
+      updated_at: decided || at,
+    })
+  })
+}

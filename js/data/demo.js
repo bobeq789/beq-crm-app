@@ -1,7 +1,7 @@
 // Demo-Modus: Daten liegen nur in diesem Browser (localStorage). Gleiche Schnittstelle wie supabase.js.
 // Mit ?demo&gast sieht man die App so, wie ein Gast sie sieht.
 import { local, matches, uid } from '../lib/util.js'
-import { buildSeed, seedPins, seedIntern, seedTemplates, seedTermine, seedMeetingVisibility, seedTranscripts, DEMO_FIREFLIES, DEMO_DOCS, DEMO_ME, DEMO_GUEST, DEMO_TEAM } from './seed.js'
+import { buildSeed, seedPins, seedIntern, seedTemplates, seedTermine, seedAnrufe, seedMeetingVisibility, seedTranscripts, DEMO_FIREFLIES, DEMO_DOCS, DEMO_ME, DEMO_GUEST, DEMO_TEAM } from './seed.js'
 import { firefliesId, parseFirefliesMail, formatSentences } from '../lib/fireflies.js'
 import {
   prepareInsert,
@@ -92,6 +92,12 @@ export function createDemoApi({ asGuest = false, asMember = null } = {}) {
   // Termine mit Ergebnis und Termin-Spalten (60_termin_kennzahlen.sql) gab es in älteren Demo-Ständen noch nicht
   if (!db.stages.some((s) => 'termin_ergebnis' in s)) {
     seedTermine(db)
+    local.set(KEY, db)
+  }
+  // Anrufe mit Ergebnis (61_anruf_ergebnis.sql) gab es in älteren Demo-Ständen noch nicht
+  if (!db.anrufe_demo) {
+    seedAnrufe(db)
+    db.anrufe_demo = true
     local.set(KEY, db)
   }
   // Mail-Vorlagen (59_mail_vorlagen.sql) gab es in älteren Demo-Ständen noch nicht
