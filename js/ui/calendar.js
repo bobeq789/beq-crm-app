@@ -1,5 +1,7 @@
 // Kalender: Woche als Raster (am Rechner Montag bis Sonntag, auf dem Handy drei Tage), Liste nach Tagen,
-// Termin-Details und „Neuer Termin“. Das CRM liest die Kalender nur. Neue Termine entstehen in Google Kalender.
+// Termin-Details und „Neuer Termin“. Seit 62_termin_bearbeiten.sql (Wunsch vom 06.12.2026) legt das CRM
+// Termine in eigenen und gemeinsamen Kalendern selbst an, ändert und löscht sie und antwortet auf
+// Einladungen (Dienst „google-kalender“). Kalender von Kollegen und Abos bleiben nur lesbar.
 import { html, useState, useEffect, useRef } from '../lib/preact.js'
 import { Icon } from '../lib/icons.js'
 import {
@@ -36,6 +38,12 @@ import {
   closeDialog,
   promptDialog,
   toast,
+  writableCalendars,
+  eventRights,
+  eventGuests,
+  isSeriesEvent,
+  calendarAction,
+  findEvent,
 } from '../store.js'
 import { closeEvent, openEvent, navigate } from '../router.js'
 import { PageHead, Empty, Dot, Field, Modal, LinkText, Segmented, useIsMobile, dialogKinds, brandSafe, useOverlay } from './common.js'
@@ -399,8 +407,17 @@ export function CalendarPage() {
 // ------------------------------------------------------------
 // Termin-Details (Fenster über der Seite, ?termin=…)
 // ------------------------------------------------------------
+// Antworten als Gast (62_termin_bearbeiten.sql): Wert für den Dienst und Status bei Google
+const ANSWERS = [
+  { value: 'zusagen', status: 'accepted', label: 'Zusagen' },
+  { value: 'vielleicht', status: 'tentative', label: 'Vielleicht' },
+  { value: 'absagen', status: 'declined', label: 'Absagen' },
+]
+const GUEST_STATUS = { accepted: 'Zugesagt', declined: 'Abgesagt', tentative: 'Vielleicht', needsAction: 'Offen' }
+
 export function EventPanel({ id }) {
   const ev = getEvent(id)
+  const [busy, setBusy] = useState(false)
   // Escape schließt nur das oberste Fenster (B14)
   useOverlay(closeEvent)
 
@@ -416,6 +433,10 @@ export function EventPanel({ id }) {
 
   const meeting = meetingForEvent(ev)
   const description = htmlToText(ev.description)
+  const rights = eventRights(ev)
+  const isAbo = String(ev.calendar_id || '').startsWith('abo:')
+  const gaeste = (ev.details && ev.details.gaeste) || []
+  const guestStatus = new Map(gaeste.map((g) => [norm(g.email), g.status]))
   const addContact = async (address) => {
     const guess = address.split('@')[0].split(/[._-]/).map((w) => w.charAt(0).toUpperCase() + w.slice(1)).join(' ')
     const name = await promptDialog({ title: t('Als Kontakt anlegen'), label: t('Name'), value: guess, confirmLabel: t('Anlegen') })
@@ -425,6 +446,19 @@ export function EventPanel({ id }) {
     await insert('event_persons', { event_id: ev.id, person_id: person.id })
     toast(t('„{name}“ ist jetzt ein Kontakt', { name }), { action: { label: t('Öffnen'), run: () => navigate('/kontakte/' + person.id) } })
   }
+  const answer = async (value) => {
+    if (busy) return
+    setBusy(true)
+    const res = await calendarAction('antworten', { kalender: ev.calendar_id, event_id: ev.event_id, antwort: value })
+    setBusy(false)
+    if (res) toast(t('Antwort gesendet: {a}', { a: t(ANSWERS.find((x) => x.value === value).label) }))
+  }
+  const myAnswer = (ANSWERS.find((x) => x.status === rights.status) || {}).value || null
+  // Nur lesen: warum (Abo, Kalender von Kollegen, Termin von jemand anderem)
+  let readOnly = null
+  if (isAbo) readOnly = t('Aus einem abonnierten Kalender. Das CRM liest ihn nur, ändern kannst du den Termin dort, wo der Kalender herkommt.')
+  else if (rights.calendar && !rights.edit) readOnly = t('Diesen Termin hat {who} angelegt. Ändern kann ihn nur diese Person.', { who: (member(ev.organizer) && memberName(ev.organizer)) || personName(ev.organizer) || ev.organizer || t('jemand anderes') })
+  else if (!rights.calendar && writableCalendars().length) readOnly = t('Aus dem Kalender von Kollegen. Ändern kannst du Termine nur in deinen eigenen und in gemeinsamen Kalendern.')
 
   return html`<div class="backdrop" onClick=${closeEvent}>
     <aside class="panel" role="dialog" aria-modal="true" aria-label=${t('Termin {title}', { title: ev.title || '' })} onClick=${(e) => e.stopPropagation()}>
@@ -437,9 +471,9 @@ export function EventPanel({ id }) {
         <p class="event-when">
           <${Icon} name="clock" size=${18} />
           ${fmtDateLong(new Date(ev.start_at))}, ${fmtTimeRange(ev.start_at, ev.end_at, ev.all_day)}
+          ${isSeriesEvent(ev) && html`<span class="muted small">· ${t('Serie')}</span>`}
         </p>
-        ${String(ev.calendar_id || '').startsWith('abo:') &&
-        html`<p class="muted small">${t('Aus einem abonnierten Kalender. Das CRM liest ihn nur, ändern kannst du den Termin dort, wo der Kalender herkommt.')}</p>`}
+        ${readOnly && html`<p class="muted small">${readOnly}</p>`}
         ${ev.location &&
         html`<p class="event-where">
           <${Icon} name="place" size=${18} />
@@ -447,26 +481,38 @@ export function EventPanel({ id }) {
             ? html`<a href=${ev.location} target="_blank" rel="noopener noreferrer">${ev.location}</a>`
             : html`<a href=${mapsHref(ev.location)} target="_blank" rel="noopener noreferrer">${ev.location}</a>`}
         </p>`}
+        ${rights.answer &&
+        html`<div class="event-answer">
+          <span class="muted small">${rights.own[0] && rights.own[0] !== norm(myEmail()) ? t('Antwort für {box}', { box: rights.own[0] }) : t('Deine Antwort')}</span>
+          <${Segmented} label=${t('Deine Antwort')} value=${myAnswer} onChange=${answer} options=${ANSWERS} />
+        </div>`}
         <div class="quick-actions">
           ${ev.meet_url &&
           html`<a class="btn btn-primary" href=${ev.meet_url} target="_blank" rel="noopener noreferrer"><${Icon} name="video" size=${18} /> ${t('Beitreten')}</a>`}
+          ${rights.edit &&
+          html`<button type="button" class="btn" onClick=${() => openDialog({ kind: 'event-edit', id: ev.id })}><${Icon} name="edit" size=${18} /> ${t('Bearbeiten')}</button>`}
           ${meeting && html`<a class="btn" href=${'#/meetings/' + meeting.id}><${Icon} name="meetings" size=${18} /> ${t('Zusammenfassung')}</a>`}
           ${ev.html_link &&
           html`<a class="btn" href=${ev.html_link} target="_blank" rel="noopener noreferrer"><${Icon} name="external" size=${18} /> ${t('In Google Kalender')}</a>`}
+          ${rights.edit &&
+          html`<button type="button" class="btn btn-danger-text" onClick=${() => openDialog({ kind: 'event-delete', id: ev.id })}><${Icon} name="trash" size=${18} /> ${t('Löschen')}</button>`}
         </div>
 
         <h3 class="section-title">${t('Teilnehmer')}</h3>
         ${(ev.attendees || []).length
           ? html`<div class="chips">
               ${ev.attendees.map((address) => {
-                if (member(address)) return html`<span class="chip chip-team">${memberName(address)}</span>`
+                const status = guestStatus.get(norm(address))
+                const mark = status && status !== 'needsAction' ? html`<span class=${'guest-status guest-' + status} title=${t(GUEST_STATUS[status] || '')}>${status === 'accepted' ? '✓' : status === 'declined' ? '✕' : '?'}</span>` : null
+                if (member(address)) return html`<span class="chip chip-team">${memberName(address)}${mark}</span>`
                 const p = personByEmail(address)
-                if (p) return html`<a class="chip chip-link" href=${'#/kontakte/' + p.id}>${p.name}</a>`
-                return html`<span class="chip chip-free">${address}
+                if (p) return html`<a class="chip chip-link" href=${'#/kontakte/' + p.id}>${p.name}${mark}</a>`
+                return html`<span class="chip chip-free">${address}${mark}
                   <button type="button" class="chip-add" title=${t('Als Kontakt anlegen')} onClick=${() => addContact(address)}><${Icon} name="plus" size=${14} /> ${t('Kontakt')}</button>
                 </span>`
               })}
-            </div>`
+            </div>
+            ${gaeste.length > 1 && html`<p class="muted small">${guestSummary(gaeste)}</p>`}`
           : html`<${Empty}>${t('Keine Teilnehmer eingetragen.')}<//>`}
 
         ${description &&
@@ -477,14 +523,386 @@ export function EventPanel({ id }) {
   </div>`
 }
 
+// „3 Zugesagt, 1 Abgesagt, 2 Offen“
+function guestSummary(gaeste) {
+  const count = (s) => gaeste.filter((g) => (s === 'needsAction' ? !g.status || g.status === 'needsAction' : g.status === s)).length
+  return ['accepted', 'tentative', 'declined', 'needsAction']
+    .map((s) => [s, count(s)])
+    .filter(([, n]) => n > 0)
+    .map(([s, n]) => `${n} ${t(GUEST_STATUS[s])}`)
+    .join(', ')
+}
+const personName = (address) => {
+  const p = address && personByEmail(address)
+  return p ? p.name : ''
+}
+
 // ------------------------------------------------------------
-// Neuer Termin: öffnet Google Kalender im gewählten Konto, alles ausgefüllt
+// Termin anlegen und ändern (62_termin_bearbeiten.sql, Dienst „google-kalender“)
 // ------------------------------------------------------------
 function toTimeInput(d) {
   return String(d.getHours()).padStart(2, '0') + ':' + String(d.getMinutes()).padStart(2, '0')
 }
+const REPEATS = [
+  { value: '', label: 'Nicht wiederholen' },
+  { value: 'DAILY', label: 'Täglich' },
+  { value: 'WEEKDAYS', label: 'Jeden Werktag (Montag bis Freitag)' },
+  { value: 'WEEKLY', label: 'Wöchentlich' },
+  { value: 'MONTHLY', label: 'Monatlich' },
+  { value: 'YEARLY', label: 'Jährlich' },
+]
 
-function NewEventDialog({ d }) {
+// Startwerte: neuer Termin (vorgeschlagene Zeit, Gäste) oder ein vorhandener
+function initialForm(ev, d, cals) {
+  if (ev) {
+    const start = new Date(ev.start_at)
+    let end = ev.end_at ? new Date(ev.end_at) : new Date(start.getTime() + 30 * 60000)
+    // Ganztägig: gespeichert ist der Tag danach, gezeigt der letzte Tag
+    if (ev.all_day) end = addDaysDate(end, -1)
+    return {
+      title: ev.title || '',
+      calendar: ev.calendar_id,
+      allDay: !!ev.all_day,
+      startDate: ymd(start),
+      startTime: ev.all_day ? '09:00' : toTimeInput(start),
+      endDate: ymd(end < start ? start : end),
+      endTime: ev.all_day ? '10:00' : toTimeInput(end),
+      guests: eventGuests(ev),
+      location: ev.location || '',
+      description: htmlToText(ev.description) || '',
+      meet: !!ev.meet_url,
+      repeat: '',
+      scope: 'einzeln',
+    }
+  }
+  const start = d.start
+    ? new Date(d.start)
+    : (() => {
+        const x = new Date()
+        x.setMinutes(x.getMinutes() < 30 ? 30 : 60, 0, 0)
+        return x
+      })()
+  const end = new Date(start.getTime() + 60 * 60000)
+  const mine = cals.find((c) => c.calendar_id === norm(myEmail()))
+  return {
+    title: '',
+    calendar: (cals.find((c) => c.calendar_id === d.calendar) || mine || cals[0]).calendar_id,
+    allDay: false,
+    startDate: ymd(start),
+    startTime: toTimeInput(start),
+    endDate: ymd(end),
+    endTime: toTimeInput(end),
+    guests: (d.guests || []).map(norm),
+    location: '',
+    description: '',
+    meet: true,
+    repeat: '',
+    scope: 'einzeln',
+  }
+}
+
+// Zeiten in der Form für den Dienst
+function terminTimes(f) {
+  if (f.allDay) return { ganztaegig: true, start: f.startDate, ende: f.endDate }
+  return { ganztaegig: false, start: new Date(`${f.startDate}T${f.startTime}`).toISOString(), ende: new Date(`${f.endDate}T${f.endTime}`).toISOString() }
+}
+function timesError(f) {
+  if (!f.startDate || !f.endDate) return t('Bitte Beginn und Ende angeben.')
+  if (f.allDay) return f.endDate < f.startDate ? t('Das Ende liegt vor dem Beginn. Bitte prüfen.') : null
+  if (!f.startTime || !f.endTime) return t('Bitte Beginn und Ende angeben.')
+  return new Date(`${f.endDate}T${f.endTime}`) > new Date(`${f.startDate}T${f.startTime}`) ? null : t('Das Ende muss nach dem Beginn liegen. Bitte prüfen.')
+}
+const sameSet = (a, b) => a.length === b.length && a.every((x) => b.includes(x))
+
+// Was sich geändert hat (nur das geht an Google, Beschreibungen mit Formatierung bleiben so erhalten)
+function changedFields(f, init) {
+  const out = {}
+  if (f.title.trim() !== init.title) out.titel = f.title.trim()
+  if (f.location.trim() !== init.location) out.ort = f.location.trim()
+  if (f.description !== init.description) out.beschreibung = f.description
+  if (['allDay', 'startDate', 'startTime', 'endDate', 'endTime'].some((k) => f[k] !== init[k])) Object.assign(out, terminTimes(f))
+  if (!sameSet(f.guests, init.guests)) out.gaeste = f.guests
+  if (f.meet !== init.meet) out.meet = f.meet
+  return out
+}
+
+function EventEditor({ d }) {
+  const ev = d.id ? getEvent(d.id) : null
+  const cals = writableCalendars()
+  // Ohne schreibbaren Kalender (kein Postfach verbunden oder 62 noch nicht eingespielt): wie bisher über Google
+  if (!ev && !cals.length) return html`<${GoogleEventDialog} d=${d} />`
+  if (d.id && (!ev || !eventRights(ev).edit)) {
+    return html`<${Modal} title=${t('Termin bearbeiten')} onClose=${closeDialog}>
+      <p>${ev ? t('Diesen Termin kannst du im CRM nicht ändern.') : t('Diesen Termin gibt es nicht mehr.')}</p>
+      <div class="form-actions"><button type="button" class="btn" onClick=${closeDialog}>${t('Schließen')}</button></div>
+    <//>`
+  }
+  return html`<${EventForm} ev=${ev} d=${d} cals=${cals} />`
+}
+
+function EventForm({ ev, d, cals }) {
+  const editing = !!ev
+  const [init] = useState(() => initialForm(ev, d, cals))
+  const [form, setForm] = useState(init)
+  const [guestText, setGuestText] = useState('')
+  // Schritt „Gäste benachrichtigen?“ (Entscheidung vom 06.12.2026: jedes Mal fragen)
+  const [asking, setAsking] = useState(false)
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+  const set = (patch) => {
+    setForm({ ...form, ...patch })
+    setError('')
+  }
+  const series = editing && isSeriesEvent(ev)
+
+  // Beginn verschieben: Dauer bleibt
+  const moveStart = (patch) => {
+    const next = { ...form, ...patch }
+    if (form.allDay) {
+      const days = Math.round((new Date(form.endDate) - new Date(form.startDate)) / 86400000)
+      if (next.startDate) next.endDate = ymd(addDaysDate(new Date(next.startDate + 'T12:00:00'), Math.max(0, days)))
+    } else {
+      const oldStart = new Date(`${form.startDate}T${form.startTime}`)
+      const oldEnd = new Date(`${form.endDate}T${form.endTime}`)
+      const length = oldEnd - oldStart > 0 ? oldEnd - oldStart : 60 * 60000
+      const start = new Date(`${next.startDate}T${next.startTime}`)
+      if (!Number.isNaN(start.getTime())) {
+        const end = new Date(start.getTime() + length)
+        next.endDate = ymd(end)
+        next.endTime = toTimeInput(end)
+      }
+    }
+    setForm(next)
+    setError('')
+  }
+
+  const pool = [
+    ...activeMembers().filter((m) => m.role !== 'gast').map((m) => ({ name: m.name, email: norm(m.email) })),
+    ...state.db.persons.filter((p) => (p.emails || []).length).map((p) => ({ name: p.name, email: norm(p.emails[0]) })),
+  ]
+  const suggestions = guestText.trim()
+    ? pool.filter((p) => !form.guests.includes(p.email) && (norm(p.name).includes(norm(guestText)) || p.email.includes(norm(guestText)))).slice(0, 6)
+    : []
+  const addGuest = (address) => {
+    const a = norm(address).trim()
+    if (a && /@/.test(a) && !form.guests.includes(a)) set({ guests: [...form.guests, a] })
+    setGuestText('')
+  }
+  const guestLabel = (address) => {
+    const p = personByEmail(address)
+    return p ? p.name : member(address) ? memberName(address) : address
+  }
+
+  const hasGuests = form.guests.length > 0 || (editing && init.guests.length > 0)
+  const submit = (e) => {
+    e.preventDefault()
+    if (busy) return
+    if (!form.title.trim()) return setError(t('Bitte einen Titel eintragen.'))
+    const bad = timesError(form)
+    if (bad) return setError(bad)
+    if (editing && !Object.keys(changedFields(form, init)).length) {
+      closeDialog()
+      toast(t('Keine Änderungen.'))
+      return
+    }
+    if (hasGuests) setAsking(true)
+    else save(false)
+  }
+  const save = async (notify) => {
+    setBusy(true)
+    let res
+    if (editing) {
+      res = await calendarAction('aendern', { kalender: ev.calendar_id, event_id: ev.event_id, termin: changedFields(form, init), serie: series ? form.scope : 'einzeln', benachrichtigen: notify })
+    } else {
+      res = await calendarAction('anlegen', {
+        kalender: form.calendar,
+        termin: { titel: form.title.trim(), ...terminTimes(form), ort: form.location.trim(), beschreibung: form.description, gaeste: form.guests, meet: form.meet, wiederholung: form.repeat },
+        benachrichtigen: notify,
+      })
+    }
+    setBusy(false)
+    if (!res) {
+      setAsking(false)
+      return
+    }
+    closeDialog()
+    const row = res.event_id ? findEvent(res.kalender, res.event_id) : null
+    if (editing) {
+      toast(notify ? t('Termin gespeichert, Gäste benachrichtigt.') : t('Termin gespeichert.'))
+      // Verschobene Serien bekommen bei Google neue Kennungen: dann den neuen Termin zeigen
+      if (row && row.id !== ev.id) openEvent(row.id)
+    } else {
+      toast(notify ? t('Termin angelegt, Einladungen verschickt.') : t('Termin angelegt.'), row ? { action: { label: t('Öffnen'), run: () => openEvent(row.id) } } : {})
+    }
+  }
+
+  // „Mein Kalender (…)“, gemeinsame mit Adresse, weitere Kalender mit Postfach
+  const calName = (c) => {
+    if (c.google_id === 'primary' && c.postfach === norm(myEmail())) return t('Mein Kalender ({box})', { box: c.postfach })
+    if (!c.name || norm(c.name) === c.postfach) return c.postfach
+    return t('{name} ({box})', { name: c.name, box: c.postfach })
+  }
+
+  if (asking) {
+    return html`<${Modal} title=${t('Gäste benachrichtigen?')} onClose=${() => setAsking(false)}>
+      <p>${editing
+        ? t('Sollen die Gäste eine E-Mail mit der Änderung bekommen?')
+        : t('Sollen die Gäste eine Einladung per E-Mail bekommen? Ohne Nachricht steht der Termin trotzdem in ihrem Kalender, wenn sie Google nutzen.')}</p>
+      <p class="muted small">${form.guests.map(guestLabel).join(', ')}</p>
+      <div class="form-actions">
+        <button type="button" class="btn" disabled=${busy} onClick=${() => setAsking(false)}>${t('Zurück')}</button>
+        <button type="button" class="btn" disabled=${busy} onClick=${() => save(false)}>${t('Nicht benachrichtigen')}</button>
+        <button type="button" class="btn btn-primary" disabled=${busy} onClick=${() => save(true)}><${Icon} name="send" size=${16} /> ${t('Benachrichtigen')}</button>
+      </div>
+    <//>`
+  }
+
+  return html`<${Modal} title=${editing ? t('Termin bearbeiten') : t('Neuer Termin')} onClose=${closeDialog} wide=${true}>
+    <form onSubmit=${submit} class="event-form">
+      <${Field} label=${t('Titel')} htmlFor="ev-title">
+        <input id="ev-title" value=${form.title} onInput=${(e) => set({ title: e.target.value })} />
+      <//>
+      ${editing
+        ? html`<p class="muted small event-cal"><${Dot} color=${ev.calendar_color} />${brandSafe(ev.calendar_name)}</p>`
+        : cals.length > 1 &&
+          html`<${Field} label=${t('Kalender')} htmlFor="ev-cal">
+            <select id="ev-cal" value=${form.calendar} onChange=${(e) => set({ calendar: e.target.value })}>
+              ${cals.map((c) => html`<option value=${c.calendar_id}>${calName(c)}</option>`)}
+            </select>
+          <//>`}
+      <label class="check-line">
+        <input type="checkbox" checked=${form.allDay} onChange=${(e) => set({ allDay: e.target.checked })} />
+        ${t('Ganztägig')}
+      </label>
+      <div class="field-grid">
+        <${Field} label=${t('Beginn')} htmlFor="ev-start-date">
+          <div class="date-time">
+            <input id="ev-start-date" type="date" value=${form.startDate} onInput=${(e) => moveStart({ startDate: e.target.value })} />
+            ${!form.allDay && html`<input id="ev-start-time" type="time" aria-label=${t('Uhrzeit Beginn')} value=${form.startTime} onInput=${(e) => moveStart({ startTime: e.target.value })} />`}
+          </div>
+        <//>
+        <${Field} label=${t('Ende')} htmlFor="ev-end-date">
+          <div class="date-time">
+            <input id="ev-end-date" type="date" value=${form.endDate} onInput=${(e) => set({ endDate: e.target.value })} />
+            ${!form.allDay && html`<input id="ev-end-time" type="time" aria-label=${t('Uhrzeit Ende')} value=${form.endTime} onInput=${(e) => set({ endTime: e.target.value })} />`}
+          </div>
+        <//>
+      </div>
+      ${!editing &&
+      html`<${Field} label=${t('Wiederholen')} htmlFor="ev-repeat">
+        <select id="ev-repeat" value=${form.repeat} onChange=${(e) => set({ repeat: e.target.value })}>
+          ${REPEATS.map((r) => html`<option value=${r.value}>${t(r.label)}</option>`)}
+        </select>
+      <//>`}
+      ${series &&
+      html`<${Field} label=${t('Serie')}>
+        <${Segmented}
+          label=${t('Serie')}
+          value=${form.scope}
+          onChange=${(v) => set({ scope: v })}
+          options=${[
+            { value: 'einzeln', label: 'Nur diesen Termin' },
+            { value: 'alle', label: 'Alle Termine der Serie' },
+          ]}
+        />
+      <//>`}
+      <${Field} label=${t('Gäste')} htmlFor="ev-guests">
+        <div class="chips guest-chips">
+          ${form.guests.map(
+            (g) => html`<span class="chip">${guestLabel(g)}<button type="button" aria-label=${t('{name} entfernen', { name: g })} onClick=${() => set({ guests: form.guests.filter((x) => x !== g) })}><${Icon} name="x" size=${14} /></button></span>`
+          )}
+        </div>
+        <div class="picker">
+          <input
+            id="ev-guests"
+            value=${guestText}
+            autocomplete="off"
+            placeholder=${t('Kontakt suchen oder Adresse eintippen, Enter')}
+            onInput=${(e) => setGuestText(e.target.value)}
+            onKeyDown=${(e) => {
+              if (e.key === 'Enter') {
+                e.preventDefault()
+                if (suggestions.length === 1) addGuest(suggestions[0].email)
+                else addGuest(guestText)
+              }
+            }}
+          />
+          ${suggestions.length > 0 &&
+          html`<ul class="picker-list">
+            ${suggestions.map(
+              (p) => html`<li><button type="button" onMouseDown=${(e) => e.preventDefault()} onClick=${() => addGuest(p.email)}>
+                <span>${p.name}</span><span class="muted small">${p.email}</span>
+              </button></li>`
+            )}
+          </ul>`}
+        </div>
+      <//>
+      <${Field} label=${t('Ort')} htmlFor="ev-loc"><input id="ev-loc" value=${form.location} onInput=${(e) => set({ location: e.target.value })} /><//>
+      <${Field} label=${t('Beschreibung')} htmlFor="ev-desc">
+        <textarea id="ev-desc" rows="3" value=${form.description} onInput=${(e) => set({ description: e.target.value })}></textarea>
+      <//>
+      <label class="check-line">
+        <input type="checkbox" checked=${form.meet} onChange=${(e) => set({ meet: e.target.checked })} />
+        ${editing && init.meet ? t('Videokonferenz behalten') : t('Google Meet hinzufügen')}
+      </label>
+      ${error && html`<p class="form-error" role="alert">${error}</p>`}
+      <div class="form-actions">
+        <button type="button" class="btn" onClick=${closeDialog}>${t('Abbrechen')}</button>
+        <button type="submit" class="btn btn-primary" disabled=${busy}><${Icon} name="save" size=${16} /> ${editing ? t('Speichern') : t('Anlegen')}</button>
+      </div>
+    </form>
+  <//>`
+}
+
+// Löschen mit Rückfrage. Bei Serien: nur dieser oder alle. Mit Gästen: benachrichtigen oder nicht.
+function EventDeleteDialog({ d }) {
+  const ev = getEvent(d.id)
+  const [scope, setScope] = useState('einzeln')
+  const [busy, setBusy] = useState(false)
+  if (!ev) {
+    return html`<${Modal} title=${t('Termin löschen?')} onClose=${closeDialog}>
+      <p>${t('Diesen Termin gibt es nicht mehr.')}</p>
+      <div class="form-actions"><button type="button" class="btn" onClick=${closeDialog}>${t('Schließen')}</button></div>
+    <//>`
+  }
+  const guests = eventGuests(ev)
+  const series = isSeriesEvent(ev)
+  const run = async (notify) => {
+    setBusy(true)
+    const res = await calendarAction('loeschen', { kalender: ev.calendar_id, event_id: ev.event_id, serie: series ? scope : 'einzeln', benachrichtigen: notify })
+    setBusy(false)
+    if (!res) return
+    closeDialog()
+    closeEvent()
+    toast(notify ? t('Termin gelöscht, Gäste benachrichtigt.') : t('Termin gelöscht.'))
+  }
+  return html`<${Modal} title=${t('Termin löschen?')} onClose=${closeDialog}>
+    <p>${t('„{title}“ am {date} wird in Google Kalender gelöscht.', { title: ev.title || t('(ohne Titel)'), date: fmtDate(ev.start_at) })}</p>
+    ${series &&
+    html`<${Segmented}
+      label=${t('Serie')}
+      value=${scope}
+      onChange=${setScope}
+      options=${[
+        { value: 'einzeln', label: 'Nur diesen Termin' },
+        { value: 'alle', label: 'Alle Termine der Serie' },
+      ]}
+    />`}
+    ${guests.length > 0 && html`<p class="muted small">${t('Gäste: {list}', { list: guests.join(', ') })}</p>`}
+    <div class="form-actions">
+      <button type="button" class="btn" disabled=${busy} onClick=${closeDialog}>${t('Abbrechen')}</button>
+      ${guests.length > 0
+        ? html`<button type="button" class="btn" disabled=${busy} onClick=${() => run(false)}>${t('Ohne Nachricht löschen')}</button>
+            <button type="button" class="btn btn-danger" disabled=${busy} onClick=${() => run(true)}>${t('Löschen und Gäste benachrichtigen')}</button>`
+        : html`<button type="button" class="btn btn-danger" disabled=${busy} onClick=${() => run(false)}>${t('Löschen')}</button>`}
+    </div>
+  <//>`
+}
+
+// ------------------------------------------------------------
+// Ohne schreibbaren Kalender: Google Kalender öffnen, alles ausgefüllt (wie bis App Version 74)
+// ------------------------------------------------------------
+function GoogleEventDialog({ d }) {
   const startDefault = d.start ? new Date(d.start) : (() => {
     const x = new Date()
     x.setMinutes(x.getMinutes() < 30 ? 30 : 60, 0, 0)
@@ -589,7 +1007,7 @@ function NewEventDialog({ d }) {
         ${t('Google Meet hinzufügen')}
       </label>
       <p class="muted small">
-        ${t('Das CRM liest die Kalender nur. Google Kalender öffnet sich mit allem ausgefüllt, erst „Speichern“ dort verschickt die Einladungen. Nach dem nächsten Abgleich erscheint der Termin auch hier.')}
+        ${t('Du hast noch keinen Kalender verbunden, in dem das CRM Termine anlegen kann. Google Kalender öffnet sich mit allem ausgefüllt, erst „Speichern“ dort verschickt die Einladungen. Eigenen Kalender verbinden: Einstellungen, „Postfächer und Kalender“.')}
       </p>
       <div class="form-actions">
         <button type="button" class="btn" onClick=${closeDialog}>${t('Abbrechen')}</button>
@@ -599,7 +1017,9 @@ function NewEventDialog({ d }) {
   <//>`
 }
 
-dialogKinds['new-event'] = NewEventDialog
+dialogKinds['new-event'] = EventEditor
+dialogKinds['event-edit'] = EventEditor
+dialogKinds['event-delete'] = EventDeleteDialog
 
 // Termine heute und morgen (für die Übersicht)
 export function eventsTodayTomorrow(onlyMine, isMine) {

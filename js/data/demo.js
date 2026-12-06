@@ -1,7 +1,7 @@
 // Demo-Modus: Daten liegen nur in diesem Browser (localStorage). Gleiche Schnittstelle wie supabase.js.
 // Mit ?demo&gast sieht man die App so, wie ein Gast sie sieht.
 import { local, matches, uid } from '../lib/util.js'
-import { buildSeed, seedPins, seedIntern, seedTemplates, seedTermine, seedAnrufe, seedMeetingVisibility, seedTranscripts, DEMO_FIREFLIES, DEMO_DOCS, DEMO_ME, DEMO_GUEST, DEMO_TEAM } from './seed.js'
+import { buildSeed, seedPins, seedIntern, seedTemplates, seedTermine, seedAnrufe, seedKalender, seedMeetingVisibility, seedTranscripts, DEMO_FIREFLIES, DEMO_DOCS, DEMO_ME, DEMO_GUEST, DEMO_TEAM } from './seed.js'
 import { firefliesId, parseFirefliesMail, formatSentences } from '../lib/fireflies.js'
 import {
   prepareInsert,
@@ -98,6 +98,12 @@ export function createDemoApi({ asGuest = false, asMember = null } = {}) {
   if (!db.anrufe_demo) {
     seedAnrufe(db)
     db.anrufe_demo = true
+    local.set(KEY, db)
+  }
+  // Termine bearbeiten (62_termin_bearbeiten.sql): Einladung und Serie für ältere Demo-Stände
+  if (!db.kalender_demo) {
+    seedKalender(db)
+    db.kalender_demo = true
     local.set(KEY, db)
   }
   // Mail-Vorlagen (59_mail_vorlagen.sql) gab es in älteren Demo-Ständen noch nicht
@@ -1007,6 +1013,166 @@ export function createDemoApi({ asGuest = false, asMember = null } = {}) {
     },
     async mailAttachmentLink() {
       throw dbError('demo', tr('Im Demo-Modus haben Anhänge keinen Inhalt.'))
+    },
+    // Termine bearbeiten wie 62_termin_bearbeiten.sql und der Dienst „google-kalender“: schreiben in
+    // eigenen und gemeinsamen Kalendern, weitere Kalender nur mit Schreibrecht und eingeschaltet
+    async writableCalendars() {
+      if (asGuest) return []
+      const out = []
+      db.mailboxes
+        .filter((b) => b.status === 'aktiv' && (b.owner === me || (b.zugriff || []).includes(me)))
+        .forEach((b) => {
+          if (b.sync_calendar !== false) {
+            const t = db.team_members.find((x) => x.email === b.address)
+            out.push({ calendar_id: b.address, name: t ? t.name : b.address, postfach: b.address, google_id: 'primary' })
+          }
+          ;(db.postfach_kalender || [])
+            .filter((k) => k.mailbox_id === b.id && k.aktiv && !k.primaer && ['owner', 'writer'].includes(k.zugriff))
+            .forEach((k) => out.push({ calendar_id: b.address + '#' + k.google_id, name: k.name, postfach: b.address, google_id: k.google_id }))
+        })
+      return clone(out)
+    },
+    async calendarAction(action, p) {
+      if (asGuest) throw notAllowed()
+      const cal = (await this.writableCalendars()).find((c) => c.calendar_id === p.kalender)
+      if (!cal) throw dbError('meldung', tr('In diesem Kalender kannst du keine Termine ändern. Das geht in deinen eigenen und in gemeinsamen Kalendern.'))
+      const own = [cal.postfach, String(cal.google_id).toLowerCase()]
+      const fail = (text) => dbError('meldung', tr(text))
+      const now = new Date().toISOString()
+      const times = (t) => {
+        if (t.ganztaegig) {
+          if (!t.start || !t.ende || t.ende < t.start) throw fail('Das Ende liegt vor dem Beginn. Bitte prüfen.')
+          const end = new Date(t.ende + 'T00:00:00')
+          end.setDate(end.getDate() + 1)
+          return { all_day: true, start_at: new Date(t.start + 'T00:00:00').toISOString(), end_at: end.toISOString() }
+        }
+        const s = Date.parse(t.start)
+        const e = Date.parse(t.ende)
+        if (!(e > s)) throw fail('Das Ende muss nach dem Beginn liegen. Bitte prüfen.')
+        return { all_day: false, start_at: new Date(s).toISOString(), end_at: new Date(e).toISOString() }
+      }
+      const guestsOf = (list, before) => {
+        const clean = [...new Set((list || []).map((a) => String(a).trim().toLowerCase()).filter(Boolean))].filter((a) => !own.includes(a))
+        const bad = clean.find((a) => !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(a))
+        if (bad) throw dbError('meldung', tr('Die Adresse „{bad}“ stimmt nicht. Bitte prüfen.', { bad }))
+        const old = (before && before.details && before.details.gaeste) || []
+        const keep = (email, extra) => old.find((g) => g.email === email) || { email, name: null, status: 'needsAction', organisator: false, optional: false, ...extra }
+        if (!clean.length) return { attendees: [], details: { ...((before && before.details) || {}), gaeste: [] } }
+        return {
+          attendees: [cal.postfach, ...clean],
+          details: { ...((before && before.details) || {}), gaeste: [keep(cal.postfach, { status: 'accepted', organisator: true }), ...clean.map((a) => keep(a))] },
+        }
+      }
+      const linkPersons = (ev) => {
+        db.event_persons = db.event_persons.filter((x) => x.event_id !== ev.id)
+        ;(ev.attendees || []).forEach((mail) => {
+          const person = db.persons.find((x) => (x.emails || []).map((e) => e.toLowerCase()).includes(mail))
+          if (person) db.event_persons.push({ id: crypto.randomUUID(), event_id: ev.id, person_id: person.id })
+        })
+      }
+      const apply = (ev, t) => {
+        const next = { ...ev, updated_at: now }
+        if ('titel' in t) next.title = String(t.titel || '').trim()
+        if ('ort' in t) next.location = String(t.ort || '').trim() || null
+        if ('beschreibung' in t) next.description = String(t.beschreibung || '') || null
+        if ('start' in t) Object.assign(next, times(t))
+        if ('gaeste' in t) Object.assign(next, guestsOf(t.gaeste, ev))
+        if (t.meet === true && !next.meet_url) next.meet_url = 'https://meet.google.com/demo-' + Math.random().toString(36).slice(2, 6) + '-xyz'
+        if (t.meet === false) next.meet_url = null
+        if (!next.title) throw fail('Bitte einen Titel eintragen.')
+        return next
+      }
+      const seriesOf = (ev) => (ev.details && ev.details.serie ? String(ev.event_id).replace(/_[^_]*$/, '') : null)
+      const inSeries = (base) => db.events.filter((e) => e.calendar_id === cal.calendar_id && String(e.event_id).startsWith(base + '_'))
+      const sample = db.events.find((e) => e.calendar_id === cal.calendar_id)
+      const owner = db.team_members.find((x) => x.email === cal.postfach)
+      const calName = sample ? sample.calendar_name : cal.google_id === 'primary' ? cal.name : `${cal.name} (${owner ? owner.name : cal.postfach})`
+      const calColor = sample ? sample.calendar_color : '#37BA98'
+      const ev = p.event_id ? db.events.find((e) => e.calendar_id === cal.calendar_id && e.event_id === p.event_id) : null
+      const organizerOnly = (what) => {
+        if (ev && ev.organizer && !own.includes(ev.organizer)) throw dbError('meldung', tr('Diesen Termin hat {who} angelegt. {what} kann ihn nur diese Person. Du kannst zusagen oder absagen.', { who: ev.organizer, what: tr(what) }))
+      }
+
+      if (action === 'anlegen') {
+        const t = p.termin || {}
+        const base = 'crm' + crypto.randomUUID().replace(/-/g, '').slice(0, 12)
+        const first = apply({ id: crypto.randomUUID(), calendar_id: cal.calendar_id, calendar_name: calName, calendar_color: calColor, event_id: base, ical_uid: base + '@example.com', title: '', location: null, meet_url: null, html_link: 'https://calendar.google.com/calendar/', organizer: cal.postfach, attendees: [], description: null, status: 'confirmed', details: { gaeste: [], serie: false }, created_at: now, updated_at: now }, { titel: t.titel, ort: t.ort, beschreibung: t.beschreibung, ganztaegig: !!t.ganztaegig, start: t.start, ende: t.ende, gaeste: t.gaeste || [], meet: t.meet === true })
+        const rows = []
+        if (t.wiederholung) {
+          const step = { DAILY: (d) => d.setDate(d.getDate() + 1), WEEKDAYS: (d) => { do d.setDate(d.getDate() + 1); while (d.getDay() === 0 || d.getDay() === 6) }, WEEKLY: (d) => d.setDate(d.getDate() + 7), MONTHLY: (d) => d.setMonth(d.getMonth() + 1), YEARLY: (d) => d.setFullYear(d.getFullYear() + 1) }[t.wiederholung]
+          if (!step) throw fail('Diese Wiederholung gibt es nicht.')
+          const length = Date.parse(first.end_at) - Date.parse(first.start_at)
+          const d = new Date(first.start_at)
+          const until = Date.now() + 365 * 86400000
+          for (let i = 0; i < 60 && d.getTime() < until; i++, step(d)) {
+            rows.push({ ...first, id: crypto.randomUUID(), event_id: base + '_' + i, start_at: d.toISOString(), end_at: new Date(d.getTime() + length).toISOString(), details: { ...first.details, serie: true } })
+          }
+        } else rows.push(first)
+        rows.forEach((r) => {
+          db.events.push(r)
+          linkPersons(r)
+        })
+        save()
+        return { ok: true, kalender: cal.calendar_id, event_id: rows[0].event_id, termine: [] }
+      }
+      if (action === 'aendern') {
+        if (!ev) throw fail('Diesen Termin gibt es bei Google nicht mehr.')
+        organizerOnly('Ändern')
+        const t = p.termin || {}
+        const base = p.serie === 'alle' ? seriesOf(ev) : null
+        if (base) {
+          const list = inSeries(base)
+          let delta = 0
+          let length = null
+          if ('start' in t) {
+            const moved = times(t)
+            if (moved.all_day !== !!ev.all_day) throw fail('Ganztägig umstellen geht bei einer Serie nur für einen einzelnen Termin. Für die ganze Serie bitte in Google Kalender.')
+            delta = Date.parse(moved.start_at) - Date.parse(ev.start_at)
+            length = Date.parse(moved.end_at) - Date.parse(moved.start_at)
+          }
+          const rest = { ...t }
+          delete rest.start
+          delete rest.ende
+          delete rest.ganztaegig
+          db.events = db.events.map((e) => {
+            if (!list.includes(e)) return e
+            const next = apply(e, rest)
+            if (length !== null) {
+              const s = Date.parse(e.start_at) + delta
+              next.start_at = new Date(s).toISOString()
+              next.end_at = new Date(s + length).toISOString()
+            }
+            return next
+          })
+          db.events.filter((e) => String(e.event_id).startsWith(base + '_')).forEach(linkPersons)
+        } else {
+          const next = apply(ev, t)
+          db.events = db.events.map((e) => (e === ev ? next : e))
+          linkPersons(next)
+        }
+        save()
+        return { ok: true, kalender: cal.calendar_id, event_id: ev.event_id, termine: [] }
+      }
+      if (action === 'loeschen') {
+        if (!ev) return { ok: true, kalender: cal.calendar_id, event_id: p.event_id, termine: [] }
+        organizerOnly('Löschen')
+        const base = p.serie === 'alle' ? seriesOf(ev) : null
+        const gone = new Set((base ? inSeries(base) : [ev]).map((e) => e.id))
+        db.events = db.events.filter((e) => !gone.has(e.id))
+        db.event_persons = db.event_persons.filter((x) => !gone.has(x.event_id))
+        save()
+        return { ok: true, kalender: cal.calendar_id, event_id: ev.event_id, termine: [] }
+      }
+      if (action === 'antworten') {
+        const status = { zusagen: 'accepted', absagen: 'declined', vielleicht: 'tentative' }[p.antwort]
+        if (!ev || !status) throw fail('Bitte zusagen, absagen oder „vielleicht“ wählen.')
+        const gaeste = ((ev.details && ev.details.gaeste) || []).map((g) => (own.includes(g.email) ? { ...g, status } : g))
+        if (!gaeste.some((g) => own.includes(g.email))) throw fail('Du bist bei diesem Termin nicht als Gast eingetragen.')
+        db.events = db.events.map((e) => (e === ev ? { ...e, details: { ...e.details, gaeste }, updated_at: now } : e))
+        save()
+        return { ok: true, kalender: cal.calendar_id, event_id: ev.event_id, termine: [] }
+      }
+      throw fail('Unbekannte Aktion.')
     },
     // Weitere Kalender je Postfach wie 35_weitere_kalender.sql: nur eigene, Hauptkalender fest
     async mailboxCalendars() {

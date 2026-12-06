@@ -748,6 +748,19 @@ export async function createSupabaseApi(config) {
       if (!res.ok) throw functionError(res, body)
       return body
     },
+    // Termine anlegen, ändern, löschen, beantworten (Dienst „google-kalender“, 62_termin_bearbeiten.sql)
+    async calendarAction(action, payload) {
+      const res = await callFunction('google-kalender', { action, ...payload })
+      const body = await res.json().catch(() => ({}))
+      if (!res.ok) throw functionError(res, body)
+      return body
+    },
+    // Kalender, in denen ich schreiben darf. Vor 62_termin_bearbeiten.sql: leer (dann wie bisher über Google)
+    async writableCalendars() {
+      const { data, error } = await client.rpc('kalender_schreibbar')
+      if (error) return []
+      return data || []
+    },
     // Dienst „google-abgleich“ für die eigenen Postfächer sofort starten
     async syncNow() {
       const res = await callFunction('google-abgleich', { quelle: 'app' })

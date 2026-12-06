@@ -742,8 +742,19 @@ button.row-link { width: 100%; border: 0; background: none; text-align: left; co
 .event-when, .event-where { display: flex; align-items: center; gap: 8px; margin-bottom: 8px; }
 .event-when .icon, .event-where .icon { color: var(--muted); }
 .chip-team { background: var(--chip-active-bg); box-shadow: none; padding-right: 12px; }
+.event-when .muted { font-weight: 400; }
+/* Antwort als Gast und Zusagen der Gäste (62_termin_bearbeiten.sql) */
+.event-answer { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; margin: 4px 0 16px; }
+.guest-status { display: inline-flex; align-items: center; justify-content: center; width: 18px; height: 18px; margin-left: 6px; border-radius: 50%; font-size: 11px; font-weight: 700; }
+.guest-accepted { background: var(--green); color: var(--navy); }
+.guest-declined { background: var(--red); color: var(--white); }
+.guest-tentative { background: var(--line); color: var(--text); }
 
-/* Neuer Termin */
+/* Neuer Termin und Termin bearbeiten */
+.date-time { display: flex; gap: 8px; }
+.event-cal { display: flex; align-items: center; gap: 6px; margin: -4px 0 4px; }
+.date-time input[type='date'] { flex: 1 1 60%; min-width: 0; }
+.date-time input[type='time'] { flex: 1 1 40%; }
 .check-line { display: flex; align-items: center; gap: 10px; min-height: 44px; font-weight: 500; }
 .check-line input { width: 20px; height: 20px; min-height: 0; accent-color: var(--green); }
 .guest-chips:not(:empty) { margin-bottom: 8px; }

@@ -1313,3 +1313,40 @@ export function seedAnrufe(db) {
     })
   })
 }
+
+// Termine bearbeiten (62_termin_bearbeiten.sql): eine Einladung von außen in Annas Kalender (nur
+// zusagen, absagen, vielleicht) und eine Serie „Wochenstart Vertrieb“ an den nächsten Montagen
+// (ändern einzeln oder ganz). Alles erfunden.
+export function seedKalender(db) {
+  if ((db.events || []).some((e) => e.event_id === 'einladung-demo' || String(e.event_id).startsWith('wochenstart_'))) return
+  const cal = db.events.find((e) => e.calendar_id === A) || { calendar_name: 'Anna Berger', calendar_color: '#37BA98' }
+  const guest = (db.persons.find((p) => (p.emails || []).some((m) => m.endsWith('@example.com'))) || { emails: ['kontakt@example.com'] }).emails[0]
+  const at = (days, hour, minute = 0) => {
+    const d = new Date()
+    d.setDate(d.getDate() + days)
+    d.setHours(hour, minute, 0, 0)
+    return d
+  }
+  const row = (extra) => ({
+    id: uid(), calendar_id: A, calendar_name: cal.calendar_name, calendar_color: cal.calendar_color, ical_uid: null,
+    location: null, meet_url: null, html_link: 'https://calendar.google.com/calendar/', description: null,
+    status: 'confirmed', updated_at: new Date().toISOString(), ...extra,
+  })
+  const s = at(2, 15)
+  db.events.push(row({
+    event_id: 'einladung-demo', title: 'Einladung: Abstimmung Pilotflächen', start_at: s.toISOString(),
+    end_at: new Date(s.getTime() + 45 * 60000).toISOString(), all_day: false, organizer: guest, attendees: [guest, A],
+    details: { gaeste: [{ email: guest, name: null, status: 'accepted', organisator: true, optional: false }, { email: A, name: null, status: 'needsAction', organisator: false, optional: false }], serie: false },
+  }))
+  const monday = at(0, 8, 30)
+  monday.setDate(monday.getDate() + ((8 - monday.getDay()) % 7 || 7))
+  for (let i = 0; i < 8; i++) {
+    const d = new Date(monday)
+    d.setDate(d.getDate() + i * 7)
+    db.events.push(row({
+      event_id: 'wochenstart_' + i, title: 'Wochenstart Vertrieb', start_at: d.toISOString(),
+      end_at: new Date(d.getTime() + 30 * 60000).toISOString(), all_day: false, organizer: A, attendees: [A, J],
+      details: { gaeste: [{ email: A, name: null, status: 'accepted', organisator: true, optional: false }, { email: J, name: null, status: 'needsAction', organisator: false, optional: false }], serie: true },
+    }))
+  }
+}

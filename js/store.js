@@ -60,6 +60,9 @@ export const state = {
   prefs: {},
   // Weitere Kalender je Postfach (35_weitere_kalender.sql), geladen in den Einstellungen
   mailboxCalendars: [],
+  // Kalender, in denen ich Termine anlegen und ändern darf (62_termin_bearbeiten.sql,
+  // kalender_schreibbar()): { calendar_id, name, postfach, google_id }, geladen mit reload()
+  writableCalendars: [],
   // Quellen für Transkripte (50_meeting_transkript.sql): Fireflies verbunden (true, false, null =
   // unbekannt oder SQL fehlt) und je eigenem Postfach „Gemini-Transkripte lesen“. Geladen von
   // loadTranscriptSources() auf der Seite Meetings und in den Einstellungen, nie für Gäste.
@@ -587,6 +590,7 @@ export async function reload(throwErrors = false) {
     state.db = await api.loadAll(state.role)
     await loadFlags()
     await loadPins()
+    await loadWritableCalendars()
     state.full = { meetings: new Set(), emails: new Set() }
     if (isDemo) {
       // Im Demo-Modus ist alles schon vollständig
@@ -2257,6 +2261,54 @@ export function calendars() {
   })
   return [...map.values()].sort((a, b) => a.name.localeCompare(b.name, 'de'))
 }
+// ------------------------------------------------------------
+// Termine im CRM anlegen, ändern, löschen und beantworten (62_termin_bearbeiten.sql,
+// Dienst „google-kalender“, Wunsch vom 06.12.2026)
+// ------------------------------------------------------------
+// Schreiben nur in eigenen und gemeinsamen Kalendern (Hauptkalender der Postfächer, die ich nutze,
+// und weitere Kalender mit Schreibrecht bei Google). Kalender von Kollegen und Abos nie, auch nicht
+// für Admins. Die Liste kommt aus der Datenbank, der Dienst prüft noch einmal selbst.
+export async function loadWritableCalendars() {
+  if (isGuest() || !api.writableCalendars) {
+    state.writableCalendars = []
+    return
+  }
+  state.writableCalendars = (await api.writableCalendars().catch(() => [])) || []
+}
+export const writableCalendars = () => state.writableCalendars || []
+export const writableCalendar = (calendarId) => writableCalendars().find((c) => c.calendar_id === calendarId) || null
+// Was ich an einem Termin darf: ändern und löschen, wenn der Kalender schreibbar ist und der
+// Termin dort angelegt wurde (organizer ist das Postfach oder der Kalender selbst), sonst als Gast
+// antworten (zusagen, absagen, vielleicht). own sind die Adressen des Kalenders (nicht als Gast zeigen).
+export function eventRights(ev) {
+  const cal = ev ? writableCalendar(ev.calendar_id) : null
+  if (!cal) return { edit: false, answer: false, status: null, calendar: null, own: [] }
+  const own = [norm(cal.postfach), norm(cal.google_id)].filter((a) => a && a !== 'primary')
+  const organizer = norm(ev.organizer)
+  const isOrganizer = !organizer || own.includes(organizer)
+  const mine = ((ev.details && ev.details.gaeste) || []).find((g) => own.includes(norm(g.email)))
+  return { edit: isOrganizer, answer: !isOrganizer && !!mine, status: mine ? mine.status : null, calendar: cal, own }
+}
+export const isSeriesEvent = (ev) => !!(ev && ev.details && ev.details.serie)
+// Gäste eines Termins ohne die Adressen des Kalenders selbst
+export function eventGuests(ev) {
+  const own = eventRights(ev).own
+  return (ev.attendees || []).map(norm).filter((a) => a && !own.includes(a))
+}
+// Aufruf an den Dienst, danach alles neu laden. Gibt die Antwort des Dienstes zurück, bei Fehler null.
+export async function calendarAction(action, payload) {
+  try {
+    const res = await api.calendarAction(action, payload)
+    await reload()
+    return res
+  } catch (err) {
+    toast(errorText(err), { error: true })
+    return null
+  }
+}
+// Termin nach Kalender und Kennung bei Google (nach dem Anlegen)
+export const findEvent = (calendarId, eventId) => state.db.events.find((e) => e.calendar_id === calendarId && e.event_id === eventId) || null
+
 // Postfach eines Termins: bei weiteren Kalendern steht die Kennung als „<Postfach>#<Kalender>“
 export const eventMailbox = (ev) => {
   const key = norm(String(ev.calendar_id || '').split('#')[0])
