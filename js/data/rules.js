@@ -305,15 +305,34 @@ export const withoutTranscript = (m) => {
   return { ...rest, transkript_laenge: m.transkript_laenge || 0, transkript_quelle: m.transkript_quelle ?? null, transkript_at: m.transkript_at ?? null }
 }
 
-// Was ein Teammitglied von den Meetings sieht: private anderer samt Notizen und Teilnehmern nicht
+// Pipelines nur für Admins (65_pipeline_nur_admins.sql): was die Person nicht sieht.
+// Für Admins leer, sonst alle Pipelines mit nur_admins samt ihren Deals.
+export function hiddenForMe(db, me) {
+  const admin = (db.team_members || []).some((t) => t.email === me && t.active && t.role === 'admin')
+  const projects = new Set(admin ? [] : (db.projects || []).filter((p) => p.nur_admins).map((p) => p.id))
+  const cards = new Set((db.cards || []).filter((c) => projects.has(c.project_id)).map((c) => c.id))
+  return { projects, cards }
+}
+
+// Was ein Teammitglied sieht: private Meetings anderer samt Notizen und Teilnehmern nicht,
+// Pipelines nur für Admins samt Spalten, Deals und allem, was an diesen Deals hängt, nicht
 export function memberView(db, me) {
   const visible = new Set(db.meetings.filter((m) => canSeeMeeting(m, me)).map((m) => m.id))
-  return {
+  const hidden = hiddenForMe(db, me)
+  const view = {
     ...db,
     meetings: db.meetings.filter((m) => visible.has(m.id)).map(withoutTranscript),
     meeting_persons: db.meeting_persons.filter((x) => visible.has(x.meeting_id)),
     notes: db.notes.filter((n) => !n.meeting_id || visible.has(n.meeting_id)),
   }
+  if (!hidden.projects.size) return view
+  for (const [table, rows] of Object.entries(view)) {
+    if (!Array.isArray(rows)) continue
+    if (table === 'projects') view[table] = rows.filter((r) => !hidden.projects.has(r.id))
+    else if (table === 'stages' || table === 'project_shares' || table === 'cards') view[table] = rows.filter((r) => !hidden.projects.has(r.project_id))
+    else if (rows.some((r) => r && r.card_id)) view[table] = rows.filter((r) => !r || !hidden.cards.has(r.card_id))
+  }
+  return view
 }
 
 // Gäste: an einer Karte nur Spalte (im selben Projekt), Dringlichkeit, Fälligkeit und

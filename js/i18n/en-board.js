@@ -516,4 +516,15 @@ export const EN_BOARD = {
   'Weiter bearbeiten': 'Keep editing',
   'Gespeichert.': 'Saved.',
   'Du hast an diesem Deal etwas geändert, das noch nicht gespeichert ist.': 'You changed something in this deal that is not saved yet.',
+  // Pipeline nur für Admins (65_pipeline_nur_admins.sql)
+  'Wer sieht die Pipeline?': 'Who can see the pipeline?',
+  'Ganzes Team': 'Whole team',
+  'Nur Admins': 'Admins only',
+  'Nur Admins sollen „{name}“ sehen?': 'Only admins should see “{name}”?',
+  'Alle anderen sehen die Pipeline dann nicht mehr, auch nicht ihre Deals, Notizen, Aktivitäten, Termine, Dateien und Zahlen in Sales. Kontakte und Firmen bleiben für alle sichtbar.': 'Everyone else will no longer see the pipeline, nor its deals, notes, activities, meetings, files and figures in Sales. Contacts and companies stay visible to everyone.',
+  'Nur Admins sehen jetzt „{name}“.': 'Only admins can see “{name}” now.',
+  'Das ganze Team sieht jetzt „{name}“.': 'The whole team can see “{name}” now.',
+  'Bei „Nur Admins“ sehen alle anderen weder die Pipeline noch ihre Deals und Zahlen. Kontakte und Firmen bleiben für alle sichtbar.': 'With “Admins only”, everyone else sees neither the pipeline nor its deals and figures. Contacts and companies stay visible to everyone.',
+  'Nur für Admins sichtbar': 'Visible to admins only',
+  'nur für Admins sichtbar': 'visible to admins only',
 }

@@ -1731,6 +1731,8 @@ input.sub-title:hover, input.sub-title:focus { border-color: var(--border); back
 .project-menu { overflow-y: auto; }
 .project-menu .pp-empty { padding: 4px 10px 8px; }
 .project-menu .pp-star { display: inline-flex; color: var(--accent-text); flex: none; }
+.project-menu .pp-lock, .project-picker-btn .pp-lock { display: inline-flex; color: var(--muted); flex: none; }
+.segmented button.seg-icon { display: inline-flex; align-items: center; gap: 6px; }
 /* Gruppen der Klappliste (Übersicht, Intern, Extern / Sales) als Balken in Navy, damit man sie
    auf einen Blick trennt (Wunsch vom 24.11.2026). Im Dunkelmodus Navy 3 auf Navy 2. */
 .project-menu .pp-sep {

@@ -36,6 +36,7 @@ import {
   projectSharesOf,
   dealOf,
   isGuest,
+  isAdmin,
   addStage,
   moveStage,
   canMoveStage,
@@ -328,6 +329,7 @@ export function ProjectPicker({ currentId }) {
       <${Dot} color=${p.color} />
       <span class="pp-name">${p.name}</span>
       ${own(p) && html`<span class="pp-star" title=${t('Deine Pipeline')} aria-label=${t('deine Pipeline')}><${Icon} name="star" size=${14} /></span>`}
+      ${p.nur_admins && html`<span class="pp-lock" title=${t('Nur für Admins sichtbar')} aria-label=${t('nur für Admins sichtbar')}><${Icon} name="lock" size=${14} /></span>`}
       ${shared(p) && html`<span class="tab-shared" title=${t('Mit Gästen geteilt')} aria-label=${t('mit Gästen geteilt')}><${Icon} name="users" size=${15} /></span>`}
       <span class="count">${openCountOf(p.id)}</span>
       ${p.id === currentId && html`<${Icon} name="check" size=${16} />`}
@@ -342,6 +344,7 @@ export function ProjectPicker({ currentId }) {
     <button type="button" ref=${btn} class="project-picker-btn" aria-haspopup="listbox" aria-expanded=${open} aria-label=${t('Board wählen, aktuell {name}', { name: label })} onClick=${toggle}>
       ${current && html`<${Dot} color=${current.color} />`}
       <span class="pp-name">${label}</span>
+      ${current && current.nur_admins && html`<span class="pp-lock" title=${t('Nur für Admins sichtbar')} aria-label=${t('nur für Admins sichtbar')}><${Icon} name="lock" size=${14} /></span>`}
       ${current && html`<span class="count">${openCountOf(current.id)}</span>`}
       <span class=${'pp-chevron' + (open ? ' open' : '')}><${Icon} name="chevron" size=${16} /></span>
     </button>
@@ -892,6 +895,41 @@ function StageRow({ stage }) {
   </li>`
 }
 
+// Wer sieht die Pipeline (65_pipeline_nur_admins.sql, Wunsch vom 06.12.2026): ganzes Team oder
+// nur Admins. Nur Admins sehen den Schalter, die Datenbank prüft es noch einmal. Versteckt sind
+// Deals samt Notizen, Aktivitäten, Verlauf, Dateien, Wert und Status, damit auch die Zahlen.
+// Kontakte und Firmen bleiben für alle sichtbar.
+function AdminOnlyField({ project }) {
+  const value = project.nur_admins ? 'admins' : 'team'
+  const choose = async (next) => {
+    if (next === value) return
+    if (next === 'admins') {
+      const ok = await confirmDialog({
+        title: t('Nur Admins sollen „{name}“ sehen?', { name: project.name }),
+        text: t('Alle anderen sehen die Pipeline dann nicht mehr, auch nicht ihre Deals, Notizen, Aktivitäten, Termine, Dateien und Zahlen in Sales. Kontakte und Firmen bleiben für alle sichtbar.'),
+        confirmLabel: t('Nur Admins'),
+      })
+      // Die Rückfrage ersetzt das Fenster (es ist immer nur ein Dialog offen): wieder öffnen
+      openDialog({ kind: 'project-settings', projectId: project.id })
+      if (!ok) return
+    }
+    const done = await update('projects', project.id, { nur_admins: next === 'admins' })
+    if (done) toast(next === 'admins' ? t('Nur Admins sehen jetzt „{name}“.', { name: project.name }) : t('Das ganze Team sieht jetzt „{name}“.', { name: project.name }))
+  }
+  return html`<${Field} label=${t('Wer sieht die Pipeline?')} hint=${t('Bei „Nur Admins“ sehen alle anderen weder die Pipeline noch ihre Deals und Zahlen. Kontakte und Firmen bleiben für alle sichtbar.')}>
+    <div class="segmented" role="radiogroup" aria-label=${t('Wer sieht die Pipeline?')}>
+      ${[
+        ['team', 'Ganzes Team'],
+        ['admins', 'Nur Admins'],
+      ].map(
+        ([v, text]) => html`<button type="button" role="radio" aria-checked=${value === v} class=${'seg-icon' + (value === v ? ' active' : '')} onClick=${() => choose(v)}>
+          ${v === 'admins' && html`<${Icon} name="lock" size=${14} />`}<span>${t(text)}</span>
+        </button>`
+      )}
+    </div>
+  <//>`
+}
+
 function ProjectSettings({ d }) {
   const project = getProject(d.projectId)
   const [name, setName] = useState(project ? project.name : '')
@@ -940,6 +978,7 @@ function ProjectSettings({ d }) {
         )}
       </div>
     <//>
+    ${isAdmin() && html`<${AdminOnlyField} project=${project} />`}
     <${Field} label=${t('Farbe')}>
       <div class="swatches" role="radiogroup" aria-label=${t('Farbe')}>
         ${SETTINGS.projectColors.map(

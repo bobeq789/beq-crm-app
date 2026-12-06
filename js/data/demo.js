@@ -594,6 +594,8 @@ export function createDemoApi({ asGuest = false, asMember = null } = {}) {
       }
       if (table === 'meetings' && !canSeeMeeting(old, me)) throw dbError('PGRST116', 'not found')
       if (table === 'notes' && old.meeting_id && !canSeeMeeting(find('meetings', old.meeting_id), me)) throw dbError('PGRST116', 'not found')
+      // Wer eine Pipeline sieht, legen nur Admins fest (65_pipeline_nur_admins.sql)
+      if (table === 'projects' && 'nur_admins' in patch && !!patch.nur_admins !== !!old.nur_admins && !isAdmin()) throw notAllowed()
       const r = prepareUpdate(table, old, patch, me)
       if (table === 'meetings') meetingVisibilityClean(db, r, old, me)
       if (table === 'meetings') meetingTranscriptClean(r, old)
