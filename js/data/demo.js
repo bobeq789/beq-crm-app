@@ -16,6 +16,7 @@ import {
   lastHandovers,
   recalcDeal,
   canSeeSales,
+  leadFunnelRows,
   afterInsert,
   afterUpdate,
   activityEventsFor,
@@ -309,9 +310,10 @@ export function createDemoApi({ asGuest = false, asMember = null } = {}) {
       if (asGuest) return []
       return db.team_members.filter((t) => t.active && t.role !== 'gast').map((t) => t.email.toLowerCase())
     },
-    presenceJoin(email, onSync) {
+    presenceJoin(email, onSync, version = null) {
       if (asGuest) return () => {}
-      const t = setTimeout(() => onSync([email.toLowerCase(), 'mira.hoffmann@example.com']), 0)
+      // Mira hat im Demo eine alte Fassung offen (vor App Version 87 ohne Angabe)
+      const t = setTimeout(() => onSync([email.toLowerCase(), 'mira.hoffmann@example.com'], { [email.toLowerCase()]: [version], 'mira.hoffmann@example.com': [null] }), 0)
       return () => clearTimeout(t)
     },
     // Mitteilungen aufs Handy gibt es im Demo-Modus nicht (kein Push-Dienst, kein Schlüssel)
@@ -1094,16 +1096,19 @@ export function createDemoApi({ asGuest = false, asMember = null } = {}) {
       save()
       return { ok: true, nummer }
     },
-    // Kosten pro Lead wie 67_werbekosten.sql und der Dienst „meta-kosten“: nur Admins
+    // Kosten pro Lead wie 67_werbekosten.sql und der Dienst „meta-kosten“: Admins, lesen auch mit
+    // Sales-Einblick (72_sales_einblick.sql), dann die Leads ohne Deal wie lead_trichter()
     async adCosts() {
-      if (asGuest || !isAdmin()) return null
+      const self = db.team_members.find((t) => t.email === me && t.active)
+      const insight = !!self && self.role === 'mitglied' && !!self.sales_einblick
+      if (asGuest || (!isAdmin() && !insight)) return null
       const st = db.meta_abruf || {}
       const days = (db.werbekosten || []).map((r) => r.datum).sort()
       return clone({
         stand: { ...st, erster_tag: days[0] || null, letzter_tag: days[days.length - 1] || null },
         kosten: db.werbekosten || [],
         anzeigen: db.werbekosten_anzeigen || [],
-        quellen: (db.lead_quellen || []).filter((q) => db.cards.some((c) => c.id === q.card_id)),
+        quellen: isAdmin() ? (db.lead_quellen || []).filter((q) => db.cards.some((c) => c.id === q.card_id)) : leadFunnelRows(db),
       })
     },
     async fetchAdCosts(tage) {

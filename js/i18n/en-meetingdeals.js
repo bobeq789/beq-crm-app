@@ -27,4 +27,16 @@ export const EN_MEETINGDEALS = {
   'Neu laden': 'Reload',
   'Jetzt neu laden?': 'Reload now?',
   'Was du gerade schreibst und noch nicht gespeichert hast, geht dabei verloren.': 'Anything you are writing and have not saved yet will be lost.',
+  // Countdown und App-Version im Team (seit App Version 87)
+  'Jetzt neu laden': 'Reload now',
+  'Sie wird in {n} Sekunden geladen.': 'It will load in {n} seconds.',
+  'Sie wird geladen, sobald du gespeichert hast.': 'It will load as soon as you have saved.',
+  'App-Version': 'App version',
+  'Wer welche Version der App gerade offen hat. Ältere Versionen laden sich ab Version 87 von selbst neu.': 'Who has which version of the app open right now. From version 87 on, older versions reload by themselves.',
+  'nicht online': 'not online',
+  'aktuell': 'up to date',
+  'veraltet': 'outdated',
+  'Version {v}': 'Version {v}',
+  'älter als 87': 'older than 87',
+  '{n} Geräte': '{n} devices',
 }

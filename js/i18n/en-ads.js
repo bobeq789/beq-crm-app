@@ -85,4 +85,13 @@ export const EN_ADS = {
   'Leads, Termine und Abschlüsse aus dem CRM je Anzeige erscheinen, sobald die Landingpage die Anzeigen-ID mitschickt (Anleitung, Abschnitt 14).':
     'Leads, meetings and won deals from the CRM per ad appear once the landing page sends the ad ID (guide, section 14).',
   '{n} Leads mit einer Anzeige, die es bei Meta nicht gibt.': '{n} leads with an ad that does not exist at Meta.',
+  // Sales-Einblick (72_sales_einblick.sql)
+  'Für Admins und Sales-Einblick. Werbekosten aus Meta, Leads von der Landingpage.': 'For admins and sales insight. Ad spend from Meta, leads from the landing page.',
+  'Meta-Werbekampagnen sehen nur Admins und wer Sales-Einblick hat.': 'Only admins and people with sales insight can see Meta ad campaigns.',
+  'Du siehst mit Sales-Einblick die Zahlen aller. Ändern kannst du nur deine eigenen.': 'With sales insight you see everyone\'s numbers. You can only change your own.',
+  'Sales-Einblick': 'Sales insight',
+  'Sieht in „Sales“ die Zahlen aller und die Meta-Werbekampagnen, ändert aber nur die eigenen': 'Sees everyone\'s numbers and the Meta ad campaigns in "Sales", but only changes their own',
+  'Mit „Sales-Einblick“ sieht ein Mitglied die Zahlen aller und die Meta-Werbekampagnen, ändern kann es nur die eigenen.': 'With "Sales insight" a member sees everyone\'s numbers and the Meta ad campaigns but can only change their own.',
+  'Nur lesen. Ändern kann {name}, der Teamlead oder ein Admin.': 'Read only. {name}, the team lead or an admin can change it.',
+  'Wahrscheinlichkeit': 'Probability',
 }

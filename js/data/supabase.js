@@ -89,6 +89,30 @@ export async function createSupabaseApi(config) {
     }
   }
 
+  // Leads für Sales-Einblick ohne Admin (72_sales_einblick.sql): Kampagne, Anzeige, Eingang und Trichter,
+  // ohne Deal. Gleiche Form wie lead_quellen, der Trichter steht in „trichter“. Vor 72 oder ohne Recht: leer.
+  async function leadFunnel() {
+    const pageSize = 1000
+    let from = 0
+    let rows = []
+    for (;;) {
+      const { data, error } = await client.rpc('lead_trichter').range(from, from + pageSize - 1)
+      if (error) return rows
+      rows = rows.concat(
+        (data || []).map((r) => ({
+          card_id: null,
+          kampagne: r.kampagne,
+          kampagne_id: r.kampagne_id,
+          anzeige_id: r.anzeige_id,
+          eingang_at: r.eingang_at,
+          trichter: { termin: !!r.termin, erschienen: !!r.erschienen, wonCents: r.gewonnen_cents == null ? null : Number(r.gewonnen_cents) },
+        }))
+      )
+      if (!data || data.length < pageSize) return rows
+      from += pageSize
+    }
+  }
+
   return {
     mode: 'supabase',
     linkType: link.type,
@@ -454,11 +478,18 @@ export async function createSupabaseApi(config) {
     },
     // Wer gerade online ist: Presence im privaten Realtime-Kanal „crm-online“ (Regeln in
     // 37_team_online.sql, nur Teammitglieder). onSync bekommt die Adressen aller Verbundenen.
-    presenceJoin(email, onSync) {
+    // version: geladene App-Version (update.js), seit App Version 87. onSync(emails, versions) mit
+    // versions = { email: [Version je offenem Gerät oder Tab, null bei Fassungen vor 87] }
+    presenceJoin(email, onSync, version = null) {
       const channel = client.channel('crm-online', { config: { private: true, presence: { key: email } } })
-      channel.on('presence', { event: 'sync' }, () => onSync(Object.keys(channel.presenceState())))
+      channel.on('presence', { event: 'sync' }, () => {
+        const st = channel.presenceState()
+        const versions = {}
+        for (const [key, metas] of Object.entries(st)) versions[key] = (metas || []).map((m) => (m && m.version) || null)
+        onSync(Object.keys(st), versions)
+      })
       channel.subscribe((status) => {
-        if (status === 'SUBSCRIBED') channel.track({ seit: new Date().toISOString() }).catch(() => {})
+        if (status === 'SUBSCRIBED') channel.track({ seit: new Date().toISOString(), version }).catch(() => {})
       })
       return () => client.removeChannel(channel)
     },
@@ -799,13 +830,14 @@ export async function createSupabaseApi(config) {
     // Meta-Werbekampagnen (67_werbekosten.sql, 68_meta_anzeigen.sql), nur Admins: Stand des letzten
     // Abrufs, Werbekosten je Kampagne und Tag, je Anzeige und Tag, Kampagne und Anzeige je Lead.
     // Vor 67 oder ohne Recht: null. Vor 68: keine Anzeigen.
-    async adCosts() {
+    // admin: false heißt Sales-Einblick (72_sales_einblick.sql), dann Leads ohne Deal aus lead_trichter()
+    async adCosts(admin = true) {
       const stand = await client.rpc('werbekosten_stand')
       if (stand.error) return null
       const [kosten, anzeigen, quellen] = await Promise.all([
         fetchAll('werbekosten').catch(() => []),
         fetchAll('werbekosten_anzeigen').catch(() => []),
-        fetchAll('lead_quellen').catch(() => []),
+        admin ? fetchAll('lead_quellen').catch(() => []) : leadFunnel(),
       ])
       return { stand: stand.data || {}, kosten, anzeigen, quellen }
     },

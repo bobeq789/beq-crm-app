@@ -12,7 +12,7 @@
 // Leads, auch wenn sie erst später kamen (Kohorte). Ausgaben zählen nach dem Tag bei Meta.
 import { html, useState, useEffect } from '../lib/preact.js'
 import { ymd, fmtDateTime, fmtEuro, fmtDate } from '../lib/util.js'
-import { state, getApi, isAdmin, toast, errorText } from '../store.js'
+import { state, getApi, isAdmin, hasSalesInsight, toast, errorText } from '../store.js'
 import { Tile, Empty } from './common.js'
 import { t, locale } from '../i18n.js'
 
@@ -26,7 +26,9 @@ export const per = (spend, n) => (n > 0 ? spend / n : null)
 
 // Reine Rechnung, damit sie sich ohne Oberfläche prüfen lässt.
 // costs: Zeilen aus werbekosten, sources: Zeilen aus lead_quellen, from/to: JJJJ-MM-TT eingeschlossen,
-// funnelOf(cardId) → { termin, erschienen, wonCents } (wonCents null, wenn nicht gewonnen)
+// funnelOf(cardId) → { termin, erschienen, wonCents } (wonCents null, wenn nicht gewonnen).
+// Mit Sales-Einblick ohne Admin kommen die Leads aus lead_trichter() (72_sales_einblick.sql): dann trägt
+// jede Zeile ihren Trichter selbst (q.trichter), weil die Deals in „Vertrieb Finisher Media“ verborgen sind.
 export function computeLeadCosts({ costs, sources, from, to, funnelOf }) {
   // Kampagnen über alle Tage (damit Leads auch ohne Ausgaben im Zeitraum ihre Kampagne finden)
   const byId = new Map()
@@ -61,7 +63,7 @@ export function computeLeadCosts({ costs, sources, from, to, funnelOf }) {
     } else if (q.kampagne) r = rowFor('name:' + normCampaign(q.kampagne), q.kampagne, false)
     else r = rowFor(NO_CAMPAIGN, '', false)
     r.leads++
-    const f = funnelOf(q.card_id) || {}
+    const f = q.trichter || funnelOf(q.card_id) || {}
     if (f.termin) r.termine++
     if (f.erschienen) r.erschienen++
     if (f.wonCents != null) {
@@ -157,7 +159,7 @@ export function computeAds({ ads, sources, from, to, funnelOf }) {
     }
     const r = adRow(q.anzeige_id)
     r.leadsCrm++
-    const f = funnelOf(q.card_id) || {}
+    const f = q.trichter || funnelOf(q.card_id) || {}
     if (f.termin) r.termine++
     if (f.erschienen) r.erschienen++
     if (f.wonCents != null) r.won++
@@ -336,13 +338,13 @@ export function LeadCosts({ from, to }) {
   const [busy, setBusy] = useState(false)
   const load = async () => {
     const api = getApi()
-    const d = api && api.adCosts ? await api.adCosts().catch(() => null) : null
+    const d = api && api.adCosts ? await api.adCosts(isAdmin()).catch(() => null) : null
     setData(d)
   }
   useEffect(() => {
-    if (isAdmin()) load()
+    if (hasSalesInsight()) load()
   }, [])
-  if (!isAdmin()) return html`<${Empty}>${t('Meta-Werbekampagnen sehen nur Admins.')}<//>`
+  if (!hasSalesInsight()) return html`<${Empty}>${t('Meta-Werbekampagnen sehen nur Admins und wer Sales-Einblick hat.')}<//>`
   if (data === undefined) return html`<p class="muted">${t('Wird geladen …')}</p>`
   if (data === null) return html`<${Empty}>${t('Meta-Werbekampagnen lassen sich gerade nicht laden. Bitte gleich noch einmal versuchen.')}<//>`
 
@@ -374,7 +376,7 @@ export function LeadCosts({ from, to }) {
           : t('Zuletzt von Meta abgerufen: {zeit}', { zeit: fmtDateTime(st.zuletzt_at) })}
         ${st.ok === false && st.fehler && html` <strong>${t(st.fehler)}</strong>`}
       </span>
-      <button type="button" class="btn btn-small" disabled=${busy} onClick=${refresh}>${busy ? t('Wird abgerufen …') : t('Jetzt abrufen')}</button>
+      ${isAdmin() && html`<button type="button" class="btn btn-small" disabled=${busy} onClick=${refresh}>${busy ? t('Wird abgerufen …') : t('Jetzt abrufen')}</button>`}
     </div>
     ${(data.kosten || []).length === 0 &&
     html`<${Empty}>${t('Noch keine Werbekosten von Meta. Ein Admin richtet den Zugang einmal ein (Anleitung, Abschnitt 14), danach holt das CRM die Ausgaben jede Nacht.')}<//>`}

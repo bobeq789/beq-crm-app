@@ -3,7 +3,7 @@
 // (eigene Deals, als Teamlead die des Teams, als Admin alle). Regeln in 08_sales.sql.
 import { html, useState, useEffect } from '../lib/preact.js'
 import { Icon } from '../lib/icons.js'
-import { fmtEuro, firstName, norm } from '../lib/util.js'
+import { fmtEuro, firstName, norm, fmtDate } from '../lib/util.js'
 import { itemTotal, closedDealMove } from '../data/rules.js'
 import {
   isGuest,
@@ -13,6 +13,7 @@ import {
   dealItems,
   activeProducts,
   salesPeople,
+  canEditSales,
   cardDealOwner,
   syncDealValue,
   insert,
@@ -50,7 +51,40 @@ function euroInput(cents) {
 export function CardDeal({ card }) {
   if (isGuest()) return null
   const deal = dealOf(card.id)
-  return deal ? html`<${DealEditor} card=${card} deal=${deal} />` : html`<${NoDeal} card=${card} />`
+  if (!deal) return html`<${NoDeal} card=${card} />`
+  // Mit Sales-Einblick (72_sales_einblick.sql) sieht man fremde Werte, ändert sie aber nicht
+  return canEditSales(deal.owner) ? html`<${DealEditor} card=${card} deal=${deal} />` : html`<${DealReadOnly} deal=${deal} />`
+}
+
+// Nur lesen: Wert, Status, Abschluss und Produkte eines Deals, den eine andere Person führt
+function DealReadOnly({ deal }) {
+  const items = dealItems(deal.id)
+  const status = STATUS.find((s) => s.value === deal.status)
+  return html`<section class="deal deal-readonly">
+    <div class="deal-head">
+      <h3 class="section-title">${t('Wert und Status')}</h3>
+      <div class="deal-value">
+        <strong>${fmtEuro(deal.value_cents)}</strong>
+        <span class="muted small">${t('netto')}</span>
+      </div>
+    </div>
+    <dl class="deal-ro-props">
+      <div><dt>${t('Status')}</dt><dd>${status ? t(status.label) : deal.status}</dd></div>
+      <div><dt>${t('Besitzer')}</dt><dd>${memberName(deal.owner)}</dd></div>
+      ${deal.status === 'offen'
+        ? html`${deal.expected_close && html`<div><dt>${t('Erwarteter Abschluss')}</dt><dd>${fmtDate(deal.expected_close)}</dd></div>`}
+            ${deal.probability != null && html`<div><dt>${t('Wahrscheinlichkeit')}</dt><dd>${deal.probability} %</dd></div>`}`
+        : deal.closed_at && html`<div><dt>${t(deal.status === 'gewonnen' ? 'Gewonnen am' : 'Verloren am')}</dt><dd>${fmtDate(deal.closed_at)}</dd></div>`}
+      ${deal.status === 'verloren' && deal.lost_reason && html`<div><dt>${t('Verlustgrund')}</dt><dd>${deal.lost_reason}</dd></div>`}
+    </dl>
+    ${items.length > 0 &&
+    html`<ul class="deal-items deal-items-ro">
+      ${items.map(
+        (i) => html`<li key=${i.id} class="deal-item"><span class="deal-item-name">${Number(i.quantity)} × ${i.name}</span><strong class="deal-item-sum">${fmtEuro(itemTotal(i))}</strong></li>`
+      )}
+    </ul>`}
+    <p class="muted small">${t('Nur lesen. Ändern kann {name}, der Teamlead oder ein Admin.', { name: firstName(memberName(deal.owner)) })}</p>
+  </section>`
 }
 
 function NoDeal({ card }) {
@@ -63,7 +97,8 @@ function NoDeal({ card }) {
       stale = true
     }
   }, [card.id])
-  const people = salesPeople()
+  // Nur Personen, für die ich Werte anlegen darf (Sales-Einblick gibt nur Lesen)
+  const people = salesPeople().filter((p) => canEditSales(p.email))
   const create = async () => {
     const assignee = card.assignee && people.find((p) => norm(p.email) === norm(card.assignee))
     const stage = getStage(card.stage_id)
@@ -90,7 +125,7 @@ function NoDeal({ card }) {
 
 function DealEditor({ card, deal }) {
   const items = dealItems(deal.id)
-  const people = salesPeople()
+  const people = salesPeople().filter((p) => canEditSales(p.email))
   const products = activeProducts()
   const [value, setValue] = useState(euroInput(deal.value_cents))
   const [reason, setReason] = useState(deal.lost_reason || '')

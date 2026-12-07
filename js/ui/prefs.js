@@ -128,12 +128,22 @@ function TeamAdmin() {
             ${ROLES.map((r) => html`<option value=${r.value}>${t(r.label)}</option>`)}
           </select>
           ${m.role !== 'gast' && html`<${SalesTeamFields} member=${m} teams=${salesTeams} />`}
+          ${m.role === 'mitglied' &&
+          html`<span class="sales-team-fields"><label class="check-label" title=${t('Sieht in „Sales“ die Zahlen aller und die Meta-Werbekampagnen, ändert aber nur die eigenen')}>
+            <input
+              type="checkbox"
+              checked=${!!m.sales_einblick}
+              onChange=${(e) => update('team_members', m.id, { sales_einblick: e.target.checked })}
+            />
+            ${t('Sales-Einblick')}
+          </label></span>`}
           <button type="button" class="btn btn-small" disabled=${m.super_admin && !isSuperAdmin()} onClick=${() => toggleActive(m)}>${m.active ? t('Deaktivieren') : t('Aktivieren')}</button>
         </li>`
       )}
     </ul>
     <p class="muted small">
       ${t('Sales-Team und Teamlead bestimmen, wer welche Zahlen in „Sales“ sieht: jeder seine eigenen, ein Teamlead die seines Sales-Teams, Admins alle.')}
+      ${' ' + t('Mit „Sales-Einblick“ sieht ein Mitglied die Zahlen aller und die Meta-Werbekampagnen, ändern kann es nur die eigenen.')}
     </p>
     <form class="team-add" onSubmit=${add}>
       <h3 class="section-title">${t('Neue Person')}</h3>

@@ -4,20 +4,70 @@
 // 10 Minuten und jedes Mal, wenn das Fenster wieder in den Vordergrund kommt, nach der Version in
 // sw.js (const VERSION, wird bei jeder Veröffentlichung hochgezählt). Ist sie neu:
 //   - Fenster im Hintergrund und nichts in Arbeit: still neu laden.
-//   - Sonst Hinweis „Neue Version da“ mit „Neu laden“ (state.updateReady), und neu laden, sobald das
-//     Fenster das nächste Mal in den Hintergrund geht und nichts in Arbeit ist.
+//   - Sonst Leiste „Neue Version“ mit Countdown (seit App Version 87, Entscheidung vom 07.12.2026:
+//     „Erzwingen mit Countdown“): nach 60 Sekunden lädt die App auch im Vordergrund neu. Ist etwas in
+//     Arbeit, wartet sie, bis es gespeichert ist, höchstens 30 Minuten seit dem Erkennen. Danach lädt sie
+//     trotzdem (bei ungespeicherten Änderungen im Deal fragt dann noch der Browser). Rechnung in
+//     updateStep(), Anzeige in UpdateBar (main.js).
 // „In Arbeit“: ungespeicherte Änderungen im Deal (router.js), ein offenes Fenster (body.panel-open)
 // oder ein Textfeld mit Text (Chat, Notiz). Gegen Endlosschleifen (alte Datei noch im Zwischenspeicher
 // von GitHub Pages) lädt die App je Version höchstens einmal in 10 Minuten selbst neu.
+// Die geladene Version meldet die App über die Anwesenheit im Team (chat.js, presenceJoin), die
+// Team-Seite zeigt sie (ui/team.js, „App-Version“).
 import { state, emit } from './store.js'
 import { hasUnsavedChanges } from './router.js'
 import { local } from './lib/util.js'
 
 const CHECK_MS = 10 * 60 * 1000
 const TRIED_KEY = 'beqcrm-update-versucht'
+export const COUNTDOWN_MS = 60 * 1000
+export const MAX_WAIT_MS = 30 * 60 * 1000
 let loadedVersion = null
 let newVersion = null
+let detectedAt = 0
 let lastCheck = 0
+let versionKnown
+const versionReady = new Promise((resolve) => (versionKnown = resolve))
+
+// Version, mit der diese Seite geladen wurde (beim Start aus sw.js gelesen), null solange unbekannt
+export const appVersion = () => loadedVersion
+// Wartet höchstens ms Millisekunden auf die Version (für die Anwesenheit im Team)
+export const whenVersionKnown = (ms = 5000) => Promise.race([versionReady, new Promise((r) => setTimeout(() => r(loadedVersion), ms))])
+// Nummer aus „beqcrm-v87“, sonst null
+export const versionNumber = (v) => {
+  const m = /(\d+)\s*$/.exec(String(v || ''))
+  return m ? Number(m[1]) : null
+}
+// Neueste bekannte Version (geladen oder schon erkannt)
+export const latestVersion = () => newVersion || loadedVersion
+
+// Ein Schritt des Countdowns, rein, damit er sich ohne Browser prüfen lässt.
+// now: jetzt, detected: wann die neue Version erkannt wurde, deadline: geplanter Zeitpunkt oder null,
+// busy: gerade etwas in Arbeit, tried: diese Version wurde vor kurzem schon einmal neu geladen.
+// Ergebnis: { action: 'reload' | 'count' | 'wait' | 'stay', deadline }
+export function updateStep({ now, detected, deadline, busy, tried, countdown = COUNTDOWN_MS }) {
+  if (tried) return { action: 'stay', deadline: null }
+  if (busy && now - detected < MAX_WAIT_MS) return { action: 'wait', deadline: null }
+  const d = deadline || now + countdown
+  if (now >= d) return { action: 'reload', deadline: d }
+  return { action: 'count', deadline: d }
+}
+
+// Nur für Tests: ?updatetest&countdown=<ms>
+const testCountdown = () => (/[?&]updatetest\b/.test(location.search) ? Number(new URLSearchParams(location.search).get('countdown')) || 0 : 0)
+
+// Für UpdateBar: Stand jetzt
+export function updateStatus(deadline) {
+  const tried = local.get(TRIED_KEY)
+  return updateStep({
+    now: Date.now(),
+    detected: detectedAt || Date.now(),
+    deadline,
+    busy: busyEditing(),
+    tried: !!(tried && tried.v === newVersion && Date.now() - tried.at < CHECK_MS),
+    countdown: testCountdown() || COUNTDOWN_MS,
+  })
+}
 
 async function publishedVersion() {
   const res = await fetch('sw.js?v=' + Date.now(), { cache: 'no-store' })
@@ -51,9 +101,12 @@ export async function checkForUpdate() {
   try {
     const v = await publishedVersion()
     if (!v) return
-    if (!loadedVersion) loadedVersion = v
-    else if (v !== loadedVersion && v !== newVersion) {
+    if (!loadedVersion) {
+      loadedVersion = v
+      versionKnown(v)
+    } else if (v !== loadedVersion && v !== newVersion) {
       newVersion = v
+      detectedAt = Date.now()
       state.updateReady = true
       emit()
       // Der Service Worker holt sich die neue Fassung ebenfalls

@@ -6,6 +6,7 @@
 import { state, emit, toast, errorText, myEmail, memberName, getApi, confirmDialog, isGuest } from './store.js'
 import { uid, norm, firstName, safeFileName } from './lib/util.js'
 import { t } from './i18n.js'
+import { whenVersionKnown } from './update.js'
 
 const PAGE = 50
 const api = () => getApi()
@@ -60,7 +61,22 @@ export function stopChat() {
 // ------------------------------------------------------------
 async function startPresence() {
   if (isGuest() || leavePresence || !api().presenceJoin) return
-  leavePresence = api().presenceJoin(norm(myEmail()), (emails) => setChat({ online: [...new Set(emails.map(norm))] }))
+  // Geladene App-Version mitschicken (update.js), die Team-Seite zeigt sie. Höchstens 5 Sekunden warten.
+  leavePresence = () => {}
+  const version = await whenVersionKnown()
+  if (state.auth !== 'ready') {
+    leavePresence = null
+    return
+  }
+  leavePresence = api().presenceJoin(
+    norm(myEmail()),
+    (emails, versions = {}) => {
+      const v = {}
+      for (const [k, list] of Object.entries(versions)) v[norm(k)] = list
+      setChat({ online: [...new Set(emails.map(norm))], versions: v })
+    },
+    version
+  )
   try {
     setChat({ signedIn: await api().teamSignedIn() })
   } catch {

@@ -3,7 +3,7 @@
 // eigenen, Teamleads die ihres Sales-Teams, Admins alle. Die Seite rechnet nur.
 import { html, useState } from '../lib/preact.js'
 import { local, todayStr, fmtEuro, fmtDate, norm, addDays } from '../lib/util.js'
-import { state, myEmail, memberName, activeProjects, getCard, getStage, getOrg, getPerson, salesPeople, isAdmin } from '../store.js'
+import { state, myEmail, memberName, activeProjects, getCard, getStage, getOrg, getPerson, salesPeople, isAdmin, hasSalesInsight } from '../store.js'
 import { Icon } from '../lib/icons.js'
 import { openCard } from '../router.js'
 import { PageHead, Tile, Empty, Field, useIsMobile, Segmented } from './common.js'
@@ -314,9 +314,10 @@ export function SalesPage() {
   const [owner, setOwner] = useState('')
   const [projectId, setProjectId] = useState('')
   // „Umsatz“ oder „Termine“ (60_termin_kennzahlen.sql), je Gerät gemerkt
-  // „Meta-Werbekampagnen“ (67_werbekosten.sql, 68_meta_anzeigen.sql, bis 07.12.2026 „Kosten pro Lead“) nur für Admins
+  // „Meta-Werbekampagnen“ (67_werbekosten.sql, 68_meta_anzeigen.sql, bis 07.12.2026 „Kosten pro Lead“) nur für
+  // Admins und wer Sales-Einblick hat (72_sales_einblick.sql)
   const [savedTab, setTab] = useState(local.get('beqcrm-sales-tab', 'umsatz'))
-  const tab = savedTab === 'kosten' && !isAdmin() ? 'umsatz' : savedTab
+  const tab = savedTab === 'kosten' && !hasSalesInsight() ? 'umsatz' : savedTab
   const [label, setLabel] = useState('')
   const people = salesPeople()
   const me = state.db.team_members.find((m) => norm(m.email) === norm(myEmail()))
@@ -332,6 +333,8 @@ export function SalesPage() {
   const scope =
     me && me.role === 'admin'
       ? t('Du siehst als Admin die Zahlen aller.')
+      : hasSalesInsight()
+        ? t('Du siehst mit Sales-Einblick die Zahlen aller. Ändern kannst du nur deine eigenen.')
       : me && me.team_lead && me.sales_team
         ? t('Du siehst als Teamlead die Zahlen von „{team}“.', { team: me.sales_team })
         : t('Du siehst deine eigenen Zahlen.')
@@ -346,7 +349,7 @@ export function SalesPage() {
         options=${[
           { value: 'umsatz', label: 'Umsatz' },
           { value: 'termine', label: getLang() === 'en' ? 'Meetings and calls' : 'Termine und Anrufe' },
-          ...(isAdmin() ? [{ value: 'kosten', label: 'Meta-Werbekampagnen' }] : []),
+          ...(hasSalesInsight() ? [{ value: 'kosten', label: 'Meta-Werbekampagnen' }] : []),
         ]}
         value=${tab}
         onChange=${(v) => {
@@ -357,7 +360,9 @@ export function SalesPage() {
     </div>
     <p class="muted">
       ${tab === 'kosten'
-        ? t('Nur für Admins. Werbekosten aus Meta, Leads von der Landingpage.')
+        ? isAdmin()
+          ? t('Nur für Admins. Werbekosten aus Meta, Leads von der Landingpage.')
+          : t('Für Admins und Sales-Einblick. Werbekosten aus Meta, Leads von der Landingpage.')
         : html`${scope} ${tab === 'umsatz' ? t('Alle Werte in Euro, netto ohne MwSt.') : t('Gezählt nach dem Datum des Termins oder Anrufs.')}`}
     </p>
 

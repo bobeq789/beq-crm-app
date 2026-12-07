@@ -1,5 +1,5 @@
 // Einstieg der App: Rahmen (Kopfleiste, Navigation), Seitenwahl, Fenster über der Seite, Service Worker
-import { html, render, useEffect } from './lib/preact.js'
+import { html, render, useEffect, useState } from './lib/preact.js'
 import { Icon } from './lib/icons.js'
 // install.js früh laden, damit „beforeinstallprompt“ von Chrome nicht verloren geht
 import './install.js'
@@ -31,7 +31,7 @@ import { openDialog, closeDialog, confirmDialog } from './store.js'
 import { Login, SetPassword, NotMember, AuthError, AuthOffline, Splash, MfaEnroll, MfaVerify } from './ui/auth.js'
 import { ClaudeConsent } from './ui/claude.js'
 import { t } from './i18n.js'
-import { startUpdateCheck, reloadNow, busyEditing } from './update.js'
+import { startUpdateCheck, reloadNow, busyEditing, updateStatus } from './update.js'
 
 const NAV_TEAM = [
   { key: '', label: 'Übersicht', icon: 'home' },
@@ -156,15 +156,47 @@ function useAppBadge(n) {
 }
 
 // Neue Version veröffentlicht (update.js): Hinweis mit „Neu laden“
+// Neue Version: Countdown, dann neu laden (update.js, seit App Version 87). Zählt selbst jede Sekunde,
+// damit nicht die ganze App jede Sekunde neu zeichnet.
 function UpdateBar() {
+  const [st, setSt] = useState(() => updateStatus(null))
+  useEffect(() => {
+    let deadline = null
+    let gone = false
+    const tick = () => {
+      if (gone) return
+      const s = updateStatus(deadline)
+      deadline = s.deadline
+      setSt(s)
+      if (s.action === 'reload') {
+        gone = true
+        reloadNow()
+      }
+    }
+    tick()
+    const id = setInterval(tick, 1000)
+    return () => {
+      gone = true
+      clearInterval(id)
+    }
+  }, [])
   const reload = async () => {
     if (busyEditing() && !(await confirmDialog({ title: t('Jetzt neu laden?'), text: t('Was du gerade schreibst und noch nicht gespeichert hast, geht dabei verloren.'), confirmLabel: t('Neu laden') }))) return
     reloadNow()
   }
+  const secs = st.deadline ? Math.max(0, Math.ceil((st.deadline - Date.now()) / 1000)) : null
   return html`<div class="update-bar" role="status">
     <${Icon} name="sync" size=${18} />
-    <span>${t('Es gibt eine neue Version der App.')}</span>
-    <button type="button" class="btn btn-small btn-primary" onClick=${reload}>${t('Neu laden')}</button>
+    <span>
+      ${t('Es gibt eine neue Version der App.')}
+      ${' '}
+      ${st.action === 'count' || st.action === 'reload'
+        ? t('Sie wird in {n} Sekunden geladen.', { n: secs })
+        : st.action === 'wait'
+          ? t('Sie wird geladen, sobald du gespeichert hast.')
+          : ''}
+    </span>
+    <button type="button" class="btn btn-small btn-primary" onClick=${reload}>${t('Jetzt neu laden')}</button>
   </div>`
 }
 

@@ -1772,7 +1772,7 @@ input.sub-title:hover, input.sub-title:focus { border-color: var(--border); back
 }
 
 /* Listenansicht am Projekt-Board (js/ui/cardtable.js) */
-.card-table-wrap { overflow-x: auto; }
+.card-table-wrap { overflow-x: auto; position: relative; } /* relative: versteckte Beschriftungen (.sr-only) bleiben in der Scrollfläche, sonst ist die Seite am Handy zu breit */
 .card-table { min-width: 760px; }
 .card-table th { padding: 0; }
 .th-sort { display: inline-flex; align-items: center; gap: 4px; border: 0; background: none; padding: 6px 8px 6px 0; font: inherit; font-size: 12px; font-weight: 600; color: var(--muted); cursor: pointer; }
@@ -2445,3 +2445,20 @@ body.side-slim .side-me { flex: none; }
   body.print-report .kicker { color: #27836B; }
   @page { margin: 16mm 14mm; }
 }
+
+/* Wert und Status nur lesen (Sales-Einblick, 72_sales_einblick.sql) */
+.deal-ro-props { display: grid; grid-template-columns: 150px minmax(0, 1fr); gap: 6px 12px; margin: 8px 0 12px; }
+.deal-ro-props > div { display: contents; }
+.deal-ro-props dt { color: var(--muted); font-weight: 500; }
+.deal-ro-props dd { margin: 0; }
+.deal-items-ro .deal-item { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; }
+.deal-items-ro .deal-item-sum { min-width: 0; }
+
+/* App-Version je Person auf der Team-Seite (seit App Version 87) */
+.app-versions { list-style: none; margin: 0; padding: 0; }
+.app-versions li { display: flex; align-items: center; gap: 10px; padding: 8px 0; border-top: 1px solid var(--border); flex-wrap: wrap; }
+.app-versions li:first-child { border-top: 0; }
+.app-versions .av-name { font-weight: 500; min-width: 140px; flex: 1 1 140px; }
+.app-versions .av-versions { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; }
+.app-versions .badge-ok { background: var(--green-light, #BFEADF); color: var(--navy, #0D1822); border-color: transparent; }
+.app-versions .badge-old { border-color: var(--text); font-weight: 600; }

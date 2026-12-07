@@ -82,7 +82,7 @@ export const state = {
   // Mitteilungen aufs Handy (js/push.js): Stand dieses Geräts und Liste der eigenen Geräte
   push: { loaded: false, permission: 'default', here: false, devices: [] },
   avatarUrls: {},
-  chat: { available: false, rooms: [], signedIn: null, online: [], messages: new Map(), active: null, threads: new Map(), thread: null, reactions: new Map(), urls: new Map() },
+  chat: { available: false, rooms: [], signedIn: null, online: [], versions: {}, messages: new Map(), active: null, threads: new Map(), thread: null, reactions: new Map(), urls: new Map() },
   loadedAt: 0,
   toasts: [],
   dialog: null,
@@ -99,6 +99,14 @@ export const isGuest = () => state.role === 'gast'
 export const isAdmin = () => state.role === 'admin'
 // Super-Admin (26_super_admin.sql): als Einziger fremde Kalender und die Liste fremder Postfächer
 export const isSuperAdmin = () => state.role === 'admin' && !!(state.me && state.me.super_admin)
+// Sales-Einblick (72_sales_einblick.sql): Zahlen aller in Sales und Meta-Werbekampagnen lesen,
+// ohne Admin zu sein. Admins haben es immer (wie hat_sales_einblick()).
+export function hasSalesInsight() {
+  if (isAdmin()) return true
+  if (state.role !== 'mitglied') return false
+  const me = (state.db.team_members || []).find((t) => norm(t.email) === norm(myEmail()))
+  return !!(me && me.active && me.sales_einblick)
+}
 
 export function emit() {
   listeners.forEach((fn) => fn())
@@ -2391,9 +2399,18 @@ export function salesPeople() {
   const me = state.db.team_members.find((t) => norm(t.email) === norm(myEmail()))
   if (!me || me.role === 'gast') return []
   const members = state.db.team_members.filter((t) => t.role !== 'gast')
-  if (me.role === 'admin') return members
+  if (me.role === 'admin' || (me.role === 'mitglied' && me.sales_einblick)) return members
   if (me.team_lead && me.sales_team) return members.filter((t) => t.sales_team === me.sales_team)
   return [me]
+}
+// Wert und Status dieses Besitzers ändern (wie can_see_sales() in 08_sales.sql): Admins alle, sonst die
+// eigenen und als Teamlead die des Teams. Sales-Einblick allein gibt nur Lesen.
+export function canEditSales(owner) {
+  const me = state.db.team_members.find((t) => norm(t.email) === norm(myEmail()))
+  if (!me || me.role === 'gast' || !me.active) return false
+  if (me.role === 'admin' || norm(owner) === norm(me.email)) return true
+  if (!me.team_lead || !me.sales_team) return false
+  return state.db.team_members.some((t) => norm(t.email) === norm(owner) && t.sales_team === me.sales_team)
 }
 // Besitzer eines Deals, den ich nicht sehen darf (ohne Werte)
 export async function cardDealOwner(cardId) {

@@ -34,7 +34,7 @@ const WITH_UPDATED_AT = new Set(['projects', 'organizations', 'persons', 'meetin
 const WITH_CREATED_AT = new Set(['team_members', 'projects', 'stages', 'organizations', 'persons', 'meetings', 'cards', 'card_shares', 'project_shares', 'notes', 'emails', 'products', 'deals', 'deal_items', 'aktivitaeten', 'unteraufgaben', 'meeting_deals', 'zeiten'])
 
 const DEFAULTS = {
-  team_members: { role: 'mitglied', active: true, sales_team: null, team_lead: false, super_admin: false },
+  team_members: { role: 'mitglied', active: true, sales_team: null, team_lead: false, super_admin: false, sales_einblick: false },
   projects: { color: '#37BA98', sort: 0, archived: false },
   stages: { sort: 0, probability: null, termin_ergebnis: null },
   organizations: { website: null, domain: null, address: null, industry: null, labels: [], external_id: null },
@@ -229,6 +229,26 @@ export function canSeeSales(db, me, owner) {
   if (self.role === 'admin' || o === self.email.toLowerCase()) return true
   if (!self.team_lead || !self.sales_team) return false
   return db.team_members.some((t) => t.email.toLowerCase() === o && t.sales_team === self.sales_team)
+}
+
+// Leads mit Trichter, ohne Deal (wie lead_trichter() in 72_sales_einblick.sql)
+export function leadFunnelRows(db) {
+  return (db.lead_quellen || []).map((q) => {
+    const acts = (db.aktivitaeten || []).filter((a) => a.card_id === q.card_id && a.art === 'termin')
+    const won = (db.deals || []).find((d) => d.card_id === q.card_id && d.status === 'gewonnen')
+    return {
+      card_id: null,
+      kampagne: q.kampagne,
+      kampagne_id: q.kampagne_id,
+      anzeige_id: q.anzeige_id || null,
+      eingang_at: q.eingang_at,
+      trichter: {
+        termin: acts.some((a) => a.ergebnis !== 'abgesagt'),
+        erschienen: acts.some((a) => a.ergebnis === 'erschienen'),
+        wonCents: won ? Number(won.value_cents) || 0 : null,
+      },
+    }
+  })
 }
 
 // Fehler wie aus der Datenbank, damit beide Wege gleich reagieren
