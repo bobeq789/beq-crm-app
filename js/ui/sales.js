@@ -314,7 +314,7 @@ export function SalesPage() {
   const [owner, setOwner] = useState('')
   const [projectId, setProjectId] = useState('')
   // „Umsatz“ oder „Termine“ (60_termin_kennzahlen.sql), je Gerät gemerkt
-  // „Kosten pro Lead“ (67_werbekosten.sql) nur für Admins
+  // „Meta-Werbekampagnen“ (67_werbekosten.sql, 68_meta_anzeigen.sql, bis 07.12.2026 „Kosten pro Lead“) nur für Admins
   const [savedTab, setTab] = useState(local.get('beqcrm-sales-tab', 'umsatz'))
   const tab = savedTab === 'kosten' && !isAdmin() ? 'umsatz' : savedTab
   const [label, setLabel] = useState('')
@@ -346,7 +346,7 @@ export function SalesPage() {
         options=${[
           { value: 'umsatz', label: 'Umsatz' },
           { value: 'termine', label: getLang() === 'en' ? 'Meetings and calls' : 'Termine und Anrufe' },
-          ...(isAdmin() ? [{ value: 'kosten', label: 'Kosten pro Lead' }] : []),
+          ...(isAdmin() ? [{ value: 'kosten', label: 'Meta-Werbekampagnen' }] : []),
         ]}
         value=${tab}
         onChange=${(v) => {

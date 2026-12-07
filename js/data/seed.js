@@ -1432,6 +1432,58 @@ export function demoAdCostRows(days, today = todayStr()) {
   return rows
 }
 
+// Meta-Werbekampagnen je Anzeige (68_meta_anzeigen.sql), erfunden: je Kampagne zwei Anzeigengruppen mit
+// je zwei Anzeigen. Ausgaben, Impressionen und Klicks teilen die Zeilen von demoAdCostRows() nach festen
+// Anteilen (Summe gleich der Kampagne), Leads laut Meta nach einem festen Muster: Anzeige 1 läuft gut,
+// Anzeige 2 im Schnitt, Anzeige 3 teuer, Anzeige 4 bringt keinen Lead.
+export const DEMO_AD_SETS = [
+  { key: 'g1', name: 'Entscheider Handel', ads: [{ key: 'a1', name: 'Video 15 s Standort', share: 0.3 }, { key: 'a2', name: 'Karussell Netzwerk', share: 0.3 }] },
+  { key: 'g2', name: 'Immobilien und Pflege', ads: [{ key: 'a3', name: 'Bild Team', share: 0.22 }, { key: 'a4', name: 'Bild Zitat', share: 0.18 }] },
+]
+const DEMO_LEAD_PATTERN = ['a1', 'a2', 'a1', 'a3', 'a1', 'a2', 'a1']
+export const demoAdId = (campaignId, key) => campaignId + '-' + key
+
+export function demoAdRows(campaignRows) {
+  const out = []
+  const byCampaign = new Map()
+  for (const r of campaignRows) {
+    if (!byCampaign.has(r.kampagne_id)) byCampaign.set(r.kampagne_id, 0)
+    const n = byCampaign.get(r.kampagne_id)
+    byCampaign.set(r.kampagne_id, n + 1)
+    const cents = Math.round(r.ausgaben * 100)
+    const ads = DEMO_AD_SETS.flatMap((g) => g.ads.map((a) => ({ g, a })))
+    let restCents = cents, restImp = r.impressionen, restClicks = r.klicks
+    ads.forEach(({ g, a }, k) => {
+      const last = k === ads.length - 1
+      const c = last ? restCents : Math.round(cents * a.share)
+      const imp = last ? restImp : Math.round(r.impressionen * a.share)
+      const cl = last ? restClicks : Math.round(r.klicks * a.share)
+      restCents -= c
+      restImp -= imp
+      restClicks -= cl
+      out.push({
+        datum: r.datum, anzeige_id: demoAdId(r.kampagne_id, a.key), anzeige: a.name,
+        anzeigengruppe_id: demoAdId(r.kampagne_id, g.key), anzeigengruppe: g.name,
+        kampagne_id: r.kampagne_id, kampagne: r.kampagne, ausgaben: c / 100, impressionen: imp, klicks: cl,
+        leads_meta: r.leads_meta && DEMO_LEAD_PATTERN[n % DEMO_LEAD_PATTERN.length] === a.key ? r.leads_meta : 0,
+        waehrung: r.waehrung, abgerufen_at: r.abgerufen_at,
+      })
+    })
+  }
+  return out
+}
+
+// Für ältere Demo-Stände mit Werbekosten, aber ohne Anzeigen: Anzeigen dazu, Leads mit Kampagnen-ID
+// bekommen ihre Anzeige (wie mit utm_content={{ad.id}} von der Landingpage)
+export function seedAnzeigen(db) {
+  db.werbekosten_anzeigen = demoAdRows(db.werbekosten || [])
+  let k = 0
+  for (const q of db.lead_quellen || []) {
+    if (!q.kampagne_id) continue
+    q.anzeige_id = demoAdId(q.kampagne_id, DEMO_LEAD_PATTERN[k++ % DEMO_LEAD_PATTERN.length])
+  }
+}
+
 export function seedWerbekosten(db) {
   db.werbekosten = demoAdCostRows(60)
   db.lead_quellen = db.lead_quellen || []

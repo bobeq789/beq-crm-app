@@ -1,7 +1,7 @@
 // Demo-Modus: Daten liegen nur in diesem Browser (localStorage). Gleiche Schnittstelle wie supabase.js.
 // Mit ?demo&gast sieht man die App so, wie ein Gast sie sieht.
 import { local, matches, uid, todayStr } from '../lib/util.js'
-import { buildSeed, seedPins, seedIntern, seedTemplates, seedTermine, seedAnrufe, seedKalender, seedCloudTalk, seedWerbekosten, demoAdCostRows, seedMeetingVisibility, seedTranscripts, DEMO_FIREFLIES, DEMO_DOCS, DEMO_ME, DEMO_GUEST, DEMO_TEAM } from './seed.js'
+import { buildSeed, seedPins, seedIntern, seedTemplates, seedTermine, seedAnrufe, seedKalender, seedCloudTalk, seedWerbekosten, demoAdCostRows, seedAnzeigen, demoAdRows, seedMeetingVisibility, seedTranscripts, DEMO_FIREFLIES, DEMO_DOCS, DEMO_ME, DEMO_GUEST, DEMO_TEAM } from './seed.js'
 import { firefliesId, parseFirefliesMail, formatSentences } from '../lib/fireflies.js'
 import {
   prepareInsert,
@@ -120,6 +120,12 @@ export function createDemoApi({ asGuest = false, asMember = null } = {}) {
   if (!db.werbekosten_demo) {
     seedWerbekosten(db)
     db.werbekosten_demo = true
+    local.set(KEY, db)
+  }
+  // Meta-Werbekampagnen je Anzeige (68_meta_anzeigen.sql) für ältere Demo-Stände
+  if (!db.anzeigen_demo) {
+    seedAnzeigen(db)
+    db.anzeigen_demo = true
     local.set(KEY, db)
   }
   // Mail-Vorlagen (59_mail_vorlagen.sql) gab es in älteren Demo-Ständen noch nicht
@@ -1067,6 +1073,7 @@ export function createDemoApi({ asGuest = false, asMember = null } = {}) {
       return clone({
         stand: { ...st, erster_tag: days[0] || null, letzter_tag: days[days.length - 1] || null },
         kosten: db.werbekosten || [],
+        anzeigen: db.werbekosten_anzeigen || [],
         quellen: (db.lead_quellen || []).filter((q) => db.cards.some((c) => c.id === q.card_id)),
       })
     },
@@ -1076,6 +1083,7 @@ export function createDemoApi({ asGuest = false, asMember = null } = {}) {
       const rows = demoAdCostRows(n)
       const von = rows.length ? rows[rows.length - 1].datum : todayStr()
       db.werbekosten = [...(db.werbekosten || []).filter((r) => r.datum < von), ...rows]
+      db.werbekosten_anzeigen = [...(db.werbekosten_anzeigen || []).filter((r) => r.datum < von), ...demoAdRows(rows)]
       db.meta_abruf = { zuletzt_at: new Date().toISOString(), ok: true, fehler: null, von, bis: todayStr(), zeilen: rows.length }
       save()
       return { ok: true, zeilen: rows.length, von, bis: todayStr() }

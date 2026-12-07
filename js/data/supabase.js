@@ -769,16 +769,18 @@ export async function createSupabaseApi(config) {
       if (!res.ok) throw functionError(res, body)
       return body
     },
-    // Kosten pro Lead (67_werbekosten.sql), nur Admins: Stand des letzten Abrufs, Werbekosten je
-    // Kampagne und Tag, Kampagne je Lead. Vor 67 oder ohne Recht: null.
+    // Meta-Werbekampagnen (67_werbekosten.sql, 68_meta_anzeigen.sql), nur Admins: Stand des letzten
+    // Abrufs, Werbekosten je Kampagne und Tag, je Anzeige und Tag, Kampagne und Anzeige je Lead.
+    // Vor 67 oder ohne Recht: null. Vor 68: keine Anzeigen.
     async adCosts() {
       const stand = await client.rpc('werbekosten_stand')
       if (stand.error) return null
-      const [kosten, quellen] = await Promise.all([
+      const [kosten, anzeigen, quellen] = await Promise.all([
         fetchAll('werbekosten').catch(() => []),
+        fetchAll('werbekosten_anzeigen').catch(() => []),
         fetchAll('lead_quellen').catch(() => []),
       ])
-      return { stand: stand.data || {}, kosten, quellen }
+      return { stand: stand.data || {}, kosten, anzeigen, quellen }
     },
     // Dienst „meta-kosten“ sofort starten (nur Admins), tage: wie weit zurück (höchstens 90)
     async fetchAdCosts(tage) {

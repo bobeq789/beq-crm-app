@@ -1,7 +1,9 @@
-// Kosten pro Lead (Wunsch und Entscheidungen vom 06.12.2026, 67_werbekosten.sql, Dienst „meta-kosten“):
-// Ausgaben je Kampagne bei Meta, Leads von der Landingpage, daraus Kosten pro Lead, pro gelegtem
-// Termin, pro erschienenem Termin und pro gewonnenem Deal. Steht auf der Seite Sales unter
-// „Kosten pro Lead“, nur für Admins (die Datenbank gibt anderen nichts heraus).
+// Meta-Werbekampagnen (Wunsch und Entscheidungen vom 06.12.2026, 67_werbekosten.sql, Dienst „meta-kosten“,
+// Reiter bis 07.12.2026 „Kosten pro Lead“): Ausgaben je Kampagne bei Meta, Leads von der Landingpage,
+// daraus Kosten pro Lead, pro gelegtem Termin, pro erschienenem Termin und pro gewonnenem Deal.
+// Darunter je Anzeigengruppe und Anzeige (68_meta_anzeigen.sql, Wunsch vom 07.12.2026) mit Bewertung
+// (computeAds(), rateAd()). Steht auf der Seite Sales unter „Meta-Werbekampagnen“, nur für Admins
+// (die Datenbank gibt anderen nichts heraus).
 //
 // Zuordnung Lead zu Kampagne: zuerst über die Kampagnen-ID von Meta (wenn die Landingpage sie
 // mitschickt), sonst über den Namen der Kampagne (ohne Groß und Klein, Leerzeichen angeglichen).
@@ -87,6 +89,109 @@ export function funnelFromDb(db) {
   return (cardId) => ({ ...(acts.get(cardId) || { termin: false, erschienen: false }), wonCents: won.has(cardId) ? won.get(cardId) : null })
 }
 
+// ---- Je Anzeige (68_meta_anzeigen.sql) ----
+// Bewertung einer Anzeige oder Anzeigengruppe im Vergleich zum Schnitt ihrer Kampagne (Kosten pro Lead):
+// 'gut' höchstens 75 Prozent des Schnitts, 'teuer' ab 150 Prozent, 'mittel' dazwischen,
+// 'ohne' kein Lead, obwohl schon mindestens so viel ausgegeben wie ein Lead im Schnitt kostet,
+// 'wenig' kein Lead bei weniger Ausgaben (noch zu früh), 'keine' Kampagne ohne Leads (kein Maßstab).
+export const RATE_GOOD = 0.75
+export const RATE_BAD = 1.5
+export function rateAd(spend, leads, avg) {
+  if (!(avg > 0)) return 'keine'
+  if (leads > 0) {
+    const cpl = spend / leads
+    if (cpl <= avg * RATE_GOOD) return 'gut'
+    if (cpl >= avg * RATE_BAD) return 'teuer'
+    return 'mittel'
+  }
+  return spend >= avg ? 'ohne' : 'wenig'
+}
+
+const emptyAd = () => ({ spend: 0, impressions: 0, clicks: 0, leadsMeta: 0, leadsCrm: 0, termine: 0, erschienen: 0, won: 0 })
+const addTo = (a, b) => {
+  for (const k of Object.keys(emptyAd())) a[k] += b[k]
+}
+
+// ads: Zeilen aus werbekosten_anzeigen, sources: lead_quellen, from/to: JJJJ-MM-TT eingeschlossen.
+// Leads im CRM je Anzeige nur über lead_quellen.anzeige_id (schickt die Landingpage erst, wenn
+// utm_content={{ad.id}} am Link der Anzeige hängt), dann crm: true und die Spalten aus dem CRM.
+// Bewertet wird immer nach Leads laut Meta: die gibt es für jede Anzeige vollständig, Leads im CRM nur
+// für die, deren Lead die Anzeigen-ID mitbrachte (sonst wäre der Schnitt im Übergang verzerrt).
+export function computeAds({ ads, sources, from, to, funnelOf }) {
+  // Namen über alle Tage (neuester gilt), damit Leads auch ohne Ausgaben im Zeitraum ihre Anzeige finden
+  const info = new Map()
+  for (const a of ads) {
+    const k = info.get(a.anzeige_id)
+    if (!k || a.datum > k.datum) info.set(a.anzeige_id, a)
+  }
+  const camps = new Map()
+  const adRow = (id) => {
+    const a = info.get(id)
+    const ck = a.kampagne_id
+    if (!camps.has(ck)) camps.set(ck, { id: ck, name: a.kampagne || ck, ...emptyAd(), sets: new Map() })
+    const c = camps.get(ck)
+    const gk = a.anzeigengruppe_id || '\u0000' + ck
+    if (!c.sets.has(gk)) c.sets.set(gk, { id: gk, name: a.anzeigengruppe || '', ...emptyAd(), ads: new Map() })
+    const g = c.sets.get(gk)
+    if (!g.ads.has(id)) g.ads.set(id, { id, name: a.anzeige || id, ...emptyAd() })
+    return g.ads.get(id)
+  }
+  for (const a of ads) {
+    if (a.datum < from || a.datum > to) continue
+    const r = adRow(a.anzeige_id)
+    r.spend += Number(a.ausgaben) || 0
+    r.impressions += Number(a.impressionen) || 0
+    r.clicks += Number(a.klicks) || 0
+    r.leadsMeta += Number(a.leads_meta) || 0
+  }
+  let crm = false
+  let unknownAd = 0
+  for (const q of sources) {
+    if (!q.anzeige_id) continue
+    const day = ymd(new Date(q.eingang_at))
+    if (day < from || day > to) continue
+    crm = true
+    if (!info.has(q.anzeige_id)) {
+      unknownAd++
+      continue
+    }
+    const r = adRow(q.anzeige_id)
+    r.leadsCrm++
+    const f = funnelOf(q.card_id) || {}
+    if (f.termin) r.termine++
+    if (f.erschienen) r.erschienen++
+    if (f.wonCents != null) r.won++
+  }
+  const leadsOf = (x) => x.leadsMeta
+  const bySpend = (a, b) => b.spend - a.spend || leadsOf(b) - leadsOf(a) || a.name.localeCompare(b.name)
+  const list = []
+  for (const c of camps.values()) {
+    const sets = [...c.sets.values()]
+    for (const g of sets) {
+      g.ads = [...g.ads.values()].sort(bySpend)
+      for (const a of g.ads) addTo(g, a)
+    }
+    for (const g of sets) addTo(c, g)
+    const avg = per(c.spend, leadsOf(c))
+    for (const g of sets) {
+      g.rating = rateAd(g.spend, leadsOf(g), avg)
+      for (const a of g.ads) a.rating = rateAd(a.spend, leadsOf(a), avg)
+    }
+    c.sets = sets.sort(bySpend)
+    c.avg = avg
+    list.push(c)
+  }
+  list.sort(bySpend)
+  // Beste und schwächste Anzeige über alle Kampagnen (für den Satz über der Tabelle)
+  const all = list.flatMap((c) => c.sets.flatMap((g) => g.ads.map((a) => ({ ...a, campaign: c.name, ratio: c.avg ? per(a.spend, leadsOf(a)) / c.avg : null }))))
+  const good = all.filter((a) => a.rating === 'gut').sort((a, b) => a.ratio - b.ratio)[0] || null
+  const weak =
+    all.filter((a) => a.rating === 'ohne').sort((a, b) => b.spend - a.spend)[0] ||
+    all.filter((a) => a.rating === 'teuer').sort((a, b) => b.ratio - a.ratio)[0] ||
+    null
+  return { campaigns: list, crm, unknownAd, best: good, worst: weak, leadsOf }
+}
+
 const money = (v, currency) =>
   v == null
     ? t('[keine]')
@@ -100,6 +205,132 @@ function Stat({ label, value, sub, main }) {
   </div>`
 }
 
+const RATING = {
+  gut: { cls: 'adr-good', text: 'läuft gut', tip: 'Kosten pro Lead höchstens drei Viertel des Schnitts der Kampagne' },
+  mittel: { cls: 'adr-mid', text: 'im Schnitt', tip: 'Kosten pro Lead nahe am Schnitt der Kampagne' },
+  teuer: { cls: 'adr-weak', text: 'teuer', tip: 'Kosten pro Lead mindestens anderthalbmal so hoch wie im Schnitt der Kampagne' },
+  ohne: { cls: 'adr-weak', text: 'kein Lead', tip: 'Schon mehr ausgegeben, als ein Lead im Schnitt der Kampagne kostet, aber noch kein Lead' },
+  wenig: { cls: 'adr-mid', text: 'zu früh', tip: 'Noch kein Lead, aber auch erst wenig ausgegeben' },
+  keine: { cls: 'adr-mid', text: '', tip: '' },
+}
+function Rating({ value }) {
+  const r = RATING[value] || RATING.keine
+  if (!r.text) return null
+  return html`<span class=${'badge adr ' + r.cls} title=${t(r.tip)}>${t(r.text)}</span>`
+}
+
+const pct = (a, b) => (b > 0 ? (a / b).toLocaleString(locale(), { style: 'percent', minimumFractionDigits: 1, maximumFractionDigits: 1 }) : t('[keine]'))
+
+// Tabelle je Anzeigengruppe und Anzeige, Kampagnen zum Aufklappen (die mit den meisten Ausgaben offen)
+export function AdBreakdown({ ads, sources, from, to, currency }) {
+  const [open, setOpen] = useState(() => new Set())
+  const [closed, setClosed] = useState(() => new Set())
+  const r = computeAds({ ads, sources, from, to, funnelOf: funnelFromDb(state.db) })
+  if (!ads.length) return null
+  const cur = currency
+  const L = r.leadsOf
+  const isOpen = (c, i) => open.has(c.id) || (i === 0 && !closed.has(c.id))
+  const toggle = (c, i) => {
+    const o = new Set(open), cl = new Set(closed)
+    if (isOpen(c, i)) {
+      o.delete(c.id)
+      cl.add(c.id)
+    } else {
+      o.add(c.id)
+      cl.delete(c.id)
+    }
+    setOpen(o)
+    setClosed(cl)
+  }
+  const cells = (x) => html`
+    <td class="num">${money(x.spend, cur)}</td>
+    <td class="num">${x.impressions.toLocaleString(locale())}</td>
+    <td class="num">${x.clicks.toLocaleString(locale())}</td>
+    <td class="num">${pct(x.clicks, x.impressions)}</td>
+    <td class="num">${money(per(x.spend, x.clicks), cur)}</td>
+    <td class="num">${x.leadsMeta}</td>
+    <td class="num">${money(per(x.spend, L(x)), cur)}</td>
+    ${r.crm && html`<td class="num">${x.leadsCrm}</td><td class="num">${x.termine}</td><td class="num">${x.won}</td>`}`
+  const name = (x, fallback) => x.name || t(fallback)
+  const sayAd = (a) => html`<strong>${a.name}</strong>`
+  return html`<${Tile} title=${t('Je Anzeige')} cls="adcost-ads">
+    ${(r.best || r.worst) &&
+    html`<ul class="adr-summary">
+      ${r.best &&
+      html`<li><${Rating} value="gut" /><span>${sayAd(r.best)}: ${t('{betrag} pro Lead in „{kampagne}“, Schnitt {schnitt}', {
+        betrag: money(per(r.best.spend, L(r.best)), cur),
+        kampagne: r.best.campaign,
+        schnitt: money(r.campaigns.find((c) => c.name === r.best.campaign).avg, cur),
+      })}</span></li>`}
+      ${r.worst &&
+      html`<li><${Rating} value=${r.worst.rating} /><span>${sayAd(r.worst)}: ${r.worst.rating === 'ohne'
+        ? t('{betrag} ausgegeben ohne Lead in „{kampagne}“', { betrag: money(r.worst.spend, cur), kampagne: r.worst.campaign })
+        : t('{betrag} pro Lead in „{kampagne}“, Schnitt {schnitt}', {
+            betrag: money(per(r.worst.spend, L(r.worst)), cur),
+            kampagne: r.worst.campaign,
+            schnitt: money(r.campaigns.find((c) => c.name === r.worst.campaign).avg, cur),
+          })}</span></li>`}
+    </ul>`}
+    ${r.campaigns.length === 0
+      ? html`<${Empty}>${t('Im Zeitraum keine Ausgaben für Anzeigen.')}<//>`
+      : html`<div class="table-scroll">
+          <table class="sales-table adcost-table adcost-ads-table">
+            <thead>
+              <tr>
+                <th>${t('Kampagne, Anzeigengruppe, Anzeige')}</th>
+                <th class="num">${t('Ausgaben')}</th>
+                <th class="num">${t('Impressionen')}</th>
+                <th class="num">${t('Klicks')}</th>
+                <th class="num">${t('Klickrate')}</th>
+                <th class="num">${t('pro Klick')}</th>
+                <th class="num">${t('Leads laut Meta')}</th>
+                <th class="num">${t('pro Lead')}</th>
+                ${r.crm && html`<th class="num">${t('Leads im CRM')}</th><th class="num">${t('Termine gelegt')}</th><th class="num">${t('Gewonnen')}</th>`}
+                <th>${t('Bewertung')}</th>
+              </tr>
+            </thead>
+            <tbody>
+              ${r.campaigns.map((c, i) => {
+                const on = isOpen(c, i)
+                return [
+                  html`<tr key=${'c' + c.id} class="adr-campaign">
+                    <td>
+                      <button type="button" class="adr-toggle" aria-expanded=${on} onClick=${() => toggle(c, i)}>
+                        <span class="adr-caret" aria-hidden="true">${on ? '▾' : '▸'}</span>${c.name}
+                      </button>
+                    </td>
+                    ${cells(c)}
+                    <td class="muted small">${t('{n} Anzeigen', { n: c.sets.reduce((n, g) => n + g.ads.length, 0) })}</td>
+                  </tr>`,
+                  ...(on
+                    ? c.sets.flatMap((g) => [
+                        html`<tr key=${'g' + g.id} class="adr-set">
+                          <td>${name(g, '[ohne Anzeigengruppe]')}</td>
+                          ${cells(g)}
+                          <td><${Rating} value=${g.rating} /></td>
+                        </tr>`,
+                        ...g.ads.map(
+                          (a) => html`<tr key=${'a' + a.id} class="adr-ad">
+                            <td>${a.name}</td>
+                            ${cells(a)}
+                            <td><${Rating} value=${a.rating} /></td>
+                          </tr>`,
+                        ),
+                      ])
+                    : []),
+                ]
+              })}
+            </tbody>
+          </table>
+        </div>`}
+    <p class="muted small">
+      ${t('Bewertet nach Kosten pro Lead laut Meta im Vergleich zum Schnitt der Kampagne. „Läuft gut“ heißt höchstens drei Viertel davon, „teuer“ mindestens das Anderthalbfache, „kein Lead“ heißt mehr ausgegeben als ein Lead im Schnitt kostet.')}
+      ${!r.crm && ' ' + t('Leads, Termine und Abschlüsse aus dem CRM je Anzeige erscheinen, sobald die Landingpage die Anzeigen-ID mitschickt (Anleitung, Abschnitt 14).')}
+      ${r.unknownAd > 0 && ' ' + t('{n} Leads mit einer Anzeige, die es bei Meta nicht gibt.', { n: r.unknownAd })}
+    </p>
+  <//>`
+}
+
 export function LeadCosts({ from, to }) {
   const [data, setData] = useState(undefined)
   const [busy, setBusy] = useState(false)
@@ -111,9 +342,9 @@ export function LeadCosts({ from, to }) {
   useEffect(() => {
     if (isAdmin()) load()
   }, [])
-  if (!isAdmin()) return html`<${Empty}>${t('Kosten pro Lead sehen nur Admins.')}<//>`
+  if (!isAdmin()) return html`<${Empty}>${t('Meta-Werbekampagnen sehen nur Admins.')}<//>`
   if (data === undefined) return html`<p class="muted">${t('Wird geladen …')}</p>`
-  if (data === null) return html`<${Empty}>${t('Kosten pro Lead lassen sich gerade nicht laden. Bitte gleich noch einmal versuchen.')}<//>`
+  if (data === null) return html`<${Empty}>${t('Meta-Werbekampagnen lassen sich gerade nicht laden. Bitte gleich noch einmal versuchen.')}<//>`
 
   const refresh = async () => {
     setBusy(true)
@@ -218,5 +449,7 @@ export function LeadCosts({ from, to }) {
             : t('{n} Leads haben eine Kampagne, die es bei Meta nicht gibt. Sicherer ist es, wenn die Landingpage die Kampagnen-ID mitschickt (Anleitung, Abschnitt 14).', { n: r.unmatched }))}
       </p>
     <//>
+
+    <${AdBreakdown} ads=${data.anzeigen || []} sources=${data.quellen || []} from=${from} to=${to} currency=${cur} />
   `
 }

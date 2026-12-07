@@ -2034,6 +2034,22 @@ img.avatar-img { display: inline-block; object-fit: cover; padding: 0; backgroun
 .adcost-table { min-width: 860px; }
 .adcost-table .adcost-unmatched td { color: var(--muted); }
 .adcost-table .adcost-sum td { font-weight: 600; border-top: 2px solid var(--border); }
+.adcost-ads { margin-top: 14px; }
+.adcost-ads-table { min-width: 980px; }
+.adcost-ads-table td:first-child { max-width: 320px; }
+.adcost-ads-table .adr-campaign td { font-weight: 600; border-top: 2px solid var(--border); }
+.adcost-ads-table .adr-set td { font-weight: 500; }
+.adcost-ads-table .adr-set td:first-child { padding-left: 26px; }
+.adcost-ads-table .adr-ad td:first-child { padding-left: 44px; }
+.adr-toggle { all: unset; cursor: pointer; display: inline-flex; gap: 6px; align-items: baseline; font-weight: 600; }
+.adr-toggle:focus-visible { outline: 2px solid var(--green); outline-offset: 2px; border-radius: 4px; }
+.adr-caret { width: 12px; color: var(--muted); }
+.badge.adr { white-space: nowrap; }
+.badge.adr-good { background: var(--today-bg); color: var(--today-text); font-weight: 600; }
+.badge.adr-mid { background: transparent; box-shadow: inset 0 0 0 1px var(--border); color: var(--muted); }
+.badge.adr-weak { background: transparent; box-shadow: inset 0 0 0 1.5px var(--text); color: var(--text); font-weight: 600; }
+.adr-summary { list-style: none; margin: 0 0 12px; padding: 0; display: grid; gap: 6px; font-size: 14px; }
+.adr-summary li { display: flex; gap: 8px; align-items: baseline; flex-wrap: wrap; }
 
 /* ------------------------------------------------------------
    Neues Design (06.12.2026), Stufe 1: Seitenleiste am Rechner (ui/sidebar.js)
