@@ -405,6 +405,9 @@ select { appearance: auto; }
 }
 .chip-btn:hover { border-color: var(--faint); }
 .chip-btn.active { background: var(--chip-active-bg); border-color: var(--green); }
+/* Ergebnis eines Termins oder Anrufs: Marke zum Anklicken, öffnet „Ändern in:“ */
+.badge-btn { display: inline-flex; align-items: center; gap: 4px; font-family: inherit; cursor: pointer; }
+.badge-btn:hover, .badge-btn[aria-expanded='true'] { border-color: var(--green-dark); }
 .prio-picker { display: flex; gap: 6px; flex-wrap: wrap; }
 .chip {
   display: inline-flex; align-items: center; gap: 6px; padding: 4px 6px 4px 12px; min-height: 36px;

@@ -143,15 +143,22 @@ function ActivityContext({ a, here }) {
 // Ergebnis eines Termins setzen (60_termin_kennzahlen.sql). Mit Ergebnis ist er erledigt, die
 // Datenbank schiebt den Deal in die passende Spalte, wenn die Pipeline eine hat.
 // Bei Anrufen (61_anruf_ergebnis.sql) dasselbe mit erreicht, nicht erreicht, Mailbox, ohne Spalte.
-export function TerminResultButtons({ a, compact = false }) {
+// Ergebnis setzen oder ändern (verklickt: einfach ein anderes wählen, Wunsch vom 07.12.2026).
+// Mit gesetztem Ergebnis ist das aktuelle markiert, onDone schließt die Auswahl wieder.
+export function TerminResultButtons({ a, compact = false, onDone }) {
   if (isGuest()) return null
   const list = resultsFor(a.art)
   if (!list.length) return null
+  const pick = async (value) => {
+    if (value !== a.ergebnis) await setActivityResult(a, value)
+    if (onDone) onDone()
+  }
   return html`<div class="act-results" role="group" aria-label=${a.art === 'anruf' ? t('Ergebnis des Anrufs') : t('Ergebnis des Termins')}>
-    ${!compact && html`<span class="muted small">${t('Ergebnis:')}</span>`}
+    ${!compact && html`<span class="muted small">${a.ergebnis ? t('Ändern in:') : t('Ergebnis:')}</span>`}
     ${list.map(
-      (r) => html`<button type="button" class="chip-btn small" key=${r.value} onClick=${() => setActivityResult(a, r.value)}>${r.label}</button>`
+      (r) => html`<button type="button" class=${'chip-btn small' + (r.value === a.ergebnis ? ' active' : '')} aria-pressed=${r.value === a.ergebnis ? 'true' : 'false'} key=${r.value} onClick=${() => pick(r.value)}>${r.label}</button>`
     )}
+    ${onDone && html`<button type="button" class="link-btn small" onClick=${onDone}>${t('Abbrechen')}</button>`}
   </div>`
 }
 
@@ -191,17 +198,31 @@ function DoneItem({ a, here }) {
   const result = activityResult(a)
   // Termin oder Anruf ohne Ergebnis nur abgehakt: Ergebnis nachtragen
   const askResult = (a.art === 'termin' || a.art === 'anruf') && !a.ergebnis
-  return html`<li class=${'act-item act-done' + (askResult ? ' act-termin' : '')}>
+  const [changing, setChanging] = useState(false)
+  const canChange = !!result && !isGuest()
+  return html`<li class=${'act-item act-done' + (askResult || changing ? ' act-termin' : '')}>
     <span class="check checked" aria-hidden="true"><${Icon} name="check" size=${16} /></span>
     <div class="act-body">
       <span class="act-main"><${Icon} name=${kind.icon} size=${16} /><span class="act-title">${activityText(a)}</span></span>
       <${ActivityContext} a=${a} here=${here} />
       <${CallDetails} a=${a} />
     </div>
-    ${result && html`<span class=${'badge termin-' + result.tone} title=${a.ergebnis_von ? t('Gesetzt von {name}', { name: memberName(a.ergebnis_von) }) : t('Automatisch aus dem Kalender')}>${result.label}</span>`}
+    ${result &&
+    (canChange
+      ? html`<button
+          type="button"
+          class=${'badge badge-btn termin-' + result.tone}
+          aria-expanded=${changing ? 'true' : 'false'}
+          title=${(a.ergebnis_von ? t('Gesetzt von {name}', { name: memberName(a.ergebnis_von) }) : t('Automatisch aus dem Kalender')) + '. ' + t('Klicken, um das Ergebnis zu ändern.')}
+          onClick=${() => setChanging(!changing)}
+        >
+          ${result.label} <${Icon} name="edit" size=${12} />
+        </button>`
+      : html`<span class=${'badge termin-' + result.tone}>${result.label}</span>`)}
     <span class="muted small">${fmtDate(a.art === 'termin' ? a.faellig : String(a.erledigt_at).slice(0, 10))}</span>
     <button type="button" class="link-btn small" onClick=${() => reopenActivity(a)}>${t('Wieder öffnen')}</button>
     ${askResult && html`<${TerminResultButtons} a=${a} />`}
+    ${changing && html`<${TerminResultButtons} a=${a} onDone=${() => setChanging(false)} />`}
   </li>`
 }
 

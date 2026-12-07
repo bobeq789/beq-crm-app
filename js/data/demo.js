@@ -777,6 +777,11 @@ export function createDemoApi({ asGuest = false, asMember = null } = {}) {
       const e = String(email).toLowerCase()
       return clone(db.card_events.filter((x) => String(x.actor || '').toLowerCase() === e && x.at >= startIso && x.at < endIso))
     },
+    // Tätigkeitsbericht: Meetings im Zeitraum, nur sichtbare (wie die Regeln aus 49)
+    async reportMeetings(startIso, endIso) {
+      if (asGuest || !isAdmin()) return []
+      return clone(db.meetings.filter((m) => canSeeMeeting(m, me) && m.held_at >= startIso && m.held_at < endIso))
+    },
     // Karte als gesehen merken
     // Angeheftete Deals: nur die eigenen, Gäste nie, höchstens 50 (wie 47_angeheftet.sql)
     async pins() {

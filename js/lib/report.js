@@ -8,7 +8,11 @@
 // - aktivitaeten: geplant (created_by), erledigt (erledigt_von), mit Ergebnis und CloudTalk-Angaben
 // - notes mit author = Person, nur an Deals, Kontakten und Firmen (nie an Meetings, die können privat sein)
 // - deals mit owner = Person und closed_at im Zeitraum: gewonnen oder verloren
-// Nie: Mails (auch nicht als Anzahl, harte Regel), Meetings, Termine aus Kalendern, Chat.
+// - meetings, die die Person angelegt hat oder in denen sie Teilnehmerin aus dem Team ist, mit
+//   den ersten 3 bis 4 Sätzen der Zusammenfassung (Wunsch vom 07.12.2026). Private Meetings kommen
+//   nur, wenn die Person, die den Bericht erstellt, sie ohnehin sieht (Zugriffsregeln, 49).
+// Nie: Mails (auch nicht als Anzahl, harte Regel), Notizen an Meetings, Transkripte, Termine aus
+// Kalendern, Chat.
 
 export const DEAL_KINDS = ['angelegt', 'spalte', 'projekt', 'zustaendig', 'mitzustaendig_dazu', 'mitzustaendig_weg', 'dringlichkeit', 'faelligkeit', 'titel', 'archiv', 'datei']
 // Geplant und erledigt in derselben Minute heißt: gleich als erledigt eingetragen (zum Beispiel ein Anruf)
@@ -31,9 +35,51 @@ export function periodBounds(from, to) {
 }
 const inside = (t, b) => Number.isFinite(t) && t >= b.start && t < b.end
 
-// data: { events, activities, notes, deals } (Zeilen aus der Datenbank)
+// Kurzfassung einer Zusammenfassung: Aufzählungszeichen weg, Zeilen zu Sätzen, die ersten
+// höchstens 4 Sätze, insgesamt höchstens maxLen Zeichen (dann am Wortende mit „…“)
+export function shortSummary(text, sentences = 4, maxLen = 520) {
+  const lines = String(text || '')
+    .split(/\r?\n/)
+    .map((l) => l.replace(/^\s*(?:[-*•·]|\d+[.)])\s+/, '').replace(/^#+\s*/, '').trim())
+    .filter(Boolean)
+  // Überschriften ohne Satzzeichen am Ende (zum Beispiel „Zusammenfassung“) zählen nicht
+  const body = lines
+    .filter((l, i) => !(lines.length > 1 && l.length < 40 && !/[.!?:]$/.test(l) && i === 0))
+    .map((l) => (/[.!?…:]$/.test(l) ? l : l + '.'))
+    .join(' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+  if (!body) return ''
+  let out = firstSentences(body, sentences)
+  if (out.length > maxLen) {
+    const cut = out.slice(0, maxLen)
+    out = cut.slice(0, Math.max(cut.lastIndexOf(' '), maxLen - 40)).replace(/[\s,;:.]+$/, '') + ' …'
+  }
+  return out
+}
+
+// Satzenden: . ! ? … gefolgt von Leerzeichen und Großbuchstaben oder Ziffer. Nicht nach einer
+// Zahl (3. März, 1. Quartal) und nicht nach üblichen Abkürzungen.
+const ABBR = /(?:^|\s)(?:z\.\s?B|bzw|ca|Nr|usw|evtl|ggf|inkl|zzgl|vgl|u\.\s?a|d\.\s?h|e\.\s?g|i\.\s?e|etc|Dr|Hr|Fr|Mio|Mrd|Tsd)\.$/i
+function firstSentences(text, n) {
+  let count = 0
+  const re = /[.!?…]+(?=\s+\S)/g
+  let m
+  while ((m = re.exec(text))) {
+    const end = m.index + m[0].length
+    const before = text.slice(0, end)
+    if (m[0] === '.' && (/\d\.$/.test(before) || ABBR.test(before))) continue
+    if (++count === n) return before.trim()
+  }
+  return text.trim()
+}
+
+// Meetings der Person: angelegt oder Teilnehmerin aus dem Team
+export const meetingOfPerson = (m, me) => low(m.created_by) === me || (m.teilnehmer_team || []).some((x) => low(x) === me)
+
+// data: { events, activities, notes, deals, meetings } (Zeilen aus der Datenbank)
 // Rückgabe: { stats, items (neueste zuerst), days: [{ day, items }] }
-export function buildReport({ email, from, to, events = [], activities = [], notes = [], deals = [] }) {
+export function buildReport({ email, from, to, events = [], activities = [], notes = [], deals = [], meetings = [] }) {
   const me = low(email)
   const b = periodBounds(from, to)
   const items = []
@@ -66,6 +112,21 @@ export function buildReport({ email, from, to, events = [], activities = [], not
     const at = new Date(String(d.closed_at).slice(0, 10) + 'T12:00:00').toISOString()
     if (!inside(ms(at), b)) continue
     items.push({ id: 'd:' + d.id, at, group: 'deal', kind: d.status, value_cents: Number(d.value_cents) || 0, card_id: d.card_id })
+  }
+
+  for (const m of meetings) {
+    if (!meetingOfPerson(m, me) || !inside(ms(m.held_at), b)) continue
+    items.push({
+      id: 'm:' + m.id,
+      at: m.held_at,
+      group: 'meeting',
+      kind: low(m.created_by) === me ? 'angelegt' : 'teilgenommen',
+      titel: m.title || '',
+      dauer: Number(m.duration_min) || 0,
+      privat: !!m.privat,
+      summary: shortSummary(m.summary),
+      meeting_id: m.id,
+    })
   }
 
   items.sort((x, y) => String(y.at).localeCompare(String(x.at)))
@@ -105,5 +166,7 @@ export function reportStats(items, me) {
     cloudtalk: ct.length,
     talkSeconds: ct.reduce((s, i) => s + (Number(i.anruf.gespraech_s) || 0), 0),
     notes: of('notiz').length,
+    meetings: of('meeting').length,
+    meetingMinutes: of('meeting').reduce((sum, i) => sum + i.dauer, 0),
   }
 }

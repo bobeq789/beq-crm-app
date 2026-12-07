@@ -592,6 +592,19 @@ export async function createSupabaseApi(config) {
       }
       return rows
     },
+    // Tätigkeitsbericht: Meetings im Zeitraum mit Zusammenfassung (ohne Transkript). Die
+    // Zugriffsregeln von meetings gelten (private nur für Ersteller und Teilnehmer, 49).
+    async reportMeetings(startIso, endIso) {
+      return check(
+        await client
+          .from('meetings')
+          .select('id,title,held_at,duration_min,summary,created_by,teilnehmer_team,privat,source')
+          .gte('held_at', startIso)
+          .lt('held_at', endIso)
+          .order('held_at', { ascending: false })
+          .limit(1000)
+      )
+    },
     // Karte als gesehen merken (über card_id und email)
     async markSeen(cardId, email) {
       check(await client.from('card_seen').upsert({ card_id: cardId, email: email.toLowerCase(), seen_at: new Date().toISOString() }, { onConflict: 'card_id,email' }))

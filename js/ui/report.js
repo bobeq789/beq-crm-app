@@ -2,13 +2,15 @@
 // „Team“ im Reiter „Tätigkeitsbericht“. Person (alle aus dem Team) und Zeitraum wählen, oben die
 // Zahlen, darunter jede Tätigkeit nach Tagen. „Als PDF“ druckt nur den Bericht (Druckdialog des
 // Browsers, dort „Als PDF sichern“), ohne Zusatzsoftware, auch am Handy.
-// Inhalt: Deals, Aktivitäten, Notizen (mit Text) und Anrufe. Nie Mails (auch nicht als Anzahl, harte
-// Regel), nie Meetings und Termine aus Kalendern, nie Chat. Rechnung in lib/report.js.
+// Inhalt: Deals, Aktivitäten, Notizen (mit Text), Anrufe und Meetings mit den ersten 3 bis 4 Sätzen
+// der Zusammenfassung (seit 07.12.2026, private nur, wenn ich sie ohnehin sehe). Nie Mails (auch
+// nicht als Anzahl, harte Regel), nie Transkripte, Termine aus Kalendern oder Chat. Rechnung in
+// lib/report.js.
 import { html, render, useState, useEffect } from '../lib/preact.js'
 import { Icon } from '../lib/icons.js'
 import { fmtDate, fmtEuro, fmtTime, todayStr, addDays, norm, local } from '../lib/util.js'
 import { buildReport, periodBounds } from '../lib/report.js'
-import { state, isAdmin, myEmail, memberName, getCard, getPerson, getOrg, activityKind, resultsFor, fetchReportEvents } from '../store.js'
+import { state, isAdmin, myEmail, memberName, getCard, getPerson, getOrg, activityKind, resultsFor, fetchReportEvents, fetchReportMeetings } from '../store.js'
 import { openCard, navigate } from '../router.js'
 import { Tile, Empty, Field, Segmented, Avatar } from './common.js'
 import { fmtSeconds } from './calls.js'
@@ -95,6 +97,11 @@ export function itemText(i, me) {
     const text = String(i.text || '').trim()
     return { what: t('Notiz geschrieben'), detail: text.length > NOTE_MAX ? text.slice(0, NOTE_MAX).trimEnd() + ' …' : text, note: true }
   }
+  if (i.group === 'meeting') {
+    const what = i.kind === 'angelegt' ? t('Meeting {q}', { q: quote(i.titel) }) : t('Am Meeting {q} teilgenommen', { q: quote(i.titel) })
+    const meta = [i.dauer ? t('{n} Minuten', { n: i.dauer }) : '', i.privat ? t('privat') : ''].filter(Boolean).join(' · ')
+    return { what, meta, detail: i.summary || t('Keine Zusammenfassung vorhanden.'), note: true }
+  }
   // Aktivitäten und Anrufe
   const kind = activityKind(i.art).label
   const title = i.titel && i.titel !== kind ? i.titel : ''
@@ -111,6 +118,7 @@ export function itemText(i, me) {
 
 // Wofür: Deal, sonst Kontakt, sonst Firma
 function target(i) {
+  if (i.group === 'meeting') return { type: 'meeting', id: i.meeting_id, label: t('Meeting öffnen') }
   const card = i.card_id ? getCard(i.card_id) : null
   if (card) return { type: 'card', id: card.id, label: card.title }
   if (i.card_id) return { type: 'none', label: t('[Deal nicht sichtbar]') }
@@ -124,7 +132,8 @@ function target(i) {
 function Target({ tg, links }) {
   if (!tg) return ''
   if (!links || tg.type === 'none') return html`<span class="rp-target">${tg.label}</span>`
-  const go = () => (tg.type === 'card' ? openCard(tg.id) : navigate((tg.type === 'person' ? '/kontakte/' : '/firmen/') + tg.id))
+  if (!links && tg.type === 'meeting') return ''
+  const go = () => (tg.type === 'card' ? openCard(tg.id) : navigate((tg.type === 'person' ? '/kontakte/' : tg.type === 'meeting' ? '/meetings/' : '/firmen/') + tg.id))
   return html`<button type="button" class="rp-target ct-link" onClick=${go}>${tg.label}</button>`
 }
 
@@ -169,6 +178,7 @@ export function ReportDoc({ report, email, from, to, links = true, createdAt = n
         sub=${[s.calls ? t('{n} erreicht', { n: s.reached }) : '', s.talkSeconds ? t('{zeit} Gesprächszeit über CloudTalk', { zeit: fmtSeconds(s.talkSeconds) }) : ''].filter(Boolean).join(', ')}
       />
       <${Stat} label=${t('Notizen')} value=${s.notes} />
+      <${Stat} label=${t('Meetings')} value=${s.meetings} sub=${s.meetingMinutes ? t('{n} Minuten', { n: s.meetingMinutes }) : ''} />
       <${Stat} label=${t('Tage mit Tätigkeiten')} value=${s.activeDays} />
     </section>
 
@@ -185,7 +195,8 @@ export function ReportDoc({ report, email, from, to, links = true, createdAt = n
                   <span class="rp-time">${fmtTime(i.at)}</span>
                   <span class="rp-what">
                     <strong>${x.what}</strong>${i.via === 'claude' ? html` <span class="via-claude">${t('über Claude')}</span>` : ''}
-                    ${tg && html`<span class="rp-for"> · <${Target} tg=${tg} links=${links} /></span>`}
+                    ${x.meta && html`<span class="rp-for muted"> · ${x.meta}</span>`}
+                    ${tg && (links || tg.type !== 'meeting') && html`<span class="rp-for"> · <${Target} tg=${tg} links=${links} /></span>`}
                     ${x.detail && html`<span class=${'rp-detail' + (x.note ? ' rp-note' : '')}>${x.detail}</span>`}
                   </span>
                 </li>`
@@ -193,7 +204,7 @@ export function ReportDoc({ report, email, from, to, links = true, createdAt = n
             </ul>
           </section>`
         )}
-    <p class="rp-foot muted small">${t('Enthält Deals, Aktivitäten, Notizen und Anrufe aus dem CRM. Mails, Meetings und Chat sind nicht enthalten.')}</p>
+    <p class="rp-foot muted small">${t('Enthält Deals, Aktivitäten, Notizen, Anrufe und Meetings (gekürzte Zusammenfassung) aus dem CRM. Mails, Transkripte und Chat sind nicht enthalten. Private Meetings stehen nur drin, wenn du sie selbst sehen darfst.')}</p>
   </article>`
 }
 
@@ -226,6 +237,7 @@ export function ActivityReport({ initialEmail = '' }) {
   const [preset, setPreset] = useState(() => local.get('beqcrm-bericht-zeitraum') || 'woche')
   const [range, setRange] = useState(() => presetRange(preset === 'eigen' ? 'woche' : preset))
   const [events, setEvents] = useState(null)
+  const [meetings, setMeetings] = useState([])
   const [error, setError] = useState(false)
   const valid = range.from && range.to && range.from <= range.to
 
@@ -239,8 +251,12 @@ export function ActivityReport({ initialEmail = '' }) {
     setEvents(null)
     setError(false)
     const b = periodBounds(range.from, range.to)
-    fetchReportEvents(email, b.startIso, b.endIso)
-      .then((list) => !stale && setEvents(list || []))
+    Promise.all([fetchReportEvents(email, b.startIso, b.endIso), fetchReportMeetings(b.startIso, b.endIso)])
+      .then(([list, ms]) => {
+        if (stale) return
+        setMeetings(ms || [])
+        setEvents(list || [])
+      })
       .catch(() => !stale && setError(true))
     return () => {
       stale = true
@@ -260,7 +276,7 @@ export function ActivityReport({ initialEmail = '' }) {
   }
   const report =
     events && valid
-      ? buildReport({ email, from: range.from, to: range.to, events, activities: state.db.aktivitaeten || [], notes: state.db.notes || [], deals: state.db.deals || [] })
+      ? buildReport({ email, from: range.from, to: range.to, events, activities: state.db.aktivitaeten || [], notes: state.db.notes || [], deals: state.db.deals || [], meetings })
       : null
 
   return html`<div class="rp">
