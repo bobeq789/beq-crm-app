@@ -554,7 +554,9 @@ export function createDemoApi({ asGuest = false, asMember = null } = {}) {
       // Private Meetings (49_meeting_sichtbar.sql): nur wer sie sieht, schreibt Notizen und Teilnehmer dazu
       if (table === 'meetings') meetingVisibilityClean(db, r, null, me)
       if (table === 'meetings') meetingTranscriptClean(r, null)
-      if ((table === 'notes' || table === 'meeting_persons') && r.meeting_id && !canSeeMeeting(find('meetings', r.meeting_id), me)) throw notAllowed()
+      if ((table === 'notes' || table === 'meeting_persons' || table === 'meeting_deals') && r.meeting_id && !canSeeMeeting(find('meetings', r.meeting_id), me)) throw notAllowed()
+      // Meetings am Deal (69_meeting_deals.sql): nur Deals, die die Person sieht
+      if (table === 'meeting_deals' && !find('cards', r.card_id)) throw notAllowed()
       if (table === 'cards') checkHolders(r)
       if (table === 'unteraufgaben') {
         checkSubtask(r)
@@ -659,7 +661,7 @@ export function createDemoApi({ asGuest = false, asMember = null } = {}) {
       if (old && table === 'meetings' && !canSeeMeeting(old, me)) throw notAllowed()
       // Privates Meeting löscht nur, wer es angelegt hat (49_meeting_sichtbar.sql)
       if (old && table === 'meetings' && old.privat && String(old.created_by || '').toLowerCase() !== String(me || '').toLowerCase()) throw notAllowed()
-      if (old && (table === 'notes' || table === 'meeting_persons') && old.meeting_id && !canSeeMeeting(find('meetings', old.meeting_id), me)) throw notAllowed()
+      if (old && (table === 'notes' || table === 'meeting_persons' || table === 'meeting_deals') && old.meeting_id && !canSeeMeeting(find('meetings', old.meeting_id), me)) throw notAllowed()
       // Aktivitäten löschen nur die eigenen oder Admins (19_aktivitaeten.sql)
       if (table === 'aktivitaeten' && old && old.owner !== me && !isAdmin()) throw notAllowed()
       // Unteraufgaben: wer sie angelegt hat, die Hauptperson der Aufgabe oder Admins (36_meine_pipeline.sql)

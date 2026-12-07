@@ -25,13 +25,13 @@ export const EXTRA_TABLES = ['card_events', 'card_seen']
 
 // Beim Start geladen, aber verzichtbar: fehlt die Tabelle (SQL-Datei noch nicht
 // ausgeführt), bleibt die Liste einfach leer
-export const OPTIONAL_TABLES = ['project_shares', 'products', 'deals', 'deal_items', 'mailboxes', 'aktivitaeten', 'unteraufgaben', 'kalender_abos']
+export const OPTIONAL_TABLES = ['project_shares', 'products', 'deals', 'deal_items', 'mailboxes', 'aktivitaeten', 'unteraufgaben', 'kalender_abos', 'meeting_deals']
 
 // Nur im Demo-Modus: Dateien an Aufgaben (in Supabase liegen sie im Storage, nicht in einer Tabelle)
 export const DEMO_TABLES = ['files', 'nachfass_aus', 'nutzer_gesehen', 'nutzer_einstellungen', 'mail_spuren', 'kontakt_altdaten', 'chat_raeume', 'chat_mitglieder', 'chat_nachrichten', 'chat_gelesen', 'chat_reaktionen', 'chat_dateien', 'postfach_kalender']
 
 const WITH_UPDATED_AT = new Set(['projects', 'organizations', 'persons', 'meetings', 'cards', 'notes', 'events', 'products', 'deals', 'aktivitaeten', 'unteraufgaben'])
-const WITH_CREATED_AT = new Set(['team_members', 'projects', 'stages', 'organizations', 'persons', 'meetings', 'cards', 'card_shares', 'project_shares', 'notes', 'emails', 'products', 'deals', 'deal_items', 'aktivitaeten', 'unteraufgaben'])
+const WITH_CREATED_AT = new Set(['team_members', 'projects', 'stages', 'organizations', 'persons', 'meetings', 'cards', 'card_shares', 'project_shares', 'notes', 'emails', 'products', 'deals', 'deal_items', 'aktivitaeten', 'unteraufgaben', 'meeting_deals'])
 
 const DEFAULTS = {
   team_members: { role: 'mitglied', active: true, sales_team: null, team_lead: false, super_admin: false },
@@ -53,6 +53,8 @@ const DEFAULTS = {
     teilnehmer_team: [],
   },
   meeting_persons: {},
+  // Meetings am Deal (69_meeting_deals.sql)
+  meeting_deals: { auto: false, created_by: null },
   cards: {
     description: null,
     person_id: null,
@@ -111,7 +113,7 @@ export function prepareInsert(table, row, me) {
   if (!r.id) r.id = uid()
   if (WITH_CREATED_AT.has(table) && !r.created_at) r.created_at = now
   if (WITH_UPDATED_AT.has(table)) r.updated_at = r.updated_at || now
-  if ((table === 'cards' || table === 'meetings' || table === 'deals') && me) r.created_by = me
+  if ((table === 'cards' || table === 'meetings' || table === 'deals' || table === 'meeting_deals') && me) r.created_by = me
   if (table === 'deals') dealDates(r)
   if (table === 'cards' && !r.stage_changed_at) r.stage_changed_at = now
   if (table === 'cards') cardHoldersClean(r, null, me)
@@ -225,7 +227,7 @@ export function checkInsert(db, table, row) {
   if (table === 'aktivitaeten' && !row.card_id && !row.person_id && !row.org_id) {
     throw dbError('23514', t('Eine Aktivität braucht einen Deal, einen Kontakt oder eine Firma.'))
   }
-  const pairs = { meeting_persons: ['meeting_id', 'person_id'], event_persons: ['event_id', 'person_id'], email_persons: ['email_id', 'person_id'] }
+  const pairs = { meeting_persons: ['meeting_id', 'person_id'], meeting_deals: ['meeting_id', 'card_id'], event_persons: ['event_id', 'person_id'], email_persons: ['email_id', 'person_id'] }
   if (pairs[table]) {
     const [a, b] = pairs[table]
     if (db[table].some((m) => m[a] === row[a] && m[b] === row[b])) throw dbError('23505', table + '_unique')
@@ -323,6 +325,7 @@ export function memberView(db, me) {
     ...db,
     meetings: db.meetings.filter((m) => visible.has(m.id)).map(withoutTranscript),
     meeting_persons: db.meeting_persons.filter((x) => visible.has(x.meeting_id)),
+    meeting_deals: (db.meeting_deals || []).filter((x) => visible.has(x.meeting_id)),
     notes: db.notes.filter((n) => !n.meeting_id || visible.has(n.meeting_id)),
   }
   if (!hidden.projects.size) return view
@@ -444,6 +447,7 @@ export function cascadeDelete(db, table, id) {
     if (db.files) drop('files', 'card_id')
     if (db.aktivitaeten) drop('aktivitaeten', 'card_id')
     if (db.unteraufgaben) drop('unteraufgaben', 'card_id')
+    if (db.meeting_deals) drop('meeting_deals', 'card_id')
     if (db.deals) {
       const gone = new Set(db.deals.filter((d) => d.card_id === id).map((d) => d.id))
       db.deals = db.deals.filter((d) => d.card_id !== id)
@@ -475,6 +479,7 @@ export function cascadeDelete(db, table, id) {
   if (table === 'meetings') {
     drop('notes', 'meeting_id')
     drop('meeting_persons', 'meeting_id')
+    if (db.meeting_deals) drop('meeting_deals', 'meeting_id')
     unset('cards', 'meeting_id')
   }
   if (table === 'events') drop('event_persons', 'event_id')

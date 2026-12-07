@@ -67,6 +67,8 @@ export function setLeaveGuard(guard) {
     if (leaveGuard === guard) leaveGuard = null
   }
 }
+// Für die automatische Aktualisierung (update.js): gibt es gerade ungespeicherte Änderungen?
+export const hasUnsavedChanges = () => !!(leaveGuard && leaveGuard.dirty())
 function guarded(targetId, go) {
   const g = leaveGuard
   if (g && targetId !== g.id && g.dirty()) g.ask(go)

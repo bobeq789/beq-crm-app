@@ -29,6 +29,7 @@ import { PageHead, Tile, Empty, Dot, Field, ProjectSelect, Notes, LinkText, Segm
 import { teamPeople } from './chat.js'
 import { t, isEnglish } from '../i18n.js'
 import { TranscriptSources, TranscriptTile, TranscriptField } from './transcripts.js'
+import { MeetingDealsTile } from './meetingdeals.js'
 
 // „Name: Aufgabe“ zerlegen, Aufzählungszeichen am Anfang ignorieren
 export function parseActionItems(text) {
@@ -608,6 +609,7 @@ export function MeetingDetail({ id }) {
         <${Tile} title=${t('Transkript')} cls="transcript-tile"><${TranscriptTile} meeting=${meeting} canEdit=${true} /><//>
       </div>
       <div class="col-side">
+        <${Tile} title=${t('Deals')} cls="md-tile-wrap"><${MeetingDealsTile} meeting=${meeting} /><//>
         <${Tile} title=${t('Wer sieht das Meeting?')}><${Visibility} meeting=${meeting} /><//>
         <${Tile} title=${t('Teilnehmer')}><${Participants} meeting=${meeting} /><//>
         <${Tile} title=${t('Notizen')}><${Notes} field="meeting_id" id=${meeting.id} /><//>

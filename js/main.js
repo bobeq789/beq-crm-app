@@ -26,10 +26,11 @@ import { ChatPage, chatDialogs } from './ui/chat.js'
 import './ui/calls.js'
 import { unreadTotal } from './chat.js'
 import { Modal, dialogKinds } from './ui/common.js'
-import { openDialog, closeDialog } from './store.js'
+import { openDialog, closeDialog, confirmDialog } from './store.js'
 import { Login, SetPassword, NotMember, AuthError, AuthOffline, Splash, MfaEnroll, MfaVerify } from './ui/auth.js'
 import { ClaudeConsent } from './ui/claude.js'
 import { t } from './i18n.js'
+import { startUpdateCheck, reloadNow, busyEditing } from './update.js'
 
 const NAV_TEAM = [
   { key: '', label: 'Übersicht', icon: 'home' },
@@ -153,6 +154,19 @@ function useAppBadge(n) {
   }, [n])
 }
 
+// Neue Version veröffentlicht (update.js): Hinweis mit „Neu laden“
+function UpdateBar() {
+  const reload = async () => {
+    if (busyEditing() && !(await confirmDialog({ title: t('Jetzt neu laden?'), text: t('Was du gerade schreibst und noch nicht gespeichert hast, geht dabei verloren.'), confirmLabel: t('Neu laden') }))) return
+    reloadNow()
+  }
+  return html`<div class="update-bar" role="status">
+    <${Icon} name="sync" size=${18} />
+    <span>${t('Es gibt eine neue Version der App.')}</span>
+    <button type="button" class="btn btn-small btn-primary" onClick=${reload}>${t('Neu laden')}</button>
+  </div>`
+}
+
 function Shell({ route }) {
   const guest = isGuest()
   const nav = guest ? NAV_GUEST : navTeam()
@@ -214,6 +228,7 @@ function Shell({ route }) {
       </div>
     </header>`}
     <main class=${'content' + (section === 'board' ? ' content-wide' : '')} id="inhalt">
+      ${state.updateReady && html`<${UpdateBar} />`}
       <${Page} route=${route} />
     </main>
     ${nav.length > 1 &&
@@ -279,3 +294,5 @@ boot()
 if ('serviceWorker' in navigator && location.protocol === 'https:') {
   navigator.serviceWorker.register('sw.js').catch(() => {})
 }
+// Neue Version erkennen, auch wenn die App tagelang offen ist (nicht im Demo-Modus)
+if (!isDemo || /[?&]updatetest\b/.test(location.search)) startUpdateCheck()

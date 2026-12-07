@@ -1427,7 +1427,8 @@ export async function importGeminiMeeting(mail, opts = {}) {
   }, opts)
   if (!meeting) return { error: t('Das Meeting ließ sich nicht anlegen. Bitte gleich noch einmal versuchen.') }
   for (const personId of persons) await insert('meeting_persons', { meeting_id: meeting.id, person_id: personId }, opts)
-  return { meeting, event: ev, transkript: !!fetched.transkript, hinweis: fetched.hinweis || null, fehler: fetched.fehler || null }
+  const deal = await autoLinkDeal(meeting, persons, opts)
+  return { meeting, event: ev, deal, transkript: !!fetched.transkript, hinweis: fetched.hinweis || null, fehler: fetched.fehler || null }
 }
 
 // ------------------------------------------------------------
@@ -1620,7 +1621,8 @@ export async function importFirefliesMeeting(mail, opts = {}) {
   }, opts)
   if (!meeting) return { error: t('Das Meeting ließ sich nicht anlegen. Bitte gleich noch einmal versuchen.') }
   for (const personId of persons) await insert('meeting_persons', { meeting_id: meeting.id, person_id: personId }, opts)
-  return { meeting, transkript: !!data.transkript, hinweis: data.hinweis || null }
+  const deal = await autoLinkDeal(meeting, persons, opts)
+  return { meeting, deal, transkript: !!data.transkript, hinweis: data.hinweis || null }
 }
 
 // Transkript zu einem schon übernommenen Meeting nachholen (Fireflies an der Mail, Gemini auch am Meeting)
@@ -1755,6 +1757,10 @@ export async function autoImportMeetings() {
     return !!v && (v[0] >= AUTO_TRIES || Date.now() - Date.parse(v[1]) < AUTO_RETRY)
   }
   let imported = 0
+  // davon gleich einem Deal zugeordnet (69_meeting_deals.sql)
+  let withDeal = 0
+  // ältere Meetings, die jetzt einem Deal zugeordnet wurden
+  let backfilled = 0
   let linked = 0
   let transcripts = 0
   let budget = AUTO_MAX_RUN
@@ -1822,6 +1828,7 @@ export async function autoImportMeetings() {
           continue
         }
         if (!res.filled && !res.unchanged) imported++
+        if (res.deal) withDeal++
         if (res.transkript) transcripts++
         meeting = res.meeting
         if (res.transkript || !res.hinweis || !AUTO_WAIT_FOR_PERSON.includes(res.hinweis)) note(key, !!res.transkript)
@@ -1836,6 +1843,8 @@ export async function autoImportMeetings() {
         note(key, true)
       } else note(key, false)
     }
+    // Meetings, die vor App Version 84 übernommen wurden: einmal mit derselben Regel zuordnen
+    backfilled = await autoLinkExisting(me)
   } catch {
     // Im Hintergrund still bleiben, beim nächsten Lauf geht es weiter
   } finally {
@@ -1848,13 +1857,17 @@ export async function autoImportMeetings() {
     state.prefs = { ...state.prefs, meetings_auto_versucht: Object.fromEntries(keep) }
     api.savePrefs(myEmail(), state.prefs).catch(() => {})
   }
-  if (imported || linked || transcripts) {
+  if (imported || linked || transcripts || backfilled) {
     const parts = []
     if (imported === 1) parts.push(t('1 Meeting aus Gemini oder Fireflies übernommen, erst einmal privat.'))
     else if (imported) parts.push(t('{n} Meetings aus Gemini und Fireflies übernommen, erst einmal privat.', { n: imported }))
+    if (withDeal === 1) parts.push(t('1 davon ist einem Deal zugeordnet.'))
+    else if (withDeal) parts.push(t('{n} davon sind einem Deal zugeordnet.', { n: withDeal }))
     if (linked === 1) parts.push(t('1 vorhandenes Meeting mit Gemini oder Fireflies ergänzt.'))
     else if (linked) parts.push(t('{n} vorhandene Meetings mit Gemini oder Fireflies ergänzt.', { n: linked }))
-    if (!imported && !linked) parts.push(transcripts === 1 ? t('Transkript zu 1 Meeting geholt.') : t('Transkripte zu {n} Meetings geholt.', { n: transcripts }))
+    if (backfilled === 1) parts.push(t('1 älteres Meeting einem Deal zugeordnet.'))
+    else if (backfilled) parts.push(t('{n} ältere Meetings einem Deal zugeordnet.', { n: backfilled }))
+    if (!imported && !linked && transcripts) parts.push(transcripts === 1 ? t('Transkript zu 1 Meeting geholt.') : t('Transkripte zu {n} Meetings geholt.', { n: transcripts }))
     toast(parts.join(' '), { duration: 8000, action: { label: t('Meetings'), run: () => (location.hash = '#/meetings') } })
   }
   emit()
@@ -2183,6 +2196,102 @@ export function meetingsOfOrg(orgId) {
   const ids = new Set(state.db.meeting_persons.filter((m) => people.has(m.person_id)).map((m) => m.meeting_id))
   return state.db.meetings.filter((m) => ids.has(m.id)).sort((a, b) => b.held_at.localeCompare(a.held_at))
 }
+// ------------------------------------------------------------
+// Meetings am Deal (69_meeting_deals.sql)
+// ------------------------------------------------------------
+// Ein Meeting kann einem oder mehreren Deals zugeordnet sein. Beim Übernehmen aus Gemini oder
+// Fireflies ordnet die App selbst zu, wenn die Kontakte des Meetings genau einen offenen Deal in
+// einer Sales-Pipeline haben (wie termine_verknuepfen() in 60_termin_kennzahlen.sql). Sonst schlägt
+// das Meeting passende Deals vor. Nur beim Anlegen, damit ein gelöster Deal nicht wiederkommt.
+export const meetingDealRows = (meetingId) => (state.db.meeting_deals || []).filter((r) => r.meeting_id === meetingId)
+export function dealsOfMeeting(meetingId) {
+  return meetingDealRows(meetingId)
+    .map((row) => ({ row, card: getCard(row.card_id) }))
+    .filter((x) => x.card)
+    .sort((a, b) => Number(a.card.archived) - Number(b.card.archived) || a.card.title.localeCompare(b.card.title, 'de'))
+}
+// Meetings eines Deals: zugeordnete und das Meeting, aus dem der Deal entstand (cards.meeting_id)
+export function meetingsOfCard(card) {
+  if (!card) return []
+  const ids = new Set((state.db.meeting_deals || []).filter((r) => r.card_id === card.id).map((r) => r.meeting_id))
+  if (card.meeting_id) ids.add(card.meeting_id)
+  return state.db.meetings.filter((m) => ids.has(m.id)).sort((a, b) => String(b.held_at).localeCompare(String(a.held_at)))
+}
+export const meetingDealRow = (meetingId, cardId) => (state.db.meeting_deals || []).find((r) => r.meeting_id === meetingId && r.card_id === cardId) || null
+// Offener Deal in einer Sales-Pipeline, nicht gewonnen oder verloren
+export function isOpenSalesDeal(card) {
+  if (!card || !isOpen(card)) return false
+  const project = getProject(card.project_id)
+  if (!project || project.archived || project.bereich !== 'sales') return false
+  const deal = dealOf(card.id)
+  return !deal || deal.status === 'offen'
+}
+// Genau ein offener Sales-Deal der Kontakte, sonst null
+export function autoDealFor(personIds) {
+  const people = new Set(personIds || [])
+  if (!people.size) return null
+  const hits = state.db.cards.filter((c) => c.person_id && people.has(c.person_id) && isOpenSalesDeal(c))
+  return hits.length === 1 ? hits[0] : null
+}
+async function autoLinkDeal(meeting, personIds, opts = {}) {
+  markDealChecked([meeting.id])
+  const card = autoDealFor(personIds)
+  if (!card) return null
+  const row = await insert('meeting_deals', { meeting_id: meeting.id, card_id: card.id, auto: true }, opts)
+  return row ? card : null
+}
+// Jedes übernommene Meeting wird nur einmal automatisch geprüft, damit ein gelöster Deal nicht
+// wiederkommt (nutzer_einstellungen.werte.meeting_deal_geprueft, nur Kennungen, höchstens 500)
+const DEAL_CHECKED_MAX = 500
+const DEAL_BACKFILL_DAYS = 60
+function markDealChecked(ids) {
+  const list = state.prefs.meeting_deal_geprueft || []
+  const add = ids.filter((id) => !list.includes(id))
+  if (!add.length || !state.prefsLoaded) return
+  state.prefs = { ...state.prefs, meeting_deal_geprueft: [...list, ...add].slice(-DEAL_CHECKED_MAX) }
+  api.savePrefs(myEmail(), state.prefs).catch(() => {})
+}
+// Eigene Meetings aus Gemini und Fireflies der letzten 60 Tage, die noch nie geprüft wurden
+async function autoLinkExisting(me) {
+  if (!state.prefsLoaded) return 0
+  const checked = new Set(state.prefs.meeting_deal_geprueft || [])
+  const since = Date.now() - DEAL_BACKFILL_DAYS * 86400000
+  const todo = state.db.meetings.filter(
+    (m) => (m.source === 'gemini' || m.source === 'fireflies') && norm(m.created_by) === me && !checked.has(m.id) && Date.parse(m.held_at) >= since
+  )
+  if (!todo.length) return 0
+  let n = 0
+  for (const m of todo) {
+    if (meetingDealRows(m.id).length) continue
+    const card = autoDealFor(meetingPersons(m.id).map((p) => p.id))
+    if (card && (await insert('meeting_deals', { meeting_id: m.id, card_id: card.id, auto: true }, { quiet: true }))) n++
+  }
+  markDealChecked(todo.map((m) => m.id))
+  return n
+}
+// Vorschläge: offene Deals der Kontakte des Meetings, dann der Firmen, offene Sales-Deals zuerst
+export function dealSuggestions(meeting, limit = 5) {
+  if (!meeting) return []
+  const linked = new Set(meetingDealRows(meeting.id).map((r) => r.card_id))
+  const people = meetingPersons(meeting.id)
+  const personIds = new Set(people.map((p) => p.id))
+  const orgIds = new Set(people.map((p) => p.org_id).filter(Boolean))
+  if (!personIds.size && !orgIds.size) return []
+  const score = (c) => (personIds.has(c.person_id) ? 2 : 0) + (orgIds.has(c.org_id) ? 1 : 0)
+  return state.db.cards
+    .filter((c) => !linked.has(c.id) && isOpen(c) && score(c) > 0)
+    .sort((a, b) => score(b) - score(a) || Number(isOpenSalesDeal(b)) - Number(isOpenSalesDeal(a)) || String(b.updated_at).localeCompare(String(a.updated_at)))
+    .slice(0, limit)
+}
+export async function linkMeetingDeal(meeting, cardId) {
+  if (!meeting || !cardId || meetingDealRow(meeting.id, cardId)) return null
+  return insert('meeting_deals', { meeting_id: meeting.id, card_id: cardId, auto: false })
+}
+export async function unlinkMeetingDeal(row) {
+  if (!row) return false
+  return remove('meeting_deals', row.id)
+}
+
 // Offene Aufgaben: nicht erledigt und nicht archiviert
 export function isOpen(card) {
   return !card.archived && cardKind(card) !== 'done'

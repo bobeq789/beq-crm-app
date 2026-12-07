@@ -35,8 +35,10 @@ import {
   getStage,
   dealOf,
   notesFor,
+  meetingsOfCard,
 } from '../store.js'
 import { closeCard, setLeaveGuard } from '../router.js'
+import { CardMeetings, cardHasMeetings } from './meetingdeals.js'
 import { draftFromCard, cardDraftPatch, isDraftDirty, rebaseDraft } from '../lib/draft.js'
 import { Field, MultiSelect, PrioBadge, PriorityPicker, ProjectSelect, EntityPicker, Notes, Dot, LinkText, brandSafe, LabelPicker, Labels, useOverlay, Modal, CallButton } from './common.js'
 import { History } from './history.js'
@@ -509,6 +511,8 @@ export function CardPanel({ id }) {
   const draftStage = getStage(draft.stage_id)
   const noteCount = notesFor('card_id', card.id).length
   const openActs = activitiesOfCard(card.id).filter((a) => !a.erledigt_at).length
+  const showMeetings = cardHasMeetings(card)
+  const meetingCount = showMeetings ? meetingsOfCard(card).length : 0
   // Sprungleiste (neues Design vom 06.12.2026): alle Abschnitte bleiben untereinander, ein Klick
   // scrollt im Fenster dorthin
   const jumps = [
@@ -516,6 +520,8 @@ export function CardPanel({ id }) {
     { id: 'deal-sec-value', label: t('Wert und Status') },
     { id: 'deal-sec-acts', label: t('Aktivitäten'), n: openActs },
     { id: 'deal-sec-notes', label: t('Notizen'), n: noteCount },
+    // Meetings am Deal (69_meeting_deals.sql), nur wenn es welche gibt oder welche passen
+    ...(showMeetings ? [{ id: 'deal-sec-meetings', label: t('Meetings'), n: meetingCount }] : []),
     { id: 'deal-sec-files', label: t('Dateien') },
     { id: 'deal-sec-history', label: t('Verlauf') },
   ]
@@ -626,6 +632,11 @@ export function CardPanel({ id }) {
       <h3 class="deal-section-title" id="deal-sec-notes-t">${t('Notizen')}</h3>
       <${Notes} field="card_id" id=${card.id} />
     </section>
+
+    ${showMeetings &&
+    html`<section class="deal-section" id="deal-sec-meetings" aria-labelledby="deal-sec-meetings-t">
+      <${CardMeetings} card=${card} />
+    </section>`}
 
     <section class="deal-section" id="deal-sec-files">
       <${CardFiles} card=${card} />
