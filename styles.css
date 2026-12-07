@@ -617,9 +617,19 @@ body.panel-open { overflow: hidden; }
 }
 .toast { background: var(--toast-bg); }
 /* Neue Version der App (update.js) */
-.update-bar { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; background: var(--surface); border-radius: var(--radius); padding: 10px 12px 10px 16px; margin: 0 0 16px; }
-.update-bar > svg { color: var(--accent-text); flex: none; }
-.update-bar > span { flex: 1; min-width: 160px; font-weight: 500; }
+/* Neue Version (Wunsch vom 07.12.2026: dominanter und rot). Bleibt beim Scrollen oben stehen. */
+.update-bar {
+  display: flex; align-items: center; gap: 12px; flex-wrap: wrap;
+  position: sticky; top: calc(var(--topbar-h) + var(--safe-top) + 8px); z-index: 28;
+  background: var(--red); color: #FFFFFF; border-radius: var(--radius);
+  padding: 14px 14px 14px 18px; margin: 0 0 16px; font-size: 16px;
+}
+.update-bar > svg { color: #FFFFFF; flex: none; }
+.update-bar > span { flex: 1; min-width: 180px; font-weight: 600; line-height: 1.35; }
+.update-bar .update-secs { font-variant-numeric: tabular-nums; }
+.update-bar .btn { background: #FFFFFF; color: var(--red); font-weight: 700; min-height: 40px; padding: 0 16px; font-size: 15px; }
+.update-bar .btn:hover { filter: brightness(0.95); }
+.update-bar .btn:focus-visible { outline: 2px solid #FFFFFF; outline-offset: 2px; }
 /* Zeiterfassung (71_zeiten.sql): Leiste „Uhr läuft“ und Abschnitt „Zeit“ im Deal */
 .timer-bar { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; background: var(--surface); border-radius: var(--radius); padding: 8px 12px 8px 14px; margin: 0 0 16px; }
 .timer-dot { width: 10px; height: 10px; border-radius: 50%; background: var(--green); flex: none; animation: timer-pulse 2s ease-in-out infinite; }

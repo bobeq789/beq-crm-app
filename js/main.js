@@ -186,7 +186,7 @@ function UpdateBar() {
   }
   const secs = st.deadline ? Math.max(0, Math.ceil((st.deadline - Date.now()) / 1000)) : null
   return html`<div class="update-bar" role="status">
-    <${Icon} name="sync" size=${18} />
+    <${Icon} name="sync" size=${22} />
     <span>
       ${t('Es gibt eine neue Version der App.')}
       ${' '}
@@ -196,7 +196,7 @@ function UpdateBar() {
           ? t('Sie wird geladen, sobald du gespeichert hast.')
           : ''}
     </span>
-    <button type="button" class="btn btn-small btn-primary" onClick=${reload}>${t('Jetzt neu laden')}</button>
+    <button type="button" class="btn" onClick=${reload}>${t('Jetzt neu laden')}</button>
   </div>`
 }
 
