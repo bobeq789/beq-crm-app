@@ -1,5 +1,6 @@
-// Team-Überblick über die Aufgaben (Entscheidung vom 24.11.2026): nur für den Super-Admin
-// (beQ Backoffice). Alle anderen sehen nur ihre eigenen Aufgaben (Übersicht, Meine Pipeline).
+// Team-Überblick über die Aufgaben (Entscheidung vom 24.11.2026, damals nur für den Super-Admin).
+// Seit 07.12.2026 für alle Admins, mit zweitem Reiter „Tätigkeitsbericht“ (ui/report.js, Wunsch vom
+// 07.12.2026). Mitglieder sehen die Seite nicht.
 // Je Person: offen, überfällig, diese Woche fällig, wartet, offene Aktivitäten, erledigt in den
 // letzten 7 Tagen. Je Projekt dasselbe plus Aufgaben ohne Zuständige. Ein Klick auf eine Person
 // öffnet ihre Pipeline, ein Klick auf ein Projekt das Board.
@@ -7,9 +8,10 @@
 // Archivierte Aufgaben zählen nicht mit.
 import { html } from '../lib/preact.js'
 import { todayStr, endOfWeekStr, addDays, norm } from '../lib/util.js'
-import { state, activeMembers, activeProjects, cardKind, isCardOf, activityHolder, isSuperAdmin } from '../store.js'
+import { state, activeMembers, activeProjects, cardKind, isCardOf, activityHolder, isAdmin } from '../store.js'
 import { navigate } from '../router.js'
-import { PageHead, Tile, Empty, Dot, Avatar } from './common.js'
+import { PageHead, Tile, Empty, Dot, Avatar, Segmented } from './common.js'
+import { ActivityReport } from './report.js'
 import { t } from '../i18n.js'
 
 function Stat({ label, value, sub, main = false, alert = false }) {
@@ -34,10 +36,36 @@ function countsOf(cards, today, weekEnd, weekAgo) {
 
 const num = (n, alert = false) => html`<td class=${'ct-num' + (alert && n > 0 ? ' team-alert' : '')}>${n}</td>`
 
-export function TeamPage() {
-  if (!isSuperAdmin()) {
-    return html`<div class="page"><${PageHead} kicker="Team" title="Team-Überblick" /><${Empty}>${t('Diese Seite sieht nur beQ Backoffice.')}<//></div>`
+// Reiter über die Adresse: #/team (Überblick), #/team?bericht=<Adresse> (Tätigkeitsbericht dieser Person)
+export function TeamPage({ params }) {
+  if (!isAdmin()) {
+    return html`<div class="page"><${PageHead} kicker="Team" title="Team" /><${Empty}>${t('Diese Seite sehen nur Admins.')}<//></div>`
   }
+  const bericht = params ? params.get('bericht') : null
+  const tab = bericht !== null ? 'bericht' : 'ueberblick'
+  const tabs = html`<div class="sales-tabs no-print">
+    <${Segmented}
+      label="Ansicht"
+      options=${[
+        { value: 'ueberblick', label: 'Überblick' },
+        { value: 'bericht', label: 'Tätigkeitsbericht' },
+      ]}
+      value=${tab}
+      onChange=${(v) => navigate('/team', v === 'bericht' ? { bericht: '' } : undefined)}
+    />
+  </div>`
+  if (tab === 'bericht') {
+    return html`<div class="page page-team">
+      <${PageHead} kicker="Team" title="Tätigkeitsbericht" />
+      ${tabs}
+      <p class="muted">${t('Nur für Admins. Was eine Person im gewählten Zeitraum im CRM gemacht hat.')}</p>
+      <${ActivityReport} initialEmail=${bericht} />
+    </div>`
+  }
+  return html`<${TeamOverview} tabs=${tabs} />`
+}
+
+function TeamOverview({ tabs }) {
   const today = todayStr()
   const weekEnd = endOfWeekStr()
   const weekAgo = addDays(today, -7)
@@ -67,7 +95,8 @@ export function TeamPage() {
 
   return html`<div class="page page-team">
     <${PageHead} kicker="Team" title="Team-Überblick" />
-    <p class="muted">${t('Deals aller Pipelines ohne Archiv. Nur du siehst diese Seite. Deals mit mehreren Zuständigen zählen bei jeder Person.')}</p>
+    ${tabs}
+    <p class="muted">${t('Deals aller Pipelines ohne Archiv. Nur Admins sehen diese Seite. Deals mit mehreren Zuständigen zählen bei jeder Person.')}</p>
     <div class="stats">
       <${Stat} main=${true} label="Offen" value=${total.open} sub="ohne Erledigt" />
       <${Stat} label="Überfällig" value=${total.overdue} alert=${true} sub="Fälligkeit vorbei" />
@@ -80,7 +109,7 @@ export function TeamPage() {
       <div class="card-table-wrap">
         <table class="sales-table team-table">
           <thead>
-            <tr><th>${t('Person')}</th><th>${t('Offen')}</th><th>${t('Überfällig')}</th><th>${t('Diese Woche')}</th><th>${t('Wartet')}</th><th>${t('Aktivitäten offen')}</th><th>${t('Erledigt (7 Tage)')}</th></tr>
+            <tr><th>${t('Person')}</th><th>${t('Offen')}</th><th>${t('Überfällig')}</th><th>${t('Diese Woche')}</th><th>${t('Wartet')}</th><th>${t('Aktivitäten offen')}</th><th>${t('Erledigt (7 Tage)')}</th><th><span class="sr-only">${t('Tätigkeitsbericht')}</span></th></tr>
           </thead>
           <tbody>
             ${people.map(
@@ -89,6 +118,7 @@ export function TeamPage() {
                 ${num(p.open)}${num(p.overdue, true)}${num(p.week)}${num(p.waiting)}
                 <td class=${'ct-num' + (p.actsOverdue > 0 ? ' team-alert' : '')}>${p.acts}${p.actsOverdue > 0 ? ' ' + t('({n} überfällig)', { n: p.actsOverdue }) : ''}</td>
                 ${num(p.done)}
+                <td><button type="button" class="btn btn-small" onClick=${() => navigate('/team', { bericht: norm(p.member.email) })}>${t('Bericht')}</button></td>
               </tr>`
             )}
           </tbody>

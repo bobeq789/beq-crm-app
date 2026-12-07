@@ -10,6 +10,7 @@ import {
   state,
   isDemo,
   isSuperAdmin,
+  isAdmin,
   activeProjects,
   getProject,
   getStage,
@@ -57,7 +58,7 @@ const NAV = [
   { key: 'kalender', label: 'Kalender', icon: 'calendar' },
   { key: 'meetings', label: 'Meetings', icon: 'meetings' },
   { key: 'sales', label: 'Sales', icon: 'sales' },
-  { key: 'team', label: 'Team', icon: 'users', superAdmin: true },
+  { key: 'team', label: 'Team', icon: 'users', admin: true },
 ]
 const DATA = [
   { key: 'kontakte', label: 'Kontakte', icon: 'contacts' },
@@ -101,7 +102,7 @@ export function Sidebar({ section, boardId, counts, countText }) {
     .filter((p) => p && !p.archived && !ownIds.has(p.id))
     .slice(0, 3)
   const onBoard = section === 'board'
-  const nav = NAV.filter((n) => !n.superAdmin || isSuperAdmin())
+  const nav = NAV.filter((n) => (!n.superAdmin || isSuperAdmin()) && (!n.admin || isAdmin()))
   const me = myEmail()
   // Eingeklappt (nur Symbole) je Gerät gemerkt, damit breite Boards mehr Platz haben
   const [slim, setSlim] = useState(() => local.get(SLIM_KEY, '') === 'ja')

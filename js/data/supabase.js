@@ -578,6 +578,20 @@ export async function createSupabaseApi(config) {
     async cardEvents(cardId) {
       return check(await client.from('card_events').select('*').eq('card_id', cardId).order('at', { ascending: false }).limit(200))
     },
+    // Tätigkeitsbericht (nur Admins, ui/report.js): Verlauf aller Deals, den eine Person im Zeitraum
+    // geschrieben hat. Die Zugriffsregeln von card_events gelten wie immer.
+    async reportEvents(email, startIso, endIso) {
+      const pageSize = 1000
+      let rows = []
+      for (let from = 0; from < 20000; from += pageSize) {
+        const data = check(
+          await client.from('card_events').select('*').eq('actor', email.toLowerCase()).gte('at', startIso).lt('at', endIso).order('at', { ascending: false }).range(from, from + pageSize - 1)
+        )
+        rows = rows.concat(data)
+        if (data.length < pageSize) break
+      }
+      return rows
+    },
     // Karte als gesehen merken (über card_id und email)
     async markSeen(cardId, email) {
       check(await client.from('card_seen').upsert({ card_id: cardId, email: email.toLowerCase(), seen_at: new Date().toISOString() }, { onConflict: 'card_id,email' }))

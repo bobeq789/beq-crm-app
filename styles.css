@@ -2326,3 +2326,67 @@ body.side-slim .side-me { flex: none; }
   .quick-chip { min-height: 44px; padding: 0 14px; }
   .ov-stat { min-height: 64px; }
 }
+
+/* ------------------------------------------------------------
+   Tätigkeitsbericht (ui/report.js, Seite „Team“, nur Admins, Wunsch vom 07.12.2026)
+   ------------------------------------------------------------ */
+.rp-form { display: grid; grid-template-columns: minmax(200px, 280px) 1fr; gap: 16px; align-items: start; }
+.rp-form select { width: 100%; }
+.rp-period .segmented { flex-wrap: wrap; }
+@media (max-width: 760px) {
+  .rp-period .segmented { display: grid; grid-template-columns: 1fr 1fr; border-radius: 14px; width: 100%; }
+  .rp-period .segmented button { border-radius: 10px; padding: 0 8px; }
+  .rp-period .segmented button:last-child { grid-column: 1 / -1; }
+}
+.rp-dates { display: flex; flex-wrap: wrap; gap: 12px; margin-top: 10px; }
+.rp-dates label { display: inline-flex; align-items: center; gap: 8px; font-size: 14px; color: var(--muted); }
+.rp-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; margin-top: 14px; }
+.rp-preview { background: var(--surface); border-radius: 10px; padding: 20px; }
+.rp-doc { max-width: 900px; }
+.rp-head .kicker { display: block; }
+.rp-name { margin: 2px 0 4px; font-size: 24px; font-weight: 700; color: var(--text); }
+.rp-meta { margin: 0 0 2px; }
+.rp-stats { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 10px; margin: 18px 0 8px; }
+.rp-stat { display: flex; flex-direction: column; gap: 2px; background: var(--raised); border-radius: 10px; padding: 10px 12px; min-width: 0; }
+.rp-stat-value { font-size: 22px; font-weight: 700; color: var(--text); }
+.rp-stat-label { font-size: 13px; font-weight: 500; color: var(--text); }
+.rp-stat-sub { font-size: 12px; color: var(--muted); overflow-wrap: anywhere; }
+.rp-day { margin-top: 18px; }
+.rp-day-head { font-size: 15px; font-weight: 700; margin: 0 0 6px; padding-bottom: 6px; border-bottom: 1px solid var(--border); color: var(--text); }
+.rp-day-head .muted { font-weight: 500; font-size: 13px; margin-left: 6px; }
+.rp-list { list-style: none; margin: 0; padding: 0; }
+.rp-item { display: grid; grid-template-columns: 52px 1fr; gap: 10px; padding: 6px 0; border-bottom: 1px solid var(--border); font-size: 14px; break-inside: avoid; }
+.rp-item:last-child { border-bottom: 0; }
+.rp-time { color: var(--muted); font-variant-numeric: tabular-nums; }
+.rp-what { min-width: 0; overflow-wrap: anywhere; }
+.rp-what strong { font-weight: 600; }
+.rp-target.ct-link { padding: 0; font: inherit; color: var(--accent-text); }
+.rp-detail { display: block; color: var(--muted); font-size: 13px; margin-top: 2px; }
+.rp-note { white-space: pre-line; color: var(--text); background: var(--raised); border-radius: 6px; padding: 6px 8px; margin-top: 4px; }
+.rp-empty { margin-top: 18px; }
+.rp-foot { margin-top: 18px; }
+#print-root { display: none; }
+@media (max-width: 760px) {
+  .rp-form { grid-template-columns: 1fr; }
+  .rp-preview { padding: 12px; margin: 0 -4px; }
+  .rp-stats { grid-template-columns: 1fr 1fr; }
+  .rp-item { grid-template-columns: 44px 1fr; }
+}
+
+/* Drucken: nur der Bericht, immer hell, unabhängig vom Farbschema */
+@media print {
+  body.print-report > *:not(#print-root) { display: none !important; }
+  body.print-report { background: #FFFFFF !important; }
+  body.print-report #print-root {
+    display: block;
+    --text: #0D1822; --muted: #5B6B75; --border: #DCE2E6; --raised: #F1F4F6; --surface: #FFFFFF; --accent-text: #27836B;
+    color: #0D1822; background: #FFFFFF; font-family: 'Jost', sans-serif;
+  }
+  body.print-report .rp-doc { max-width: none; }
+  body.print-report .rp-stats { grid-template-columns: repeat(3, 1fr); }
+  body.print-report .rp-stat { border: 1px solid #DCE2E6; background: #FFFFFF; }
+  body.print-report .rp-note { background: #F1F4F6; }
+  body.print-report .rp-day-head { break-after: avoid; }
+  body.print-report .kicker { color: #27836B; }
+  @page { margin: 16mm 14mm; }
+}

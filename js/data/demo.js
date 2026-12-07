@@ -769,6 +769,12 @@ export function createDemoApi({ asGuest = false, asMember = null } = {}) {
       if (asGuest && !sharedWithMe(cardId)) return []
       return clone(db.card_events.filter((e) => e.card_id === cardId).sort((a, b) => b.at.localeCompare(a.at)))
     },
+    // Tätigkeitsbericht (nur Admins): Verlauf, den eine Person im Zeitraum geschrieben hat
+    async reportEvents(email, startIso, endIso) {
+      if (asGuest || !isAdmin()) return []
+      const e = String(email).toLowerCase()
+      return clone(db.card_events.filter((x) => String(x.actor || '').toLowerCase() === e && x.at >= startIso && x.at < endIso))
+    },
     // Karte als gesehen merken
     // Angeheftete Deals: nur die eigenen, Gäste nie, höchstens 50 (wie 47_angeheftet.sql)
     async pins() {

@@ -1110,6 +1110,8 @@ export async function fetchCardEvents(cardId) {
     return null
   }
 }
+// Tätigkeitsbericht (ui/report.js, nur Admins): Verlauf einer Person im Zeitraum. Fehler gehen an die Seite.
+export const fetchReportEvents = (email, startIso, endIso) => api.reportEvents(email, startIso, endIso)
 
 // Lange Texte (Zusammenfassung, Mailtext) erst beim Öffnen laden
 export async function ensureFull(table, id) {

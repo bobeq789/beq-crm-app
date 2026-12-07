@@ -3,7 +3,7 @@ import { html, render, useEffect } from './lib/preact.js'
 import { Icon } from './lib/icons.js'
 // install.js früh laden, damit „beforeinstallprompt“ von Chrome nicht verloren geht
 import './install.js'
-import { useStore, boot, isDemo, isGuest, isSuperAdmin, state, getCard, internProjectOf, myEmail } from './store.js'
+import { useStore, boot, isDemo, isGuest, isSuperAdmin, isAdmin, state, getCard, internProjectOf, myEmail } from './store.js'
 import { useRoute } from './router.js'
 import { local } from './lib/util.js'
 import { Dialogs, Toasts, useMedia, SIDEBAR_QUERY } from './ui/common.js'
@@ -41,10 +41,10 @@ const NAV_TEAM = [
   { key: 'meetings', label: 'Meetings', icon: 'meetings' },
   { key: 'kontakte', label: 'Kontakte', icon: 'contacts' },
   { key: 'firmen', label: 'Firmen', icon: 'orgs' },
-  // Team-Überblick nur für den Super-Admin (beQ Backoffice, Entscheidung vom 24.11.2026)
-  { key: 'team', label: 'Team', icon: 'users', superAdmin: true },
+  // Team-Überblick und Tätigkeitsbericht nur für Admins (bis 07.12.2026 nur der Super-Admin)
+  { key: 'team', label: 'Team', icon: 'users', admin: true },
 ]
-const navTeam = () => NAV_TEAM.filter((n) => !n.superAdmin || isSuperAdmin())
+const navTeam = () => NAV_TEAM.filter((n) => (!n.superAdmin || isSuperAdmin()) && (!n.admin || isAdmin()))
 const NAV_GUEST = [
   { key: 'geteilt', label: 'Geteilt', icon: 'share' },
   { key: 'chat', label: 'Chat', icon: 'chat' },
@@ -106,7 +106,7 @@ function Page({ route }) {
     case 'pipeline':
       return html`<${Board} projectId=${pipelineTarget(route.params)} />`
     case 'team':
-      return html`<${TeamPage} />`
+      return html`<${TeamPage} params=${route.params} />`
     case 'sales':
       return html`<${SalesPage} />`
     case 'kalender':

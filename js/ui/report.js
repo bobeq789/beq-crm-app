@@ -1,0 +1,301 @@
+// Tätigkeitsbericht je Person (Wunsch und Entscheidungen vom 07.12.2026): nur Admins, auf der Seite
+// „Team“ im Reiter „Tätigkeitsbericht“. Person (alle aus dem Team) und Zeitraum wählen, oben die
+// Zahlen, darunter jede Tätigkeit nach Tagen. „Als PDF“ druckt nur den Bericht (Druckdialog des
+// Browsers, dort „Als PDF sichern“), ohne Zusatzsoftware, auch am Handy.
+// Inhalt: Deals, Aktivitäten, Notizen (mit Text) und Anrufe. Nie Mails (auch nicht als Anzahl, harte
+// Regel), nie Meetings und Termine aus Kalendern, nie Chat. Rechnung in lib/report.js.
+import { html, render, useState, useEffect } from '../lib/preact.js'
+import { Icon } from '../lib/icons.js'
+import { fmtDate, fmtEuro, fmtTime, todayStr, addDays, norm, local } from '../lib/util.js'
+import { buildReport, periodBounds } from '../lib/report.js'
+import { state, isAdmin, myEmail, memberName, getCard, getPerson, getOrg, activityKind, resultsFor, fetchReportEvents } from '../store.js'
+import { openCard, navigate } from '../router.js'
+import { Tile, Empty, Field, Segmented, Avatar } from './common.js'
+import { fmtSeconds } from './calls.js'
+import { t, isEnglish, stageLabel, locale } from '../i18n.js'
+
+const PRIO = { hoch: 'Hoch', mittel: 'Mittel', niedrig: 'Niedrig' }
+const NOTE_MAX = 600
+const quote = (x) => (isEnglish() ? `“${x}”` : `„${x}“`)
+const longDate = (ymd) => new Date(ymd + 'T12:00:00').toLocaleDateString(locale(), { day: 'numeric', month: 'long', year: 'numeric' })
+const dayHead = (ymd) => new Date(ymd + 'T12:00:00').toLocaleDateString(locale(), { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' })
+
+// Zeiträume zum Antippen (Woche beginnt am Montag)
+export function presetRange(key, today = todayStr()) {
+  const d = new Date(today + 'T12:00:00')
+  const monday = addDays(today, -((d.getDay() + 6) % 7))
+  const first = today.slice(0, 8) + '01'
+  const prevMonthEnd = addDays(first, -1)
+  switch (key) {
+    case 'letzte_woche':
+      return { from: addDays(monday, -7), to: addDays(monday, -1) }
+    case 'monat':
+      return { from: first, to: today }
+    case 'letzter_monat':
+      return { from: prevMonthEnd.slice(0, 8) + '01', to: prevMonthEnd }
+    case 'woche':
+    default:
+      return { from: monday, to: today }
+  }
+}
+const PRESETS = [
+  { value: 'woche', label: 'Diese Woche' },
+  { value: 'letzte_woche', label: 'Letzte Woche' },
+  { value: 'monat', label: 'Dieser Monat' },
+  { value: 'letzter_monat', label: 'Letzter Monat' },
+  { value: 'eigen', label: 'Eigener Zeitraum' },
+]
+
+// Wer im Bericht ausgewählt werden kann: alle aus dem Team ohne Gäste, auch nicht mehr aktive
+export function reportPeople() {
+  return state.db.team_members
+    .filter((m) => m.role !== 'gast')
+    .slice()
+    .sort((a, b) => Number(b.active) - Number(a.active) || a.name.localeCompare(b.name, 'de'))
+}
+
+// Eine Tätigkeit als kurzer Satz (was) und Ergänzung (detail)
+export function itemText(i, me) {
+  const d = i.detail || ''
+  const who = (x) => memberName(x) || x
+  if (i.group === 'deal') {
+    switch (i.kind) {
+      case 'angelegt':
+        return { what: t('Deal angelegt') }
+      case 'spalte':
+        return { what: t('Verschoben nach {q}', { q: quote(stageLabel(d)) }) }
+      case 'projekt':
+        return { what: t('In die Pipeline {q} verschoben', { q: quote(d) }) }
+      case 'zustaendig':
+        if (!d) return { what: t('Zuständigkeit entfernt') }
+        return { what: norm(d) === norm(me) ? t('Sich selbst zuständig gemacht') : t('{person} zuständig gemacht', { person: who(d) }) }
+      case 'mitzustaendig_dazu':
+        return { what: t('{person} als weitere zuständige Person eingetragen', { person: who(d) }) }
+      case 'mitzustaendig_weg':
+        return { what: t('{person} als weitere zuständige Person ausgetragen', { person: who(d) }) }
+      case 'dringlichkeit':
+        return { what: d ? t('Dringlichkeit auf {p} gesetzt', { p: t(PRIO[d] || d) }) : t('Dringlichkeit entfernt') }
+      case 'faelligkeit':
+        return { what: d ? t('Fälligkeit auf {date} gesetzt', { date: fmtDate(d) }) : t('Fälligkeit entfernt') }
+      case 'titel':
+        return { what: t('Titel geändert') }
+      case 'archiv':
+        return { what: d === 'archiviert' ? t('Archiviert') : t('Aus dem Archiv geholt') }
+      case 'datei':
+        return { what: t('Datei {q} hochgeladen', { q: quote(d) }) }
+      case 'gewonnen':
+        return { what: t('Deal gewonnen'), detail: i.value_cents ? fmtEuro(i.value_cents) : '' }
+      case 'verloren':
+        return { what: t('Deal verloren') }
+      default:
+        return { what: t('Deal geändert') }
+    }
+  }
+  if (i.group === 'notiz') {
+    const text = String(i.text || '').trim()
+    return { what: t('Notiz geschrieben'), detail: text.length > NOTE_MAX ? text.slice(0, NOTE_MAX).trimEnd() + ' …' : text, note: true }
+  }
+  // Aktivitäten und Anrufe
+  const kind = activityKind(i.art).label
+  const title = i.titel && i.titel !== kind ? i.titel : ''
+  if (i.kind === 'geplant') return { what: t('{kind} geplant für {date}', { kind, date: fmtDate(i.faellig) }), detail: title }
+  const result = i.ergebnis ? (resultsFor(i.art).find((r) => r.value === i.ergebnis) || {}).label : ''
+  const parts = [title, result]
+  if (i.anruf) {
+    parts.push(i.anruf.richtung === 'ein' ? t('eingehend') : t('ausgehend'))
+    if (i.anruf.gespraech_s) parts.push(fmtSeconds(i.anruf.gespraech_s))
+    parts.push(t('über CloudTalk'))
+  }
+  return { what: t('{kind} erledigt', { kind }), detail: parts.filter(Boolean).join(' · ') }
+}
+
+// Wofür: Deal, sonst Kontakt, sonst Firma
+function target(i) {
+  const card = i.card_id ? getCard(i.card_id) : null
+  if (card) return { type: 'card', id: card.id, label: card.title }
+  if (i.card_id) return { type: 'none', label: t('[Deal nicht sichtbar]') }
+  const p = i.person_id ? getPerson(i.person_id) : null
+  if (p) return { type: 'person', id: p.id, label: p.name }
+  const o = i.org_id ? getOrg(i.org_id) : null
+  if (o) return { type: 'org', id: o.id, label: o.name }
+  return null
+}
+
+function Target({ tg, links }) {
+  if (!tg) return ''
+  if (!links || tg.type === 'none') return html`<span class="rp-target">${tg.label}</span>`
+  const go = () => (tg.type === 'card' ? openCard(tg.id) : navigate((tg.type === 'person' ? '/kontakte/' : '/firmen/') + tg.id))
+  return html`<button type="button" class="rp-target ct-link" onClick=${go}>${tg.label}</button>`
+}
+
+function Stat({ label, value, sub }) {
+  return html`<div class="rp-stat">
+    <span class="rp-stat-value">${value}</span>
+    <span class="rp-stat-label">${label}</span>
+    ${sub && html`<span class="rp-stat-sub">${sub}</span>`}
+  </div>`
+}
+
+function artSummary(byArt) {
+  const order = ['anruf', 'termin', 'mail', 'aufgabe', 'wiedervorlage']
+  return order
+    .filter((a) => byArt[a])
+    .map((a) => `${byArt[a]} ${activityKind(a).label}`)
+    .join(', ')
+}
+
+// Der Bericht selbst, auf der Seite (mit Links) und im Druck (ohne)
+export function ReportDoc({ report, email, from, to, links = true, createdAt = new Date().toISOString() }) {
+  const s = report.stats
+  const name = memberName(email) || email
+  return html`<article class="rp-doc">
+    <header class="rp-head">
+      <span class="kicker">${t('Tätigkeitsbericht')}</span>
+      <h2 class="rp-name">${name}</h2>
+      <p class="rp-meta">${t('{von} bis {bis}', { von: longDate(from), bis: longDate(to) })}</p>
+      <p class="rp-meta muted small">${t('Erstellt am {zeit} von {person}', { zeit: new Date(createdAt).toLocaleString(locale(), { dateStyle: 'medium', timeStyle: 'short' }), person: memberName(myEmail()) || myEmail() })}</p>
+    </header>
+
+    <section class="rp-stats" aria-label=${t('Zusammenfassung')}>
+      <${Stat} label=${t('Deals angelegt')} value=${s.dealsCreated} />
+      <${Stat} label=${t('Deals verschoben')} value=${s.dealsMoved} sub=${t('Spalte oder Pipeline')} />
+      <${Stat} label=${t('An andere vergeben')} value=${s.dealsGiven} />
+      <${Stat} label=${t('Gewonnen')} value=${s.won} sub=${s.wonCents ? fmtEuro(s.wonCents) : s.lost ? t('{n} verloren', { n: s.lost }) : ''} />
+      <${Stat} label=${t('Aktivitäten erledigt')} value=${s.actsDone} sub=${artSummary(s.byArt)} />
+      <${Stat} label=${t('Aktivitäten geplant')} value=${s.actsPlanned} />
+      <${Stat}
+        label=${t('Anrufe')}
+        value=${s.calls}
+        sub=${[s.calls ? t('{n} erreicht', { n: s.reached }) : '', s.talkSeconds ? t('{zeit} Gesprächszeit über CloudTalk', { zeit: fmtSeconds(s.talkSeconds) }) : ''].filter(Boolean).join(', ')}
+      />
+      <${Stat} label=${t('Notizen')} value=${s.notes} />
+      <${Stat} label=${t('Tage mit Tätigkeiten')} value=${s.activeDays} />
+    </section>
+
+    ${report.days.length === 0
+      ? html`<p class="rp-empty muted">${t('In diesem Zeitraum gibt es keine Tätigkeiten im CRM.')}</p>`
+      : report.days.map(
+          (day) => html`<section class="rp-day" key=${day.day}>
+            <h3 class="rp-day-head">${dayHead(day.day)} <span class="muted">${day.items.length === 1 ? t('1 Tätigkeit') : t('{n} Tätigkeiten', { n: day.items.length })}</span></h3>
+            <ul class="rp-list">
+              ${day.items.map((i) => {
+                const x = itemText(i, email)
+                const tg = target(i)
+                return html`<li class=${'rp-item rp-' + i.group} key=${i.id}>
+                  <span class="rp-time">${fmtTime(i.at)}</span>
+                  <span class="rp-what">
+                    <strong>${x.what}</strong>${i.via === 'claude' ? html` <span class="via-claude">${t('über Claude')}</span>` : ''}
+                    ${tg && html`<span class="rp-for"> · <${Target} tg=${tg} links=${links} /></span>`}
+                    ${x.detail && html`<span class=${'rp-detail' + (x.note ? ' rp-note' : '')}>${x.detail}</span>`}
+                  </span>
+                </li>`
+              })}
+            </ul>
+          </section>`
+        )}
+    <p class="rp-foot muted small">${t('Enthält Deals, Aktivitäten, Notizen und Anrufe aus dem CRM. Mails, Meetings und Chat sind nicht enthalten.')}</p>
+  </article>`
+}
+
+// Nur den Bericht drucken: eigener Bereich direkt unter <body>, alles andere blendet styles.css aus
+export function printReport(props) {
+  let root = document.getElementById('print-root')
+  if (!root) {
+    root = document.createElement('div')
+    root.id = 'print-root'
+    document.body.appendChild(root)
+  }
+  render(html`<${ReportDoc} ...${props} links=${false} />`, root)
+  const title = document.title
+  const name = memberName(props.email) || props.email
+  // Der Titel wird im Druckdialog zum Dateinamen des PDF
+  document.title = t('Tätigkeitsbericht {name} {von} bis {bis}', { name, von: props.from, bis: props.to })
+  document.body.classList.add('print-report')
+  const done = () => {
+    document.body.classList.remove('print-report')
+    document.title = title
+    render(null, root)
+  }
+  window.addEventListener('afterprint', done, { once: true })
+  window.print()
+}
+
+export function ActivityReport({ initialEmail = '' }) {
+  const people = reportPeople()
+  const [email, setEmail] = useState(() => norm(initialEmail) || local.get('beqcrm-bericht-person') || norm(myEmail()))
+  const [preset, setPreset] = useState(() => local.get('beqcrm-bericht-zeitraum') || 'woche')
+  const [range, setRange] = useState(() => presetRange(preset === 'eigen' ? 'woche' : preset))
+  const [events, setEvents] = useState(null)
+  const [error, setError] = useState(false)
+  const valid = range.from && range.to && range.from <= range.to
+
+  useEffect(() => {
+    if (initialEmail) setEmail(norm(initialEmail))
+  }, [initialEmail])
+
+  useEffect(() => {
+    if (!isAdmin() || !email || !valid) return
+    let stale = false
+    setEvents(null)
+    setError(false)
+    const b = periodBounds(range.from, range.to)
+    fetchReportEvents(email, b.startIso, b.endIso)
+      .then((list) => !stale && setEvents(list || []))
+      .catch(() => !stale && setError(true))
+    return () => {
+      stale = true
+    }
+  }, [email, range.from, range.to])
+
+  if (!isAdmin()) return html`<${Empty}>${t('Den Tätigkeitsbericht sehen nur Admins.')}<//>`
+
+  const choosePreset = (v) => {
+    setPreset(v)
+    local.set('beqcrm-bericht-zeitraum', v)
+    if (v !== 'eigen') setRange(presetRange(v))
+  }
+  const choosePerson = (v) => {
+    setEmail(v)
+    local.set('beqcrm-bericht-person', v)
+  }
+  const report =
+    events && valid
+      ? buildReport({ email, from: range.from, to: range.to, events, activities: state.db.aktivitaeten || [], notes: state.db.notes || [], deals: state.db.deals || [] })
+      : null
+
+  return html`<div class="rp">
+    <${Tile} title="Tätigkeitsbericht" cls="rp-controls">
+      <div class="rp-form">
+        <${Field} label="Person" htmlFor="rp-person">
+          <select id="rp-person" value=${email} onChange=${(e) => choosePerson(e.target.value)}>
+            ${!people.some((m) => norm(m.email) === email) && html`<option value=${email}>${memberName(email) || email}</option>`}
+            ${people.map((m) => html`<option value=${norm(m.email)} key=${m.email}>${m.name}${m.active ? '' : ' ' + t('(nicht mehr aktiv)')}</option>`)}
+          </select>
+        <//>
+        <div class="rp-period">
+          <span class="field-label">${t('Zeitraum')}</span>
+          <${Segmented} label="Zeitraum" options=${PRESETS} value=${preset} onChange=${choosePreset} />
+          ${preset === 'eigen' &&
+          html`<div class="rp-dates">
+            <label>${t('Von')} <input type="date" value=${range.from} max=${range.to || undefined} onInput=${(e) => setRange({ ...range, from: e.target.value })} /></label>
+            <label>${t('Bis')} <input type="date" value=${range.to} min=${range.from || undefined} onInput=${(e) => setRange({ ...range, to: e.target.value })} /></label>
+          </div>`}
+        </div>
+      </div>
+      <div class="rp-actions">
+        <button type="button" class="btn btn-primary" disabled=${!report} onClick=${() => printReport({ report, email, from: range.from, to: range.to })}>
+          <${Icon} name="file" size=${16} /> ${t('Als PDF')}
+        </button>
+        <span class="muted small">${t('Öffnet den Druckdialog. Dort „Als PDF sichern“ wählen.')}</span>
+      </div>
+    <//>
+
+    ${!valid
+      ? html`<${Empty}>${t('Bitte einen gültigen Zeitraum wählen.')}<//>`
+      : error
+        ? html`<p class="form-error">${t('Der Bericht lässt sich gerade nicht laden. Bitte gleich noch einmal versuchen.')}</p>`
+        : !report
+          ? html`<p class="muted">${t('Wird geladen …')}</p>`
+          : html`<div class="rp-preview"><${ReportDoc} report=${report} email=${email} from=${range.from} to=${range.to} /></div>`}
+  </div>`
+}
