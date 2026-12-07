@@ -1549,3 +1549,44 @@ export function seedWerbekosten(db) {
     }
   })
 }
+
+// Zeiterfassung (71_zeiten.sql), alles erfunden: drei Entwickler-Deals in „Intern Jonas“ mit
+// Zeiten von Jonas aus den letzten zwei Wochen, dazu eine Zeit von Anna
+export function seedZeiten(db) {
+  db.zeiten = db.zeiten || []
+  const board = db.projects.find((p) => p.name === 'Intern Jonas' && !p.archived)
+  if (!board) return
+  const stage = (kind) => (db.stages.find((s) => s.project_id === board.id && s.kind === kind) || {}).id
+  const created = daysAgo(20)
+  const deals = [
+    ['Anmeldung mit Google überarbeiten', 'doing'],
+    ['Export der Sales-Zahlen', 'todo'],
+    ['Fehler beim Mail-Abgleich beheben', 'done'],
+  ].map(([title, kind]) => {
+    const card = {
+      id: uid(), project_id: board.id, stage_id: stage(kind), title, description: null, person_id: null, org_id: null,
+      assignee: J, mitzustaendig: [], priority: kind === 'doing' ? 'hoch' : null, due_date: null, labels: [], archived: false,
+      created_by: J, created_at: created, updated_at: created, stage_changed_at: created,
+    }
+    db.cards.push(card)
+    return card
+  })
+  const entry = (card, person, day, hour, minutes, notiz, quelle = 'manuell') => {
+    const start = new Date(daysAgo(day, hour, 0))
+    const end = new Date(start.getTime() + minutes * 60000)
+    db.zeiten.push({
+      id: uid(), card_id: card.id, person, start_at: start.toISOString(), ende_at: end.toISOString(), minuten: minutes,
+      notiz, quelle, created_at: end.toISOString(), updated_at: end.toISOString(),
+    })
+  }
+  const [login, exp, bug] = deals
+  entry(bug, J, 12, 9, 150, 'Ursache gesucht')
+  entry(bug, J, 11, 13, 95, 'Korrektur und Test')
+  entry(login, J, 8, 9, 210, 'Neuer Ablauf entworfen')
+  entry(login, J, 7, 10, 180, null, 'timer')
+  entry(exp, J, 6, 14, 60, 'Felder abgestimmt')
+  entry(login, J, 4, 9, 240, 'Umsetzung', 'timer')
+  entry(login, J, 3, 9, 135, 'Tests')
+  entry(exp, J, 1, 11, 120, 'Erster Entwurf', 'timer')
+  entry(login, A, 2, 16, 30, 'Abnahme')
+}

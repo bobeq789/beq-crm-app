@@ -11,6 +11,8 @@
 // - meetings, die die Person angelegt hat oder in denen sie Teilnehmerin aus dem Team ist, mit
 //   den ersten 3 bis 4 Sätzen der Zusammenfassung (Wunsch vom 07.12.2026). Private Meetings kommen
 //   nur, wenn die Person, die den Bericht erstellt, sie ohnehin sieht (Zugriffsregeln, 49).
+// - zeiten der Person mit Beginn im Zeitraum (71_zeiten.sql, Wunsch vom 07.12.2026): je Eintrag eine
+//   Zeile, dazu Summen je Tag, Woche und Deal (timeSummary()). Laufende Uhren zählen nicht.
 // Nie: Mails (auch nicht als Anzahl, harte Regel), Notizen an Meetings, Transkripte, Termine aus
 // Kalendern, Chat.
 
@@ -79,7 +81,7 @@ export const meetingOfPerson = (m, me) => low(m.created_by) === me || (m.teilneh
 
 // data: { events, activities, notes, deals, meetings } (Zeilen aus der Datenbank)
 // Rückgabe: { stats, items (neueste zuerst), days: [{ day, items }] }
-export function buildReport({ email, from, to, events = [], activities = [], notes = [], deals = [], meetings = [] }) {
+export function buildReport({ email, from, to, events = [], activities = [], notes = [], deals = [], meetings = [], zeiten = [] }) {
   const me = low(email)
   const b = periodBounds(from, to)
   const items = []
@@ -129,6 +131,21 @@ export function buildReport({ email, from, to, events = [], activities = [], not
     })
   }
 
+  for (const z of zeiten) {
+    if (low(z.person) !== me || !z.ende_at || !inside(ms(z.start_at), b)) continue
+    items.push({
+      id: 'z:' + z.id,
+      at: z.start_at,
+      ende: z.ende_at,
+      group: 'zeit',
+      kind: 'erfasst',
+      minuten: Number(z.minuten) || Math.max(0, Math.round((ms(z.ende_at) - ms(z.start_at)) / 60000)),
+      notiz: z.notiz || '',
+      quelle: z.quelle || 'manuell',
+      card_id: z.card_id,
+    })
+  }
+
   items.sort((x, y) => String(y.at).localeCompare(String(x.at)))
   const days = []
   for (const it of items) {
@@ -168,5 +185,37 @@ export function reportStats(items, me) {
     notes: of('notiz').length,
     meetings: of('meeting').length,
     meetingMinutes: of('meeting').reduce((sum, i) => sum + i.dauer, 0),
+    timeEntries: of('zeit').length,
+    timeMinutes: of('zeit').reduce((sum, i) => sum + i.minuten, 0),
   }
 }
+
+// Montag der Woche (JJJJ-MM-TT, Ortszeit)
+export function weekStart(day) {
+  const d = new Date(day + 'T00:00:00')
+  d.setDate(d.getDate() - ((d.getDay() + 6) % 7))
+  return localDay(d.toISOString())
+}
+
+// Erfasste Zeit je Tag, je Woche (ab Montag) und je Deal, jeweils absteigend sortiert
+export function timeSummary(items) {
+  const times = items.filter((i) => i.group === 'zeit')
+  const add = (map, key, min) => map.set(key, (map.get(key) || 0) + min)
+  const days = new Map()
+  const weeks = new Map()
+  const deals = new Map()
+  for (const i of times) {
+    const day = localDay(i.at)
+    add(days, day, i.minuten)
+    add(weeks, weekStart(day), i.minuten)
+    add(deals, i.card_id, i.minuten)
+  }
+  const list = (map, key) => [...map].map(([k, minuten]) => ({ [key]: k, minuten }))
+  return {
+    total: times.reduce((s, i) => s + i.minuten, 0),
+    byDay: list(days, 'day').sort((a, b) => b.day.localeCompare(a.day)),
+    byWeek: list(weeks, 'week').sort((a, b) => b.week.localeCompare(a.week)),
+    byDeal: list(deals, 'card_id').sort((a, b) => b.minuten - a.minuten),
+  }
+}
+

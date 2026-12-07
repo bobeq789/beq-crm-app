@@ -1,7 +1,7 @@
 // Demo-Modus: Daten liegen nur in diesem Browser (localStorage). Gleiche Schnittstelle wie supabase.js.
 // Mit ?demo&gast sieht man die App so, wie ein Gast sie sieht.
 import { local, matches, uid, todayStr } from '../lib/util.js'
-import { buildSeed, seedPins, seedIntern, seedTemplates, seedTermine, seedAnrufe, seedKalender, seedCloudTalk, seedWerbekosten, demoAdCostRows, seedAnzeigen, demoAdRows, seedMeetingVisibility, seedTranscripts, DEMO_FIREFLIES, DEMO_DOCS, DEMO_ME, DEMO_GUEST, DEMO_TEAM } from './seed.js'
+import { buildSeed, seedPins, seedIntern, seedTemplates, seedTermine, seedAnrufe, seedKalender, seedCloudTalk, seedWerbekosten, demoAdCostRows, seedAnzeigen, demoAdRows, seedZeiten, seedMeetingVisibility, seedTranscripts, DEMO_FIREFLIES, DEMO_DOCS, DEMO_ME, DEMO_GUEST, DEMO_TEAM } from './seed.js'
 import { firefliesId, parseFirefliesMail, formatSentences } from '../lib/fireflies.js'
 import {
   prepareInsert,
@@ -53,6 +53,7 @@ import {
   personForNumber,
   callActivityRow,
   closeCallbacks,
+  hiddenForMe,
 } from './rules.js'
 import * as chat from './chat_rules.js'
 // „tr“ statt „t“, weil hier lokale Variablen „t“ heißen (Teammitglied, Zeitgeber)
@@ -120,6 +121,12 @@ export function createDemoApi({ asGuest = false, asMember = null } = {}) {
   if (!db.werbekosten_demo) {
     seedWerbekosten(db)
     db.werbekosten_demo = true
+    local.set(KEY, db)
+  }
+  // Zeiterfassung (71_zeiten.sql) für ältere Demo-Stände
+  if (!db.zeiten_demo) {
+    seedZeiten(db)
+    db.zeiten_demo = true
     local.set(KEY, db)
   }
   // Meta-Werbekampagnen je Anzeige (68_meta_anzeigen.sql) für ältere Demo-Stände
@@ -557,6 +564,11 @@ export function createDemoApi({ asGuest = false, asMember = null } = {}) {
       if ((table === 'notes' || table === 'meeting_persons' || table === 'meeting_deals') && r.meeting_id && !canSeeMeeting(find('meetings', r.meeting_id), me)) throw notAllowed()
       // Meetings am Deal (69_meeting_deals.sql): nur Deals, die die Person sieht
       if (table === 'meeting_deals' && !find('cards', r.card_id)) throw notAllowed()
+      // Zeiterfassung (71_zeiten.sql): nur an sichtbaren Deals, je Person eine laufende Uhr
+      if (table === 'zeiten') {
+        if (!find('cards', r.card_id) || hiddenForMe(db, me).cards.has(r.card_id)) throw notAllowed()
+        if (!r.ende_at && db.zeiten.some((z) => z.person === r.person && !z.ende_at)) throw dbError('23505', 'duplicate key value violates unique constraint "zeiten_eine_laufende"')
+      }
       if (table === 'cards') checkHolders(r)
       if (table === 'unteraufgaben') {
         checkSubtask(r)
@@ -607,6 +619,9 @@ export function createDemoApi({ asGuest = false, asMember = null } = {}) {
         else throw notAllowed()
       }
       if (table === 'meetings' && !canSeeMeeting(old, me)) throw dbError('PGRST116', 'not found')
+      // Zeiten ändert nur, wem sie gehören, auch kein Admin (71_zeiten.sql)
+      if (table === 'zeiten' && old.person !== String(me || '').toLowerCase()) throw dbError('PGRST116', 'not found')
+      if (table === 'zeiten' && 'ende_at' in patch && !patch.ende_at && old.ende_at && db.zeiten.some((z) => z.id !== id && z.person === old.person && !z.ende_at)) throw dbError('23505', 'zeiten_eine_laufende')
       if (table === 'notes' && old.meeting_id && !canSeeMeeting(find('meetings', old.meeting_id), me)) throw dbError('PGRST116', 'not found')
       // Wer eine Pipeline sieht, legen nur Admins fest (65_pipeline_nur_admins.sql)
       if (table === 'projects' && 'nur_admins' in patch && !!patch.nur_admins !== !!old.nur_admins && !isAdmin()) throw notAllowed()
@@ -662,6 +677,7 @@ export function createDemoApi({ asGuest = false, asMember = null } = {}) {
       // Privates Meeting löscht nur, wer es angelegt hat (49_meeting_sichtbar.sql)
       if (old && table === 'meetings' && old.privat && String(old.created_by || '').toLowerCase() !== String(me || '').toLowerCase()) throw notAllowed()
       if (old && (table === 'notes' || table === 'meeting_persons' || table === 'meeting_deals') && old.meeting_id && !canSeeMeeting(find('meetings', old.meeting_id), me)) throw notAllowed()
+      if (table === 'zeiten' && old && old.person !== String(me || '').toLowerCase()) throw notAllowed()
       // Aktivitäten löschen nur die eigenen oder Admins (19_aktivitaeten.sql)
       if (table === 'aktivitaeten' && old && old.owner !== me && !isAdmin()) throw notAllowed()
       // Unteraufgaben: wer sie angelegt hat, die Hauptperson der Aufgabe oder Admins (36_meine_pipeline.sql)

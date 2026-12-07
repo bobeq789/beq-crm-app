@@ -42,8 +42,8 @@ export const EN_REPORT = {
   'In diesem Zeitraum gibt es keine Tätigkeiten im CRM.': 'There is no activity in the CRM in this period.',
   '1 Tätigkeit': '1 entry',
   '{n} Tätigkeiten': '{n} entries',
-  'Enthält Deals, Aktivitäten, Notizen, Anrufe und Meetings (gekürzte Zusammenfassung) aus dem CRM. Mails, Transkripte und Chat sind nicht enthalten. Private Meetings stehen nur drin, wenn du sie selbst sehen darfst.':
-    'Contains deals, activities, notes, calls and meetings (shortened summary) from the CRM. Mails, transcripts and chat are not included. Private meetings only appear if you are allowed to see them yourself.',
+  'Enthält Deals, Aktivitäten, Notizen, Anrufe, erfasste Zeiten und Meetings (gekürzte Zusammenfassung) aus dem CRM. Mails, Transkripte und Chat sind nicht enthalten. Private Meetings stehen nur drin, wenn du sie selbst sehen darfst.':
+    'Contains deals, activities, notes, calls, tracked time and meetings (shortened summary) from the CRM. Mails, transcripts and chat are not included. Private meetings only appear if you are allowed to see them yourself.',
   'Meeting {q}': 'Meeting {q}',
   'Am Meeting {q} teilgenommen': 'Took part in meeting {q}',
   'privat': 'private',

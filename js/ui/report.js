@@ -9,7 +9,8 @@
 import { html, render, useState, useEffect } from '../lib/preact.js'
 import { Icon } from '../lib/icons.js'
 import { fmtDate, fmtEuro, fmtTime, todayStr, addDays, norm, local } from '../lib/util.js'
-import { buildReport, periodBounds } from '../lib/report.js'
+import { buildReport, periodBounds, timeSummary } from '../lib/report.js'
+import { hm } from '../lib/zeiten.js'
 import { state, isAdmin, myEmail, memberName, getCard, getPerson, getOrg, activityKind, resultsFor, fetchReportEvents, fetchReportMeetings } from '../store.js'
 import { openCard, navigate } from '../router.js'
 import { Tile, Empty, Field, Segmented, Avatar } from './common.js'
@@ -97,6 +98,10 @@ export function itemText(i, me) {
     const text = String(i.text || '').trim()
     return { what: t('Notiz geschrieben'), detail: text.length > NOTE_MAX ? text.slice(0, NOTE_MAX).trimEnd() + ' …' : text, note: true }
   }
+  if (i.group === 'zeit') {
+    const meta = [t('{von} bis {bis}', { von: fmtTime(i.at), bis: fmtTime(i.ende) }), i.quelle === 'timer' ? t('mit der Uhr') : ''].filter(Boolean).join(' · ')
+    return { what: t('{d} Std. erfasst', { d: hm(i.minuten) }), meta, detail: i.notiz || '' }
+  }
   if (i.group === 'meeting') {
     const what = i.kind === 'angelegt' ? t('Meeting {q}', { q: quote(i.titel) }) : t('Am Meeting {q} teilgenommen', { q: quote(i.titel) })
     const meta = [i.dauer ? t('{n} Minuten', { n: i.dauer }) : '', i.privat ? t('privat') : ''].filter(Boolean).join(' · ')
@@ -153,6 +158,36 @@ function artSummary(byArt) {
     .join(', ')
 }
 
+// Zeiten (71_zeiten.sql): Summen je Deal, je Woche (ab Montag, nur bei mehr als einer) und je Tag
+function TimeSummary({ report, links }) {
+  const sum = timeSummary(report.items)
+  const row = (label, minuten, key) => html`<tr key=${key}><td>${label}</td><td>${t('{d} Std.', { d: hm(minuten) })}</td></tr>`
+  return html`<section class="rp-time-sum time-sum" aria-label=${t('Erfasste Zeit')}>
+    <h3 class="rp-day-head rp-sum-head">${t('Erfasste Zeit')} <span class="muted">${t('{d} Std.', { d: hm(sum.total) })}</span></h3>
+    <div class="time-sum-grid">
+      <div>
+        <h4>${t('Je Deal')}</h4>
+        <table><tbody>
+          ${sum.byDeal.map((x) => {
+            const card = getCard(x.card_id)
+            const label = !card ? t('[Deal nicht sichtbar]') : links ? html`<button type="button" class="ct-link rp-target" onClick=${() => openCard(card.id)}>${card.title}</button>` : card.title
+            return row(label, x.minuten, x.card_id)
+          })}
+        </tbody></table>
+      </div>
+      ${sum.byWeek.length > 1 &&
+      html`<div>
+        <h4>${t('Je Woche')}</h4>
+        <table><tbody>${sum.byWeek.map((x) => row(t('Woche ab {date}', { date: fmtDate(x.week) }), x.minuten, x.week))}</tbody></table>
+      </div>`}
+      <div>
+        <h4>${t('Je Tag')}</h4>
+        <table><tbody>${sum.byDay.map((x) => row(fmtDate(x.day), x.minuten, x.day))}</tbody></table>
+      </div>
+    </div>
+  </section>`
+}
+
 // Der Bericht selbst, auf der Seite (mit Links) und im Druck (ohne)
 export function ReportDoc({ report, email, from, to, links = true, createdAt = new Date().toISOString() }) {
   const s = report.stats
@@ -179,8 +214,11 @@ export function ReportDoc({ report, email, from, to, links = true, createdAt = n
       />
       <${Stat} label=${t('Notizen')} value=${s.notes} />
       <${Stat} label=${t('Meetings')} value=${s.meetings} sub=${s.meetingMinutes ? t('{n} Minuten', { n: s.meetingMinutes }) : ''} />
+      ${s.timeMinutes > 0 && html`<${Stat} label=${t('Erfasste Zeit')} value=${t('{d} Std.', { d: hm(s.timeMinutes) })} sub=${s.timeEntries === 1 ? t('1 Eintrag') : t('{n} Einträge', { n: s.timeEntries })} />`}
       <${Stat} label=${t('Tage mit Tätigkeiten')} value=${s.activeDays} />
     </section>
+
+    ${s.timeMinutes > 0 && html`<${TimeSummary} report=${report} links=${links} />`}
 
     ${report.days.length === 0
       ? html`<p class="rp-empty muted">${t('In diesem Zeitraum gibt es keine Tätigkeiten im CRM.')}</p>`
@@ -204,7 +242,7 @@ export function ReportDoc({ report, email, from, to, links = true, createdAt = n
             </ul>
           </section>`
         )}
-    <p class="rp-foot muted small">${t('Enthält Deals, Aktivitäten, Notizen, Anrufe und Meetings (gekürzte Zusammenfassung) aus dem CRM. Mails, Transkripte und Chat sind nicht enthalten. Private Meetings stehen nur drin, wenn du sie selbst sehen darfst.')}</p>
+    <p class="rp-foot muted small">${t('Enthält Deals, Aktivitäten, Notizen, Anrufe, erfasste Zeiten und Meetings (gekürzte Zusammenfassung) aus dem CRM. Mails, Transkripte und Chat sind nicht enthalten. Private Meetings stehen nur drin, wenn du sie selbst sehen darfst.')}</p>
   </article>`
 }
 
@@ -276,7 +314,7 @@ export function ActivityReport({ initialEmail = '' }) {
   }
   const report =
     events && valid
-      ? buildReport({ email, from: range.from, to: range.to, events, activities: state.db.aktivitaeten || [], notes: state.db.notes || [], deals: state.db.deals || [], meetings })
+      ? buildReport({ email, from: range.from, to: range.to, events, activities: state.db.aktivitaeten || [], notes: state.db.notes || [], deals: state.db.deals || [], meetings, zeiten: state.db.zeiten || [] })
       : null
 
   return html`<div class="rp">

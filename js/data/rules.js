@@ -25,13 +25,13 @@ export const EXTRA_TABLES = ['card_events', 'card_seen']
 
 // Beim Start geladen, aber verzichtbar: fehlt die Tabelle (SQL-Datei noch nicht
 // ausgeführt), bleibt die Liste einfach leer
-export const OPTIONAL_TABLES = ['project_shares', 'products', 'deals', 'deal_items', 'mailboxes', 'aktivitaeten', 'unteraufgaben', 'kalender_abos', 'meeting_deals']
+export const OPTIONAL_TABLES = ['project_shares', 'products', 'deals', 'deal_items', 'mailboxes', 'aktivitaeten', 'unteraufgaben', 'kalender_abos', 'meeting_deals', 'zeiten']
 
 // Nur im Demo-Modus: Dateien an Aufgaben (in Supabase liegen sie im Storage, nicht in einer Tabelle)
 export const DEMO_TABLES = ['files', 'nachfass_aus', 'nutzer_gesehen', 'nutzer_einstellungen', 'mail_spuren', 'kontakt_altdaten', 'chat_raeume', 'chat_mitglieder', 'chat_nachrichten', 'chat_gelesen', 'chat_reaktionen', 'chat_dateien', 'postfach_kalender']
 
-const WITH_UPDATED_AT = new Set(['projects', 'organizations', 'persons', 'meetings', 'cards', 'notes', 'events', 'products', 'deals', 'aktivitaeten', 'unteraufgaben'])
-const WITH_CREATED_AT = new Set(['team_members', 'projects', 'stages', 'organizations', 'persons', 'meetings', 'cards', 'card_shares', 'project_shares', 'notes', 'emails', 'products', 'deals', 'deal_items', 'aktivitaeten', 'unteraufgaben', 'meeting_deals'])
+const WITH_UPDATED_AT = new Set(['projects', 'organizations', 'persons', 'meetings', 'cards', 'notes', 'events', 'products', 'deals', 'aktivitaeten', 'unteraufgaben', 'zeiten'])
+const WITH_CREATED_AT = new Set(['team_members', 'projects', 'stages', 'organizations', 'persons', 'meetings', 'cards', 'card_shares', 'project_shares', 'notes', 'emails', 'products', 'deals', 'deal_items', 'aktivitaeten', 'unteraufgaben', 'meeting_deals', 'zeiten'])
 
 const DEFAULTS = {
   team_members: { role: 'mitglied', active: true, sales_team: null, team_lead: false, super_admin: false },
@@ -55,6 +55,8 @@ const DEFAULTS = {
   meeting_persons: {},
   // Meetings am Deal (69_meeting_deals.sql)
   meeting_deals: { auto: false, created_by: null },
+  // Zeiterfassung (71_zeiten.sql)
+  zeiten: { ende_at: null, minuten: null, notiz: null, quelle: 'manuell' },
   cards: {
     description: null,
     person_id: null,
@@ -142,7 +144,26 @@ export function prepareInsert(table, row, me) {
   }
   // Wer geteilt hat (Standardwert in 05_projekte_teilen.sql)
   if ((table === 'card_shares' || table === 'project_shares') && me && !r.created_by) r.created_by = me
+  if (table === 'zeiten') timeEntryClean(r, null, me)
   return r
+}
+
+// Zeiterfassung wie tg_zeiten_vorher() in 71_zeiten.sql: Person aus der Anmeldung, Minuten und
+// Notiz von der Datenbank, nichts in der Zukunft, höchstens 24 Stunden, Ende nach Beginn
+export function timeEntryClean(r, old, me) {
+  if (me) r.person = old ? old.person : lower(me)
+  if (old) r.created_at = old.created_at
+  r.quelle = r.quelle || 'manuell'
+  r.notiz = String(r.notiz || '').trim() || null
+  const start = Date.parse(r.start_at)
+  const end = r.ende_at ? Date.parse(r.ende_at) : null
+  const soon = Date.now() + 5 * 60000
+  if (!Number.isFinite(start)) throw dbError('22023', 'Bitte einen Beginn eintragen.')
+  if (me && (start > soon || (end !== null && end > soon))) throw dbError('22023', 'Eine Zeit kann nicht in der Zukunft liegen.')
+  if (end !== null && end <= start) throw dbError('23514', 'zeiten_ende')
+  if (end !== null && end - start > 24 * 3600000) throw dbError('23514', 'zeiten_dauer')
+  if (r.notiz && r.notiz.length > 500) throw dbError('23514', 'zeiten_notiz')
+  r.minuten = end === null ? null : Math.max(0, Math.round((end - start) / 60000))
 }
 
 // Geänderter Datensatz: updated_at, Spaltenwechsel, Autor bleibt. me: wer ändert (für „vergeben von“)
@@ -176,6 +197,7 @@ export function prepareUpdate(table, old, patch, me = null) {
     }
     activityResultClean(r, old, me)
   }
+  if (table === 'zeiten') timeEntryClean(r, old, me)
   return r
 }
 
@@ -326,6 +348,11 @@ export function memberView(db, me) {
     meetings: db.meetings.filter((m) => visible.has(m.id)).map(withoutTranscript),
     meeting_persons: db.meeting_persons.filter((x) => visible.has(x.meeting_id)),
     meeting_deals: (db.meeting_deals || []).filter((x) => visible.has(x.meeting_id)),
+    // Zeiterfassung (71_zeiten.sql): eigene, Admins alle, Gäste nie
+    zeiten: (db.zeiten || []).filter((z) => {
+      const t = (db.team_members || []).find((x) => x.email === me && x.active)
+      return t && t.role !== 'gast' && (t.role === 'admin' || z.person === lower(me))
+    }),
     notes: db.notes.filter((n) => !n.meeting_id || visible.has(n.meeting_id)),
   }
   if (!hidden.projects.size) return view
@@ -448,6 +475,7 @@ export function cascadeDelete(db, table, id) {
     if (db.aktivitaeten) drop('aktivitaeten', 'card_id')
     if (db.unteraufgaben) drop('unteraufgaben', 'card_id')
     if (db.meeting_deals) drop('meeting_deals', 'card_id')
+    if (db.zeiten) drop('zeiten', 'card_id')
     if (db.deals) {
       const gone = new Set(db.deals.filter((d) => d.card_id === id).map((d) => d.id))
       db.deals = db.deals.filter((d) => d.card_id !== id)

@@ -620,6 +620,38 @@ body.panel-open { overflow: hidden; }
 .update-bar { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; background: var(--surface); border-radius: var(--radius); padding: 10px 12px 10px 16px; margin: 0 0 16px; }
 .update-bar > svg { color: var(--accent-text); flex: none; }
 .update-bar > span { flex: 1; min-width: 160px; font-weight: 500; }
+/* Zeiterfassung (71_zeiten.sql): Leiste „Uhr läuft“ und Abschnitt „Zeit“ im Deal */
+.timer-bar { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; background: var(--surface); border-radius: var(--radius); padding: 8px 12px 8px 14px; margin: 0 0 16px; }
+.timer-dot { width: 10px; height: 10px; border-radius: 50%; background: var(--green); flex: none; animation: timer-pulse 2s ease-in-out infinite; }
+@keyframes timer-pulse { 50% { opacity: 0.35; } }
+@media (prefers-reduced-motion: reduce) { .timer-dot { animation: none; } }
+.timer-text { flex: 1; min-width: 160px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.timer-text b { font-variant-numeric: tabular-nums; }
+.time-bar { display: flex; gap: 8px; flex-wrap: wrap; margin: 0 0 10px; }
+.time-total { font-weight: 400; margin-left: 6px; text-transform: none; letter-spacing: 0; color: var(--muted); }
+.time-when svg { display: inline-block; vertical-align: -2px; }
+.time-list { list-style: none; margin: 0; padding: 0; }
+.time-row { display: flex; align-items: flex-start; gap: 12px; padding: 8px 0; border-top: 1px solid var(--line); }
+.time-row:first-child { border-top: 0; }
+.time-dur { font-weight: 600; font-variant-numeric: tabular-nums; min-width: 44px; }
+.time-running .time-dur { color: var(--accent-text); }
+.time-main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.time-when svg { vertical-align: -2px; }
+.time-actions { display: flex; gap: 2px; }
+.time-row-edit { display: block; }
+.time-form { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px 10px; background: var(--surface); border-radius: var(--radius); padding: 12px; margin: 0 0 10px; }
+.time-field { display: flex; flex-direction: column; gap: 4px; font-size: 13px; font-weight: 500; min-width: 0; }
+.time-field input { width: 100%; min-width: 0; }
+.time-field-wide, .time-hint, .time-form-foot { grid-column: 1 / -1; }
+.time-hint { margin: 0; }
+.time-form-foot { display: flex; justify-content: flex-end; gap: 8px; }
+@media (max-width: 520px) { .time-form { grid-template-columns: 1fr 1fr; } .time-field:nth-child(3) { grid-column: 1 / -1; } }
+.time-sum { margin: 20px 0 16px; }
+.time-sum-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 4px 24px; }
+.time-sum h4 { margin: 12px 0 6px; font-size: 14px; }
+.time-sum table { width: 100%; border-collapse: collapse; font-size: 14px; }
+.time-sum td { padding: 4px 0; border-top: 1px solid var(--line); }
+.time-sum td:last-child { text-align: right; font-variant-numeric: tabular-nums; font-weight: 600; white-space: nowrap; padding-left: 12px; }
 .toast-text { flex: 1; overflow-wrap: anywhere; }
 .toast-error { background: var(--red); }
 .toast-action { border: 0; background: transparent; color: var(--green); font-weight: 700; padding: 0 10px; min-height: 40px; border-radius: 8px; }

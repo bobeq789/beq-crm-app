@@ -9,6 +9,7 @@ import { prepareInsert, prepareUpdate, afterInsert, afterUpdate, cascadeDelete, 
 import { parseGeminiMail, sameTitle, isGeminiMail } from './lib/gemini.js'
 import { firefliesId, isFirefliesMail, firefliesTitle } from './lib/fireflies.js'
 import { similarDeals } from './lib/dupes.js'
+import { hm } from './lib/zeiten.js'
 import { templateValues, sortTemplates } from './lib/templates.js'
 import { createDemoApi } from './data/demo.js'
 import { createSupabaseApi } from './data/supabase.js'
@@ -197,6 +198,12 @@ export function errorText(err) {
   if (/Es wartet keine Adresse|Der Code ist abgelaufen|Zu viele Codes|E-Mail-Adresse sieht nicht|nur für Teammitglieder im CRM/i.test(msg)) return t(msg)
   // Meldungen aus 64_cloudtalk.sql (Anrufe ohne Kontakt)
   if (/Diesen Anruf gibt es nicht mehr|Diesen Kontakt gibt es nicht mehr/i.test(msg)) return t(msg)
+  // Zeiterfassung (71_zeiten.sql)
+  if (/Zeit kann nicht in der Zukunft|Bitte einen Beginn/i.test(msg)) return t(msg)
+  if (/zeiten_eine_laufende/i.test(msg)) return t('Bei dir läuft schon eine Uhr. Bitte zuerst stoppen.')
+  if (/zeiten_ende/i.test(msg)) return t('Das Ende muss nach dem Beginn liegen.')
+  if (/zeiten_dauer/i.test(msg)) return t('Eine Zeit darf höchstens 24 Stunden lang sein.')
+  if (/zeiten_notiz/i.test(msg)) return t('Die Notiz ist zu lang (höchstens 500 Zeichen).')
   if (code === '42501' || /row-level security|permission denied/i.test(msg)) return t('Keine Berechtigung für diese Änderung.')
   if (code === '23503') return t('Das geht nicht, weil noch Einträge daran hängen.')
   if (code === '23505') return t('Diesen Eintrag gibt es schon.')
@@ -2292,6 +2299,59 @@ export async function unlinkMeetingDeal(row) {
   if (!row) return false
   return remove('meeting_deals', row.id)
 }
+
+// ------------------------------------------------------------
+// Zeiterfassung (71_zeiten.sql, Wunsch vom 07.12.2026)
+// ------------------------------------------------------------
+// Zeiten hängen am Deal (Entwickler-Deals liegen in „Intern <Name>“). Sehen: eigene, Admins alle.
+// Erfassen per Uhr (Start, Stopp) oder von Hand. Je Person läuft höchstens eine Uhr.
+const DAY_MS = 24 * 3600000
+export const timeEntries = () => state.db.zeiten || []
+export const timesOfCard = (cardId) =>
+  timeEntries()
+    .filter((z) => z.card_id === cardId)
+    .sort((a, b) => String(b.start_at).localeCompare(String(a.start_at)))
+export const runningTimer = () => timeEntries().find((z) => !z.ende_at && norm(z.person) === norm(myEmail())) || null
+// Minuten eines Eintrags, bei laufender Uhr bis jetzt
+export function entryMinutes(z, now = Date.now()) {
+  if (!z) return 0
+  if (z.ende_at) return Number(z.minuten ?? Math.round((Date.parse(z.ende_at) - Date.parse(z.start_at)) / 60000)) || 0
+  return Math.max(0, Math.floor((now - Date.parse(z.start_at)) / 60000))
+}
+// Abschnitt „Zeit“ am Deal: in internen Pipelines immer, sonst nur, wenn schon Zeiten da sind. Gäste nie.
+export function showsTimeSection(card) {
+  if (!card || isGuest() || !state.db.zeiten) return false
+  const project = getProject(card.project_id)
+  return (project && project.bereich === 'intern') || timesOfCard(card.id).length > 0
+}
+export async function startTimer(card) {
+  if (!card) return null
+  const run = runningTimer()
+  if (run && run.card_id === card.id) return run
+  if (run) await stopTimer({ quiet: true })
+  const row = await insert('zeiten', { card_id: card.id, start_at: new Date().toISOString(), quelle: 'timer' })
+  if (row) toast(t('Uhr läuft für „{q}“.', { q: card.title }))
+  return row
+}
+// Stoppen: unter einer Minute wird nichts gespeichert, mehr als 24 Stunden werden gekappt
+export async function stopTimer(opts = {}) {
+  const run = runningTimer()
+  if (!run) return null
+  const start = Date.parse(run.start_at)
+  const end = Math.min(Date.now(), start + DAY_MS)
+  const card = getCard(run.card_id)
+  if (end - start < 60000) {
+    await remove('zeiten', run.id)
+    if (!opts.quiet) toast(t('Weniger als eine Minute, nichts gespeichert.'))
+    return null
+  }
+  const saved = await update('zeiten', run.id, { ende_at: new Date(end).toISOString() })
+  if (saved && !opts.quiet) toast(t('{d} Std. erfasst für „{q}“.', { d: hm(saved.minuten), q: card ? card.title : '' }))
+  return saved
+}
+export const addTimeEntry = (row) => insert('zeiten', { quelle: 'manuell', ...row })
+export const saveTimeEntry = (id, patch) => update('zeiten', id, patch)
+export const deleteTimeEntry = (id) => remove('zeiten', id)
 
 // Offene Aufgaben: nicht erledigt und nicht archiviert
 export function isOpen(card) {

@@ -8,6 +8,7 @@ import { useRoute } from './router.js'
 import { local } from './lib/util.js'
 import { Dialogs, Toasts, useMedia, SIDEBAR_QUERY } from './ui/common.js'
 import { Sidebar } from './ui/sidebar.js'
+import { TimerBar } from './ui/zeiten.js'
 import { Overview, overviewCount } from './ui/overview.js'
 import { Board } from './ui/board.js'
 import { TeamPage } from './ui/team.js'
@@ -229,6 +230,7 @@ function Shell({ route }) {
     </header>`}
     <main class=${'content' + (section === 'board' ? ' content-wide' : '')} id="inhalt">
       ${state.updateReady && html`<${UpdateBar} />`}
+      ${!guest && html`<${TimerBar} />`}
       <${Page} route=${route} />
     </main>
     ${nav.length > 1 &&

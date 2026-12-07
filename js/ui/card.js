@@ -36,9 +36,11 @@ import {
   dealOf,
   notesFor,
   meetingsOfCard,
+  showsTimeSection,
 } from '../store.js'
 import { closeCard, setLeaveGuard } from '../router.js'
 import { CardMeetings, cardHasMeetings } from './meetingdeals.js'
+import { CardTime } from './zeiten.js'
 import { draftFromCard, cardDraftPatch, isDraftDirty, rebaseDraft } from '../lib/draft.js'
 import { Field, MultiSelect, PrioBadge, PriorityPicker, ProjectSelect, EntityPicker, Notes, Dot, LinkText, brandSafe, LabelPicker, Labels, useOverlay, Modal, CallButton } from './common.js'
 import { History } from './history.js'
@@ -513,12 +515,15 @@ export function CardPanel({ id }) {
   const openActs = activitiesOfCard(card.id).filter((a) => !a.erledigt_at).length
   const showMeetings = cardHasMeetings(card)
   const meetingCount = showMeetings ? meetingsOfCard(card).length : 0
+  // Zeiterfassung (71_zeiten.sql): in internen Pipelines und wo schon Zeiten stehen
+  const showTime = showsTimeSection(card)
   // Sprungleiste (neues Design vom 06.12.2026): alle Abschnitte bleiben untereinander, ein Klick
   // scrollt im Fenster dorthin
   const jumps = [
     { id: 'deal-sec-overview', label: t('Überblick') },
     { id: 'deal-sec-value', label: t('Wert und Status') },
     { id: 'deal-sec-acts', label: t('Aktivitäten'), n: openActs },
+    ...(showTime ? [{ id: 'deal-sec-time', label: t('Zeit') }] : []),
     { id: 'deal-sec-notes', label: t('Notizen'), n: noteCount },
     // Meetings am Deal (69_meeting_deals.sql), nur wenn es welche gibt oder welche passen
     ...(showMeetings ? [{ id: 'deal-sec-meetings', label: t('Meetings'), n: meetingCount }] : []),
@@ -611,6 +616,11 @@ export function CardPanel({ id }) {
     <section class="deal-section" id="deal-sec-acts">
       <${ActivitySection} list=${activitiesOfCard(card.id)} here="card" target=${{ card_id: card.id }} card=${card} />
     </section>
+
+    ${showTime &&
+    html`<section class="deal-section" id="deal-sec-time" aria-labelledby="deal-sec-time-t">
+      <${CardTime} card=${card} />
+    </section>`}
 
     <section class="deal-section" aria-labelledby="deal-sec-desc">
       <h3 class="deal-section-title" id="deal-sec-desc">${t('Beschreibung')}</h3>

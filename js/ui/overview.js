@@ -628,6 +628,10 @@ export function Overview() {
       kicker=${fmtDateLong()}
       title=${name ? greeting(name) : t('Übersicht')}
       actions=${html`<div class="ov-head-actions">
+        ${!isGuest() &&
+        html`<button type="button" class="btn btn-primary btn-small ov-new-deal" onClick=${() => openDialog({ kind: 'new-task', title: '' })}>
+          <${Icon} name="plus" size=${16} /> ${t('Neuer Deal')}
+        </button>`}
         <${Segmented}
           label="Welche Deals"
           value=${scope}
