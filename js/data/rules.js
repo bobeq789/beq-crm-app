@@ -550,6 +550,49 @@ function event(cardId, actor, kind, detail, at) {
   return { id: uid(), card_id: cardId, at: at || nowIso(), actor: actor || null, kind, detail: detail ?? null }
 }
 
+// Gesendete Mail im Verlauf wie mail_verlauf() in 76_mail_verlauf.sql: je Kontakt unter den
+// Empfängern (nicht Team, kein Postfach) ein Eintrag an jedem offenen Deal, mit Sendezeit, ohne Person
+// und ohne Text der Mail. Gibt neue Einträge zurück.
+export function mailHistoryEvents(db, mail) {
+  const low = (x) => String(x || '').trim().toLowerCase()
+  if (!mail || mail.direction !== 'out' || !mail.sent_at) return []
+  const team = new Set((db.team_members || []).map((t) => low(t.email)))
+  const boxes = new Set((db.mailboxes || []).map((b) => low(b.address)))
+  const to = [...(mail.to_emails || []), ...(mail.cc_emails || [])].map(low)
+  const from = low(mail.from_email)
+  const member = (db.team_members || []).find((t) => low(t.email) === from && t.active !== false && t.role !== 'gast')
+  const box = (db.mailboxes || []).find((b) => low(b.address) === low(mail.mailbox))
+  const sender = member ? from : box ? low(box.owner) : null
+  const done = new Set((db.stages || []).filter((x) => x.kind === 'done').map((x) => x.id))
+  const archivedProjects = new Set((db.projects || []).filter((x) => x.archived).map((x) => x.id))
+  const closed = new Set((db.deals || []).filter((d) => d.status && d.status !== 'offen').map((d) => d.card_id))
+  const subject = String(mail.subject || '').replace(/\s+/g, ' ').trim()
+  const detail = JSON.stringify({
+    email_id: mail.id,
+    ...(subject ? { betreff: subject } : {}),
+    von: from,
+    ...(mail.from_name ? { von_name: mail.from_name } : {}),
+    ...(sender ? { absender: sender } : {}),
+    an: (mail.to_emails || []).map(low),
+    ...((mail.cc_emails || []).length ? { cc: mail.cc_emails.map(low) } : {}),
+    ...((mail.attachments || []).length ? { anhaenge: mail.attachments.length } : {}),
+  })
+  const out = []
+  const linked = [...new Set((db.email_persons || []).filter((x) => x.email_id === mail.id).map((x) => x.person_id))]
+  for (const personId of linked) {
+    const person = (db.persons || []).find((x) => x.id === personId)
+    const addrs = ((person && person.emails) || []).map(low).filter(Boolean)
+    if (!addrs.length || !addrs.some((a) => to.includes(a)) || addrs.includes(from)) continue
+    if (addrs.some((a) => team.has(a) || boxes.has(a))) continue
+    for (const c of db.cards || []) {
+      if (c.person_id !== personId || c.archived || done.has(c.stage_id) || archivedProjects.has(c.project_id) || closed.has(c.id)) continue
+      const dup = [...(db.card_events || []), ...out].some((e) => e.card_id === c.id && e.kind === 'mail' && String(e.detail || '').includes(`"email_id":"${mail.id}"`))
+      if (!dup) out.push(event(c.id, null, 'mail', detail, mail.sent_at))
+    }
+  }
+  return out
+}
+
 export function cardEventsFor(db, op, oldCard, card, actor) {
   const stageName = (id) => (db.stages.find((s) => s.id === id) || {}).name || ''
   const projectName = (id) => (db.projects.find((p) => p.id === id) || {}).name || ''

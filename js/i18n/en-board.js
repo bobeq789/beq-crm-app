@@ -129,6 +129,12 @@ export const EN_BOARD = {
   'Du hast die Fälligkeit entfernt': 'You removed the due date',
   'Du hast die Zuständigkeit entfernt': 'You removed the owner',
   'Du hast eine Notiz geschrieben': 'You wrote a note',
+  // Gesendete Mails im Verlauf (76_mail_verlauf.sql)
+  'Du hast die Mail {q} an {an} gesendet': 'You sent the email {q} to {an}',
+  '{who} hat die Mail {q} an {an} gesendet': '{who} sent the email {q} to {an}',
+  '(aus {box})': '(from {box})',
+  'und {n} weitere': 'and {n} more',
+  'Mail öffnen': 'Open email',
   'Du hast etwas geändert': 'You changed something',
   'Du hast ihn angelegt': 'You created it',
   'Du hast ihn archiviert': 'You archived it',

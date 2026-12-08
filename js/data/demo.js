@@ -36,6 +36,7 @@ import {
   OPTIONAL_TABLES,
   DEMO_TABLES,
   cardEventsFor,
+  mailHistoryEvents,
   noteEventsFor,
   cardFlags,
   cardGiven,
@@ -117,6 +118,12 @@ export function createDemoApi({ asGuest = false, asMember = null } = {}) {
   if (!db.cloudtalk_demo) {
     seedCloudTalk(db)
     db.cloudtalk_demo = true
+    local.set(KEY, db)
+  }
+  // Gesendete Mails im Verlauf (76_mail_verlauf.sql) für ältere Demo-Stände
+  if (!db.mail_verlauf_demo) {
+    for (const m of db.emails || []) db.card_events.push(...mailHistoryEvents(db, m))
+    db.mail_verlauf_demo = true
     local.set(KEY, db)
   }
   // Kosten pro Lead (67_werbekosten.sql): Kampagnen, Werbekosten und Leads für ältere Demo-Stände
@@ -1055,10 +1062,15 @@ export function createDemoApi({ asGuest = false, asMember = null } = {}) {
           subject: payload.betreff || '', sent_at: now, body, attachments: files.map((f) => f.name),
           attachment_list: files, snippet: body.slice(0, 140), labels: ['SENT'], mailboxes: [box.address], created_at: now,
         })
-        for (const addr of to) {
+        const sent = db.emails[db.emails.length - 1]
+        for (const addr of [...to, ...sent.cc_emails]) {
           const person = db.persons.find((p) => (p.emails || []).map((e) => e.toLowerCase()).includes(addr))
-          if (person) db.email_persons.push({ id: crypto.randomUUID(), email_id: id, person_id: person.id })
+          if (person && !db.email_persons.some((x) => x.email_id === id && x.person_id === person.id)) {
+            db.email_persons.push({ id: crypto.randomUUID(), email_id: id, person_id: person.id })
+          }
         }
+        // Verlauf der offenen Deals des Kontakts (76_mail_verlauf.sql)
+        db.card_events.push(...mailHistoryEvents(db, sent))
         // Mail-Verfolgung: Spur ohne Ereignisse, Links aus dem eigenen Text (wie google-mail)
         if (payload.verfolgen === true) {
           const links = [...new Set(String(payload.text || '').match(/\bhttps?:\/\/[^\s<>"]*[^\s<>".,;:!?)\]'»“]/gi) || [])]

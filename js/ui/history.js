@@ -2,7 +2,8 @@
 import { html, useState, useEffect } from '../lib/preact.js'
 import { Icon } from '../lib/icons.js'
 import { fmtDate, fmtRelative, firstName, norm } from '../lib/util.js'
-import { fetchCardEvents, memberName, myEmail, state } from '../store.js'
+import { fetchCardEvents, memberName, myEmail, state, personByEmail } from '../store.js'
+import { navigate } from '../router.js'
 import { Avatar } from './common.js'
 import { t, isEnglish, stageLabel, locale } from '../i18n.js'
 
@@ -37,8 +38,33 @@ function activitySentence(kind, detail, who, self) {
   return say(self, 'Du hast {the}{text} auf {date} verschoben', '{who} hat {the}{text} auf {date} verschoben', v)
 }
 
+// Gesendete Mail im Verlauf (76_mail_verlauf.sql): detail ist JSON mit Betreff, Absender und
+// Empfängern, nie mit dem Text. Wer gesendet hat, steht in „absender“ (actor bleibt leer).
+export function mailInfo(e) {
+  if (!e || e.kind !== 'mail') return null
+  try {
+    return JSON.parse(e.detail || '{}')
+  } catch {
+    return {}
+  }
+}
+const addrName = (a) => {
+  const p = personByEmail(a)
+  return (p && p.name) || firstName(memberName(a)) || a
+}
+function mailSentence(info, me) {
+  const to = (info.an || []).map(addrName)
+  const an = to.slice(0, 3).join(', ') + (to.length > 3 ? ' ' + t('und {n} weitere', { n: to.length - 3 }) : '')
+  const q = info.betreff ? quote(info.betreff) : t('ohne Betreff')
+  const self = !!info.absender && norm(info.absender) === norm(me)
+  const who = (info.absender && firstName(memberName(info.absender))) || info.von_name || info.von || ''
+  const shared = info.absender && info.von && norm(info.absender) !== norm(info.von) ? ' ' + t('(aus {box})', { box: info.von }) : ''
+  return say(self, 'Du hast die Mail {q} an {an} gesendet', '{who} hat die Mail {q} an {an} gesendet', { who, q, an }) + shared
+}
+
 // Ein Eintrag als Satz. Eigene Einträge mit „Du“.
 export function eventSentence(e, me = myEmail()) {
+  if (e.kind === 'mail') return mailSentence(mailInfo(e) || {}, me)
   const self = !!e.actor && norm(e.actor) === norm(me)
   const who = firstName(memberName(e.actor)) || e.actor
   const d = e.detail || ''
@@ -139,11 +165,17 @@ export function History({ card }) {
         ? html`<p class="muted small">${t('Noch keine Einträge.')}</p>`
         : html`<ul class="history-list">
             ${events.map(
-              (e) => html`<li key=${e.id}>
-                ${e.actor ? html`<${Avatar} email=${e.actor} />` : html`<span class="avatar avatar-sm avatar-auto" aria-hidden="true"></span>`}
-                <span class="history-text">${eventSentence(e)}${e.via === 'claude' && html` <span class="via-claude">${t('über Claude')}</span>`}</span>
+              (e) => {
+                const mail = mailInfo(e)
+                const face = e.actor || (mail && mail.absender)
+                // „Mail öffnen“ nur, wenn die Mail in einem eigenen oder gemeinsam genutzten Postfach liegt
+                const own = mail && (state.db.emails || []).some((m) => m.id === mail.email_id)
+                return html`<li key=${e.id} class=${mail ? 'history-mail' : ''}>
+                ${face ? html`<${Avatar} email=${face} />` : html`<span class="avatar avatar-sm avatar-auto" aria-hidden="true"></span>`}
+                <span class="history-text">${mail && html`<${Icon} name="send" size=${12} /> `}${eventSentence(e)}${e.via === 'claude' && html` <span class="via-claude">${t('über Claude')}</span>`}${own && html` <button type="button" class="link-btn small" onClick=${() => navigate('/postfach', { mail: mail.email_id })}>${t('Mail öffnen')}</button>`}</span>
                 <span class="muted small" title=${new Date(e.at).toLocaleString(locale())}>${fmtRelative(e.at)}</span>
               </li>`
+              }
             )}
           </ul>`)}
   </section>`

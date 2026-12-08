@@ -1225,6 +1225,12 @@ button.att-btn:disabled { cursor: progress; }
 .act-item { display: flex; align-items: center; gap: 10px; padding: 6px 0; border-top: 1px solid var(--border); }
 .act-item:first-child { border-top: 0; }
 .act-body { flex: 1; min-width: 0; display: flex; flex-direction: column; align-items: flex-start; gap: 2px; }
+/* Am Handy: Titel bekommt die Zeile, Ergebnis, Datum und „Wieder öffnen“ rücken darunter
+   (sonst brach der Titel bei Terminen mit Ergebnis Buchstabe für Buchstabe um) */
+@media (max-width: 600px) {
+  .act-item { flex-wrap: wrap; row-gap: 4px; }
+  .act-item > .act-body { flex: 1 1 calc(100% - 40px); }
+}
 .act-main { display: inline-flex; align-items: center; gap: 8px; min-height: 36px; padding: 0; border: 0; background: none; color: var(--text); font: inherit; text-align: left; }
 button.act-main:hover .act-title { color: var(--accent-text); }
 .act-title { overflow-wrap: anywhere; }
@@ -1887,6 +1893,9 @@ img.avatar-img { display: inline-block; object-fit: cover; padding: 0; backgroun
 .profile-photo label.btn.disabled { opacity: 0.6; pointer-events: none; }
 .history-list li { display: flex; align-items: flex-start; gap: 8px; }
 .history-list li .history-text { flex: 1; }
+/* Gesendete Mail im Verlauf (76_mail_verlauf.sql): Symbol und „Mail öffnen“ in der Zeile */
+.history-mail .history-text > .icon { display: inline-block; vertical-align: -1px; margin-right: 4px; color: var(--muted); }
+.history-mail .history-text .link-btn { display: inline; padding: 0; margin-left: 6px; }
 .avatar-auto { background: var(--border); }
 .ct-who { white-space: nowrap; }
 .ct-who .avatar, .team-table .ct-link .avatar, .note-meta .avatar { vertical-align: middle; margin-right: 4px; }
