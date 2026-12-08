@@ -614,7 +614,25 @@ export function buildSeed() {
     ['Joint-Venture-Paket 2', 980000, 4, 2],
     ['Joint-Venture-Paket 3', 2500000, 10, 6],
   ].forEach(([name, price, places, bonus], i) =>
-    db.products.push({ id: uid(), name, price_cents: price, places, bonus_places: bonus, active: true, sort: i + 1, created_at: now, updated_at: now })
+    db.products.push({ id: uid(), name, price_cents: price, places, bonus_places: bonus, active: true, sort: i + 1, created_at: now, updated_at: now, kategorie: 'jvp', einheit: i === 0 ? 'platz' : 'paket' })
+  )
+  // Kategorien mit Grenzen je Deal wie 73_produktkatalog.sql und 74_produkt_grenzen.sql. Preise je
+  // Stück erfunden, Zeitraum immer der laufende Monat und der nächste, damit die Demo nicht veraltet.
+  db.produkt_kategorien.push(
+    { id: 'jvp', name: 'Joint Venture Partnerschaft', reihenfolge: 1, min_cents: null, max_je_partner_cents: 10000000, nur_unternehmer: true, freigabe_noetig: false, hinweis: 'Höchstens 100.000 EUR je Deal.' },
+    { id: 'ps', name: 'Partizipationsscheine', reihenfolge: 2, min_cents: 10000000, max_je_partner_cents: 20000000, nur_unternehmer: false, freigabe_noetig: false, hinweis: '100.000 bis 200.000 EUR je Deal.' },
+    { id: 'aktien', name: 'Aktien', reihenfolge: 3, min_cents: 20000000, max_je_partner_cents: null, nur_unternehmer: false, freigabe_noetig: true, hinweis: 'Ab 200.000 EUR je Deal.' }
+  )
+  const month0 = todayStr().slice(0, 8) + '01'
+  const nextMonth = addDays(month0, 32).slice(0, 8) + '01'
+  const endOf = (first) => addDays(addDays(first, 32).slice(0, 8) + '01', -1)
+  const periods = (tiers) => [
+    { von: month0, bis: endOf(month0), staffel: tiers.map(([ab, preis]) => ({ ab_cents: ab, preis_cents: preis })) },
+    { von: nextMonth, bis: endOf(nextMonth), staffel: tiers.map(([ab, preis]) => ({ ab_cents: ab, preis_cents: Math.round(preis * 1.2) })) },
+  ]
+  db.products.push(
+    { id: uid(), name: 'Partizipationsscheine', price_cents: 23000, places: 0, bonus_places: 0, active: true, sort: 5, created_at: now, updated_at: now, kategorie: 'ps', einheit: 'stueck', preisperioden: periods([[10000000, 23000], [15000000, 22000]]) },
+    { id: uid(), name: 'A-Aktien', price_cents: 20000, places: 0, bonus_places: 0, active: true, sort: 6, created_at: now, updated_at: now, kategorie: 'aktien', art: 'A', einheit: 'stueck', preisperioden: periods([[20000000, 20000], [50000000, 15000]]) }
   )
   const product = (name) => db.products.find((p) => p.name === name)
   const day = (offset) => addDays(todayStr(), offset)

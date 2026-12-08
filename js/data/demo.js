@@ -1,6 +1,6 @@
 // Demo-Modus: Daten liegen nur in diesem Browser (localStorage). Gleiche Schnittstelle wie supabase.js.
 // Mit ?demo&gast sieht man die App so, wie ein Gast sie sieht.
-import { local, matches, uid, todayStr } from '../lib/util.js'
+import { local, matches, uid, todayStr, fmtEuro } from '../lib/util.js'
 import { buildSeed, seedPins, seedIntern, seedTemplates, seedTermine, seedAnrufe, seedKalender, seedCloudTalk, seedWerbekosten, demoAdCostRows, seedAnzeigen, demoAdRows, seedZeiten, seedMeetingVisibility, seedTranscripts, DEMO_FIREFLIES, DEMO_DOCS, DEMO_ME, DEMO_GUEST, DEMO_TEAM } from './seed.js'
 import { firefliesId, parseFirefliesMail, formatSentences } from '../lib/fireflies.js'
 import {
@@ -57,6 +57,7 @@ import {
   hiddenForMe,
 } from './rules.js'
 import * as chat from './chat_rules.js'
+import { limitProblem } from '../lib/catalog.js'
 // „tr“ statt „t“, weil hier lokale Variablen „t“ heißen (Teammitglied, Zeitgeber)
 import { t as tr } from '../i18n.js'
 
@@ -224,6 +225,15 @@ export function createDemoApi({ asGuest = false, asMember = null } = {}) {
   const canManageMailbox = (box) => {
     const self = db.team_members.find((t) => t.email === me && t.active)
     return !!self && self.role !== 'gast' && (box.owner === me || (self.role === 'admin' && !!self.super_admin))
+  }
+  // Grenzen je Deal wie produkt_grenzen_fehler() in 74_produkt_grenzen.sql: geprüft wird der Stand danach
+  const checkLimits = (items, dealId) => {
+    const hit = limitProblem(items.filter((i) => i.deal_id === dealId), db.products, db.produkt_kategorien)
+    if (!hit) return
+    const msg = hit.art === 'min'
+      ? `${hit.name}: mindestens ${fmtEuro(hit.grenze)} je Deal, hier ${fmtEuro(hit.summe)}. Bitte die Menge erhöhen oder die Zeile entfernen.`
+      : `${hit.name}: höchstens ${fmtEuro(hit.grenze)} je Deal, hier ${fmtEuro(hit.summe)}. Bitte die Menge verringern.`
+    throw dbError('23514', msg)
   }
   const checkSales = (table, row) => {
     if (!SALES.has(table)) return
@@ -580,6 +590,7 @@ export function createDemoApi({ asGuest = false, asMember = null } = {}) {
       if (table === 'aktivitaeten' && !r.bereich) r.bereich = activityAreaSuggestion(db, r)
       if (table === 'deals' && db.deals.some((d) => d.card_id === r.card_id)) throw dbError('23505', 'deals_card_key')
       if (table === 'notes') r.mentions = cleanMentions(db, r, me, asGuest)
+      if (table === 'deal_items') checkLimits([...db.deal_items, r], r.deal_id)
       db[table] = [...db[table], r]
       if (table === 'deal_items') recalcDeal(db, r.deal_id)
       afterInsert(db, table, r)
@@ -635,6 +646,7 @@ export function createDemoApi({ asGuest = false, asMember = null } = {}) {
       checkSales(table, old)
       checkSales(table, r)
       if (table === 'notes') r.mentions = cleanMentions(db, r, me, asGuest)
+      if (table === 'deal_items') checkLimits(db.deal_items.map((x) => (x.id === id ? r : x)), r.deal_id)
       db[table] = db[table].map((x) => (x.id === id ? r : x))
       if (table === 'deal_items') recalcDeal(db, r.deal_id)
       if (table === 'notes') {
@@ -690,6 +702,7 @@ export function createDemoApi({ asGuest = false, asMember = null } = {}) {
         touchCard(db, old.card_id)
       }
       if (old) checkSales(table, old)
+      if (table === 'deal_items' && old) checkLimits(db.deal_items.filter((x) => x.id !== id), old.deal_id)
       db[table] = db[table].filter((x) => x.id !== id)
       cascadeDelete(db, table, id)
       if (table === 'deal_items' && old) recalcDeal(db, old.deal_id)

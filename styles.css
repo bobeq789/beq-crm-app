@@ -2472,3 +2472,12 @@ body.side-slim .side-me { flex: none; }
 .app-versions .av-versions { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; }
 .app-versions .badge-ok { background: var(--green-light, #BFEADF); color: var(--navy, #0D1822); border-color: transparent; }
 .app-versions .badge-old { border-color: var(--text); font-weight: 600; }
+
+/* Grenzen je Deal (74_produkt_grenzen.sql): Summen je Kategorie und Betragseingabe */
+.deal-limits { list-style: none; margin: 4px 0 8px; padding: 0; }
+.deal-limit-warn { color: var(--red-text); margin: 4px 0 8px; }
+.deal-amount { margin: 8px 0; padding: 10px 12px; border-radius: 10px; background: var(--raised); }
+.deal-amount-label { display: block; font-size: 14px; font-weight: 500; margin-bottom: 6px; }
+.deal-amount-row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.deal-amount-row input { flex: 1 1 180px; min-width: 0; }
+.deal-amount p { margin: 6px 0 0; }

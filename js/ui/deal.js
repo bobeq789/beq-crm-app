@@ -3,7 +3,8 @@
 // (eigene Deals, als Teamlead die des Teams, als Admin alle). Regeln in 08_sales.sql.
 import { html, useState, useEffect } from '../lib/preact.js'
 import { Icon } from '../lib/icons.js'
-import { fmtEuro, firstName, norm, fmtDate } from '../lib/util.js'
+import { fmtEuro, firstName, norm, fmtDate, todayStr } from '../lib/util.js'
+import { catalogPrice, byAmount, limitProblem, quantityForAmount, limitRange, categorySums } from '../lib/catalog.js'
 import { itemTotal, closedDealMove } from '../data/rules.js'
 import {
   isGuest,
@@ -12,6 +13,7 @@ import {
   dealOf,
   dealItems,
   activeProducts,
+  productCategories,
   salesPeople,
   canEditSales,
   cardDealOwner,
@@ -26,7 +28,7 @@ import {
   openActivitiesOfCard,
 } from '../store.js'
 import { Field } from './common.js'
-import { t, stageLabel } from '../i18n.js'
+import { t, stageLabel, locale } from '../i18n.js'
 
 const STATUS = [
   { value: 'offen', label: 'Offen' },
@@ -123,10 +125,43 @@ function NoDeal({ card }) {
   </section>`
 }
 
+// Grenzen je Deal (74_produkt_grenzen.sql): Text für eine verletzte Grenze aus limitProblem()
+function limitText(hit) {
+  const v = { name: hit.name, grenze: fmtEuro(hit.grenze), summe: fmtEuro(hit.summe) }
+  return hit.art === 'min'
+    ? t('{name}: mindestens {grenze} je Deal, hier {summe}. Bitte die Menge erhöhen oder die Zeile entfernen.', v)
+    : t('{name}: höchstens {grenze} je Deal, hier {summe}. Bitte die Menge verringern.', v)
+}
+// „100.000 bis 200.000 € je Deal“, „ab 200.000 € je Deal“, „höchstens 100.000 € je Deal“
+function rangeText(cat) {
+  const r = limitRange(cat)
+  if (!r || (r.min === null && r.max === null)) return ''
+  if (r.min !== null && r.max !== null) return t('{min} bis {max} je Deal', { min: fmtEuro(r.min), max: fmtEuro(r.max) })
+  if (r.min !== null) return t('ab {min} je Deal', { min: fmtEuro(r.min) })
+  return t('höchstens {max} je Deal', { max: fmtEuro(r.max) })
+}
+// Eintrag in der Produktauswahl mit dem Preis von heute
+function productOption(p, day) {
+  const price = catalogPrice(p, day)
+  if (byAmount(p)) {
+    return price
+      ? `${p.name} (${t('ab {price} je Stück', { price: fmtEuro(price) })})`
+      : `${p.name} (${t('heute kein Preis')})`
+  }
+  return `${p.name} (${fmtEuro(price ?? p.price_cents)})`
+}
+
 function DealEditor({ card, deal }) {
   const items = dealItems(deal.id)
   const people = salesPeople().filter((p) => canEditSales(p.email))
   const products = activeProducts()
+  const cats = productCategories()
+  const today = todayStr()
+  const catOf = (p) => cats.find((c) => c.id === (p && p.kategorie))
+  // Partizipationsscheine und Aktien: erst den Betrag fragen (Produkt in „pending“)
+  const [pending, setPending] = useState(null)
+  const [amount, setAmount] = useState('')
+  const pendingProduct = pending && products.find((p) => p.id === pending)
   const [value, setValue] = useState(euroInput(deal.value_cents))
   const [reason, setReason] = useState(deal.lost_reason || '')
   useEffect(() => setValue(euroInput(deal.value_cents)), [deal.value_cents])
@@ -157,29 +192,73 @@ function DealEditor({ card, deal }) {
       setValue(euroInput(deal.value_cents))
     } else if (cents !== Number(deal.value_cents)) set({ value_cents: cents })
   }
+  // Grenzen vor dem Speichern prüfen, die Datenbank prüft dieselbe Regel noch einmal
+  const allowed = (next) => {
+    const hit = limitProblem(next, state.db.products, cats)
+    if (hit) toast(limitText(hit), { error: true })
+    return !hit
+  }
+  const newRow = (p, quantity, price) => ({
+    deal_id: deal.id,
+    product_id: p.id,
+    name: p.name,
+    quantity,
+    unit_price_cents: price,
+    discount_percent: 0,
+    places: p.places,
+    bonus_places: p.bonus_places,
+    sort: Math.max(0, ...items.map((i) => i.sort)) + 1,
+  })
+  const addRow = async (row) => {
+    if (!allowed([...items, row])) return false
+    const saved = await insert('deal_items', row)
+    if (saved) syncDealValue(deal.id)
+    return !!saved
+  }
   const addItem = async (productId) => {
     const p = products.find((x) => x.id === productId)
     if (!p) return
-    const sort = Math.max(0, ...items.map((i) => i.sort)) + 1
-    const saved = await insert('deal_items', {
-      deal_id: deal.id,
-      product_id: p.id,
-      name: p.name,
-      quantity: 1,
-      unit_price_cents: p.price_cents,
-      discount_percent: 0,
-      places: p.places,
-      bonus_places: p.bonus_places,
-      sort,
-    })
-    if (saved) syncDealValue(deal.id)
+    if (byAmount(p)) {
+      setAmount('')
+      setPending(p.id)
+      return
+    }
+    await addRow(newRow(p, 1, catalogPrice(p, today) ?? p.price_cents))
+  }
+  const amountCents = parseEuro(amount)
+  const amountPlan = pendingProduct && amountCents > 0 ? quantityForAmount(pendingProduct, today, amountCents, catOf(pendingProduct)) : null
+  const addAmount = async () => {
+    const p = pendingProduct
+    if (!p) return
+    if (!(amountCents > 0)) {
+      toast(t('Bitte einen Betrag in Euro eingeben, zum Beispiel 100.000.'), { error: true })
+      return
+    }
+    if (!amountPlan) {
+      const r = limitRange(catOf(p))
+      toast(
+        r && r.min !== null && amountCents < r.min
+          ? t('{name}: mindestens {grenze} je Deal.', { name: catOf(p).name, grenze: fmtEuro(r.min) })
+          : t('Für {name} gibt es heute für diesen Betrag keinen Preis.', { name: p.name }),
+        { error: true }
+      )
+      return
+    }
+    if (await addRow(newRow(p, amountPlan.quantity, amountPlan.price))) setPending(null)
   }
   const changeItem = async (item, patch) => {
+    if (!allowed(items.map((i) => (i.id === item.id ? { ...i, ...patch } : i)))) return false
     if (await update('deal_items', item.id, patch)) syncDealValue(deal.id)
+    return true
   }
   const removeItem = async (item) => {
+    if (!allowed(items.filter((i) => i.id !== item.id))) return
     if (await remove('deal_items', item.id)) syncDealValue(deal.id)
   }
+  // Summe je Kategorie dieses Deals mit ihren Grenzen, und ob ein älterer Stand eine verletzt
+  const sums = categorySums(items, state.db.products)
+  const limitLines = cats.filter((c) => sums[c.id] > 0)
+  const legacyHit = limitProblem(items, state.db.products, cats)
   const removeDeal = async () => {
     const ok = await confirmDialog({
       title: t('Wert und Status entfernen?'),
@@ -262,10 +341,47 @@ function DealEditor({ card, deal }) {
     html`<ul class="deal-items">
       ${items.map((i) => html`<${ItemRow} key=${i.id} item=${i} onChange=${(patch) => changeItem(i, patch)} onRemove=${() => removeItem(i)} />`)}
     </ul>`}
+    ${limitLines.length > 0 &&
+    html`<ul class="deal-limits">
+      ${limitLines.map((c) => html`<li class="muted small">${t('{name} zusammen {sum}', { name: c.name, sum: fmtEuro(sums[c.id]) })}${rangeText(c) ? ` (${rangeText(c)})` : ''}</li>`)}
+    </ul>`}
+    ${legacyHit && html`<p class="deal-limit-warn small" role="alert">${limitText(legacyHit)}</p>`}
+    ${pendingProduct &&
+    html`<div class="deal-amount">
+      <label class="deal-amount-label" for="deal-amount">${t('Betrag für {name} in Euro, netto', { name: pendingProduct.name })}</label>
+      <div class="deal-amount-row">
+        <input
+          id="deal-amount"
+          inputmode="decimal"
+          autofocus
+          value=${amount}
+          placeholder=${rangeText(catOf(pendingProduct)) || t('zum Beispiel 100.000')}
+          onInput=${(e) => setAmount(e.target.value)}
+          onKeyDown=${(e) => {
+            if (e.key === 'Enter') {
+              e.preventDefault()
+              addAmount()
+            } else if (e.key === 'Escape') {
+              e.stopPropagation()
+              setPending(null)
+            }
+          }}
+        />
+        <button type="button" class="btn btn-primary" onClick=${addAmount}>${t('Hinzufügen')}</button>
+        <button type="button" class="btn" onClick=${() => setPending(null)}>${t('Abbrechen')}</button>
+      </div>
+      <p class="muted small">
+        ${amountPlan
+          ? t('{n} Stück zu {price}, zusammen {sum}', { n: amountPlan.quantity.toLocaleString(locale()), price: fmtEuro(amountPlan.price), sum: fmtEuro(amountPlan.total) })
+          : rangeText(catOf(pendingProduct))
+            ? t('Erlaubt: {range}. Die Stückzahl rechnet das CRM.', { range: rangeText(catOf(pendingProduct)) })
+            : t('Die Stückzahl rechnet das CRM.')}
+      </p>
+    </div>`}
     <div class="deal-add">
       <select aria-label=${t('Produkt hinzufügen')} value="" onChange=${(e) => e.target.value && addItem(e.target.value)}>
         <option value="">${t('Produkt hinzufügen …')}</option>
-        ${products.map((p) => html`<option value=${p.id}>${p.name} (${fmtEuro(p.price_cents)})</option>`)}
+        ${products.map((p) => html`<option value=${p.id} disabled=${byAmount(p) && !catalogPrice(p, today)}>${productOption(p, today)}</option>`)}
       </select>
       <button type="button" class="btn" onClick=${offerSoon}><${Icon} name="file" size=${16} /> ${t('Angebot erstellen')}</button>
     </div>
@@ -298,7 +414,12 @@ function ItemRow({ item, onChange, onRemove }) {
     setPrice(euroInput(item.unit_price_cents))
     setDisc(String(Number(item.discount_percent || 0)))
   }, [item.quantity, item.unit_price_cents, item.discount_percent])
-  const save = () => {
+  const reset = () => {
+    setQty(String(Number(item.quantity)))
+    setPrice(euroInput(item.unit_price_cents))
+    setDisc(String(Number(item.discount_percent || 0)))
+  }
+  const save = async () => {
     const q = Number(String(qty).replace(',', '.'))
     const p = parseEuro(price)
     const d = Number(String(disc).replace(',', '.'))
@@ -310,7 +431,7 @@ function ItemRow({ item, onChange, onRemove }) {
       return
     }
     if (q !== Number(item.quantity) || p !== Number(item.unit_price_cents) || d !== Number(item.discount_percent || 0)) {
-      onChange({ quantity: q, unit_price_cents: p, discount_percent: d })
+      if ((await onChange({ quantity: q, unit_price_cents: p, discount_percent: d })) === false) reset()
     }
   }
   return html`<li class="deal-item">

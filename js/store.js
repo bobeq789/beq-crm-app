@@ -206,6 +206,8 @@ export function errorText(err) {
   if (/Es wartet keine Adresse|Der Code ist abgelaufen|Zu viele Codes|E-Mail-Adresse sieht nicht|nur für Teammitglieder im CRM/i.test(msg)) return t(msg)
   // Meldungen aus 64_cloudtalk.sql (Anrufe ohne Kontakt)
   if (/Diesen Anruf gibt es nicht mehr|Diesen Kontakt gibt es nicht mehr/i.test(msg)) return t(msg)
+  // Grenzen je Deal (74_produkt_grenzen.sql), Betrag steht schon in der Meldung
+  if (/ je Deal, hier /.test(msg)) return t(msg)
   // Zeiterfassung (71_zeiten.sql)
   if (/Zeit kann nicht in der Zukunft|Bitte einen Beginn/i.test(msg)) return t(msg)
   if (/zeiten_eine_laufende/i.test(msg)) return t('Bei dir läuft schon eine Uhr. Bitte zuerst stoppen.')
@@ -2390,6 +2392,10 @@ export function dealOf(cardId) {
 }
 export function dealItems(dealId) {
   return (state.db.deal_items || []).filter((i) => i.deal_id === dealId).sort((a, b) => a.sort - b.sort)
+}
+// Produktkategorien mit Grenzen je Deal (73_produktkatalog.sql, 74_produkt_grenzen.sql)
+export function productCategories() {
+  return [...(state.db.produkt_kategorien || [])].sort((a, b) => (a.reihenfolge || 0) - (b.reihenfolge || 0))
 }
 export function activeProducts() {
   return (state.db.products || []).filter((p) => p.active).sort((a, b) => a.sort - b.sort || a.name.localeCompare(b.name, 'de'))
