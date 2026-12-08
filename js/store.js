@@ -2235,6 +2235,13 @@ export function meetingsOfCard(card) {
   if (card.meeting_id) ids.add(card.meeting_id)
   return state.db.meetings.filter((m) => ids.has(m.id)).sort((a, b) => String(b.held_at).localeCompare(String(a.held_at)))
 }
+// Nur über einen Deal sichtbar (77_meeting_ueber_deal.sql): privat, nicht von mir angelegt, ich bin
+// kein Teilnehmer aus dem Team. Dann nur lesen: kein Bearbeiten, Löschen, Lösen, keine Notizen.
+export function meetingReadOnly(m) {
+  if (!m || !m.privat) return false
+  const me = norm(myEmail())
+  return norm(m.created_by || '') !== me && !(m.teilnehmer_team || []).map(norm).includes(me)
+}
 export const meetingDealRow = (meetingId, cardId) => (state.db.meeting_deals || []).find((r) => r.meeting_id === meetingId && r.card_id === cardId) || null
 // Offener Deal in einer Sales-Pipeline, nicht gewonnen oder verloren
 export function isOpenSalesDeal(card) {

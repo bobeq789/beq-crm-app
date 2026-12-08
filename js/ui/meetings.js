@@ -23,6 +23,8 @@ import {
   myEmail,
   memberName,
   loadTranscript,
+  meetingReadOnly,
+  dealsOfMeeting,
 } from '../store.js'
 import { navigate, openCard } from '../router.js'
 import { PageHead, Tile, Empty, Dot, Field, ProjectSelect, Notes, LinkText, Segmented, Avatar } from './common.js'
@@ -104,6 +106,12 @@ function Visibility({ meeting }) {
   const team = meeting.teilnehmer_team || []
   if (!isMeetingOwner(meeting)) {
     const owner = memberName(meeting.created_by) || meeting.created_by || t('unbekannt')
+    // Nur über einen Deal sichtbar (77_meeting_ueber_deal.sql)
+    if (meetingReadOnly(meeting)) {
+      const deals = dealsOfMeeting(meeting.id).map((x) => '„' + x.card.title + '“')
+      return html`<p class="visibility-line"><${Icon} name="lock" size=${16} /> ${t('Privat von {name}.', { name: owner })}</p>
+        <p class="muted small">${t('Du siehst es, weil es dem Deal {deals} zugeordnet ist. Alle, die den Deal sehen, können es lesen. Ändern kann es nur {name}.', { deals: deals.join(', '), name: owner })}</p>`
+    }
     if (!meeting.privat) return html`<p class="visibility-line"><${Icon} name="users" size=${16} /> ${t('Für alle im Team sichtbar.')}</p>`
     const names = [owner, ...team.filter((e) => norm(e) !== norm(meeting.created_by || '')).map((e) => memberName(e) || e)]
     return html`<p class="visibility-line"><${Icon} name="lock" size=${16} /> ${t('Privat. Sehen können es {names}.', { names: names.join(', ') })}</p>
@@ -521,7 +529,7 @@ function ActionItems({ meeting }) {
   </ul>`
 }
 
-function Participants({ meeting }) {
+function Participants({ meeting, readOnly }) {
   const people = meetingPersons(meeting.id).sort((a, b) => a.name.localeCompare(b.name, 'de'))
   const extra = meeting.extra_names || []
   const makeContact = async (name) => {
@@ -541,7 +549,7 @@ function Participants({ meeting }) {
     })}
     ${extra.map(
       (n) => html`<span class="chip chip-free">${n}
-        <button type="button" class="chip-add" title=${t('Als Kontakt anlegen')} onClick=${() => makeContact(n)}><${Icon} name="plus" size=${14} /> ${t('Kontakt')}</button>
+        ${!readOnly && html`<button type="button" class="chip-add" title=${t('Als Kontakt anlegen')} onClick=${() => makeContact(n)}><${Icon} name="plus" size=${14} /> ${t('Kontakt')}</button>`}
       </span>`
     )}
   </div>`
@@ -574,7 +582,9 @@ export function MeetingDetail({ id }) {
     toast(t('Meeting gelöscht'))
   }
 
-  if (editing) {
+  // Nur über einen Deal sichtbar (77_meeting_ueber_deal.sql): nur lesen
+  const readOnly = meetingReadOnly(meeting)
+  if (editing && !readOnly) {
     return html`<div class="page page-narrow">
       <${PageHead} kicker=${t('Meeting bearbeiten')} title=${meeting.title} />
       <${MeetingEditor} meeting=${meeting} onDone=${() => setEditing(false)} key=${meeting.id} />
@@ -586,7 +596,9 @@ export function MeetingDetail({ id }) {
       kicker=${t('Meeting') + ' · ' + fmtDateTime(meeting.held_at)}
       title=${meeting.title}
       back=${{ href: '#/meetings', label: t('Alle Meetings') }}
-      actions=${html`<button type="button" class="btn" disabled=${!loaded} onClick=${() => setEditing(true)}><${Icon} name="edit" size=${16} /> ${t('Bearbeiten')}</button>
+      actions=${readOnly
+        ? null
+        : html`<button type="button" class="btn" disabled=${!loaded} onClick=${() => setEditing(true)}><${Icon} name="edit" size=${16} /> ${t('Bearbeiten')}</button>
         ${/* Privates Meeting löscht nur, wer es angelegt hat (49_meeting_sichtbar.sql) */ ''}
         ${(!meeting.privat || isMeetingOwner(meeting)) && html`<button type="button" class="btn btn-danger-text" onClick=${del}><${Icon} name="trash" size=${16} /> ${t('Löschen')}</button>`}`}
     />
@@ -606,13 +618,14 @@ export function MeetingDetail({ id }) {
               : html`<${Empty}>${t('Keine Zusammenfassung.')}<//>`}
         <//>
         <${Tile} title=${t('Action Items')}><${ActionItems} meeting=${meeting} /><//>
-        <${Tile} title=${t('Transkript')} cls="transcript-tile"><${TranscriptTile} meeting=${meeting} canEdit=${true} /><//>
+        <${Tile} title=${t('Transkript')} cls="transcript-tile"><${TranscriptTile} meeting=${meeting} canEdit=${!readOnly} /><//>
       </div>
       <div class="col-side">
-        <${Tile} title=${t('Deals')} cls="md-tile-wrap"><${MeetingDealsTile} meeting=${meeting} /><//>
+        <${Tile} title=${t('Deals')} cls="md-tile-wrap"><${MeetingDealsTile} meeting=${meeting} readOnly=${readOnly} /><//>
         <${Tile} title=${t('Wer sieht das Meeting?')}><${Visibility} meeting=${meeting} /><//>
-        <${Tile} title=${t('Teilnehmer')}><${Participants} meeting=${meeting} /><//>
-        <${Tile} title=${t('Notizen')}><${Notes} field="meeting_id" id=${meeting.id} /><//>
+        <${Tile} title=${t('Teilnehmer')}><${Participants} meeting=${meeting} readOnly=${readOnly} /><//>
+        ${/* Notizen am Meeting bleiben privat (77) */ ''}
+        ${!readOnly && html`<${Tile} title=${t('Notizen')}><${Notes} field="meeting_id" id=${meeting.id} /><//>`}
       </div>
     </div>
   </div>`

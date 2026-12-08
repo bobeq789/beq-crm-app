@@ -47,6 +47,7 @@ import {
   touchCard,
   internEntryCheck,
   canSeeMeeting,
+  canReadMeeting,
   meetingVisibilityClean,
   memberView,
   meetingTranscriptClean,
@@ -430,7 +431,7 @@ export function createDemoApi({ asGuest = false, asMember = null } = {}) {
     },
     async fetchRow(table, id) {
       const row = find(table, id)
-      if (row && table === 'meetings' && !canSeeMeeting(row, me)) return null
+      if (row && table === 'meetings' && !canReadMeeting(db, row, me)) return null
       if (row && table === 'meetings') return clone(withoutTranscript(row))
       return row ? clone(row) : null
     },
@@ -438,7 +439,7 @@ export function createDemoApi({ asGuest = false, asMember = null } = {}) {
     // ---------- Transkripte wie 50_meeting_transkript.sql und „meeting-import“ ----------
     async fetchTranscript(id) {
       const m = find('meetings', id)
-      if (!m || asGuest || !canSeeMeeting(m, me)) return null
+      if (!m || asGuest || !canReadMeeting(db, m, me)) return null
       return m.transkript || ''
     },
     // Der Schlüssel selbst wird in der Demo gar nicht gespeichert, nur dass einer da ist
@@ -558,7 +559,7 @@ export function createDemoApi({ asGuest = false, asMember = null } = {}) {
 
     // Meetings, deren Zusammenfassung den Suchtext enthält
     async searchMeetingSummaries(q) {
-      return db.meetings.filter((m) => canSeeMeeting(m, me) && matches(q, m.summary)).map((m) => m.id)
+      return db.meetings.filter((m) => canReadMeeting(db, m, me) && matches(q, m.summary)).map((m) => m.id)
     },
 
     async insert(table, row) {
@@ -818,7 +819,7 @@ export function createDemoApi({ asGuest = false, asMember = null } = {}) {
     // Tätigkeitsbericht: Meetings im Zeitraum, nur sichtbare (wie die Regeln aus 49)
     async reportMeetings(startIso, endIso) {
       if (asGuest || !isAdmin()) return []
-      return clone(db.meetings.filter((m) => canSeeMeeting(m, me) && m.held_at >= startIso && m.held_at < endIso))
+      return clone(db.meetings.filter((m) => canReadMeeting(db, m, me) && m.held_at >= startIso && m.held_at < endIso))
     },
     // Karte als gesehen merken
     // Angeheftete Deals: nur die eigenen, Gäste nie, höchstens 50 (wie 47_angeheftet.sql)

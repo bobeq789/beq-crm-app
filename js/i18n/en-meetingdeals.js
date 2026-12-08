@@ -39,4 +39,8 @@ export const EN_MEETINGDEALS = {
   'Version {v}': 'Version {v}',
   'älter als 87': 'older than 87',
   '{n} Geräte': '{n} devices',
+  'ohne Titel': 'untitled',
+  'mit Transkript': 'with transcript',
+  'Privat von {name}.': 'Private to {name}.',
+  'Du siehst es, weil es dem Deal {deals} zugeordnet ist. Alle, die den Deal sehen, können es lesen. Ändern kann es nur {name}.': 'You can see it because it is linked to the deal {deals}. Everyone who sees the deal can read it. Only {name} can change it.',
 }

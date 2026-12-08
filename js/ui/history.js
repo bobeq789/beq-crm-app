@@ -2,7 +2,7 @@
 import { html, useState, useEffect } from '../lib/preact.js'
 import { Icon } from '../lib/icons.js'
 import { fmtDate, fmtRelative, firstName, norm } from '../lib/util.js'
-import { fetchCardEvents, memberName, myEmail, state, personByEmail } from '../store.js'
+import { fetchCardEvents, memberName, myEmail, state, personByEmail, meetingsOfCard } from '../store.js'
 import { navigate } from '../router.js'
 import { Avatar } from './common.js'
 import { t, isEnglish, stageLabel, locale } from '../i18n.js'
@@ -136,8 +136,25 @@ export function eventSentence(e, me = myEmail()) {
 }
 
 // Einklappbarer Bereich „Verlauf“. Lädt neu, wenn sich die Karte ändert.
+// Meetings des Deals als Einträge im Verlauf (zum Zeitpunkt des Meetings), damit Mails, Anrufe und
+// Meetings in einer Reihe stehen. Kommen aus dem geladenen Stand, nicht aus card_events.
+function meetingEntries(card) {
+  return meetingsOfCard(card)
+    .filter((m) => m.held_at)
+    .map((m) => ({ id: 'meeting-' + m.id, kind: 'meeting', at: m.held_at, meeting: m }))
+}
+function MeetingEntry({ m }) {
+  const face = m.created_by
+  return html`<li class="history-meeting">
+    ${face ? html`<${Avatar} email=${face} />` : html`<span class="avatar avatar-sm avatar-auto" aria-hidden="true"></span>`}
+    <span class="history-text"><${Icon} name="video" size=${12} /> ${t('Meeting {q}', { q: quote(m.title || t('ohne Titel')) })}${m.transkript_laenge ? html` <span class="muted small">${t('mit Transkript')}</span>` : ''} <button type="button" class="link-btn small" onClick=${() => navigate('/meetings/' + m.id)}>${t('Meeting öffnen')}</button></span>
+    <span class="muted small" title=${new Date(m.held_at).toLocaleString(locale())}>${fmtRelative(m.held_at)}</span>
+  </li>`
+}
+
 export function History({ card }) {
-  const [open, setOpen] = useState(false)
+  // Offen, damit die Chronologie (Mails, Meetings, Änderungen) sofort zu sehen ist
+  const [open, setOpen] = useState(true)
   const [events, setEvents] = useState(null)
   useEffect(() => {
     if (!open) return
@@ -161,11 +178,12 @@ export function History({ card }) {
     ${open &&
     (events === null
       ? html`<p class="muted small">${t('Wird geladen …')}</p>`
-      : events.length === 0
+      : events.length + meetingEntries(card).length === 0
         ? html`<p class="muted small">${t('Noch keine Einträge.')}</p>`
         : html`<ul class="history-list">
-            ${events.map(
+            ${[...events, ...meetingEntries(card)].sort((a, b) => String(b.at).localeCompare(String(a.at))).map(
               (e) => {
+                if (e.kind === 'meeting') return html`<${MeetingEntry} key=${e.id} m=${e.meeting} />`
                 const mail = mailInfo(e)
                 const face = e.actor || (mail && mail.absender)
                 // „Mail öffnen“ nur, wenn die Mail in einem eigenen oder gemeinsam genutzten Postfach liegt

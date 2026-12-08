@@ -25,6 +25,7 @@ import {
   meetingDealRow,
   meetingsOfPerson,
   meetingsOfOrg,
+  meetingReadOnly,
 } from '../store.js'
 import { openCard } from '../router.js'
 import { Dot, Empty } from './common.js'
@@ -102,7 +103,7 @@ function DealSearch({ exclude, onPick }) {
 // ------------------------------------------------------------
 // Kachel „Deals“ am Meeting
 // ------------------------------------------------------------
-export function MeetingDealsTile({ meeting }) {
+export function MeetingDealsTile({ meeting, readOnly = false }) {
   const [searching, setSearching] = useState(false)
   const linked = dealsOfMeeting(meeting.id)
   const linkedIds = new Set(linked.map((x) => x.card.id))
@@ -128,15 +129,17 @@ export function MeetingDealsTile({ meeting }) {
       ? html`<ul class="md-list">
           ${linked.map(
             ({ row, card }) => html`<${DealLine} key=${row.id} card=${card} note=${row.auto ? t('automatisch zugeordnet') : ''}>
-              <button type="button" class="icon-btn small" aria-label=${t('Vom Deal lösen')} title=${t('Vom Deal lösen')} onClick=${() => unlink(row, card)}>
+              ${!readOnly &&
+              html`<button type="button" class="icon-btn small" aria-label=${t('Vom Deal lösen')} title=${t('Vom Deal lösen')} onClick=${() => unlink(row, card)}>
                 <${Icon} name="x" size=${16} />
-              </button>
+              </button>`}
             <//>`
           )}
           ${origin.map((card) => html`<${DealLine} key=${card.id} card=${card} note=${t('aus diesem Meeting entstanden')} />`)}
         </ul>`
       : html`<${Empty}>${t('Noch keinem Deal zugeordnet.')}<//>`}
-    ${suggestions.length > 0 &&
+    ${!readOnly &&
+    suggestions.length > 0 &&
     html`<div class="md-suggest">
       <div class="md-sub">${t('Passt vielleicht')}</div>
       <ul class="md-list">
@@ -147,7 +150,9 @@ export function MeetingDealsTile({ meeting }) {
         )}
       </ul>
     </div>`}
-    ${searching
+    ${readOnly
+      ? null
+      : searching
       ? html`<${DealSearch} exclude=${exclude} onPick=${link} />`
       : html`<button type="button" class="link-btn md-add" onClick=${() => setSearching(true)}><${Icon} name="search" size=${16} /> ${t('Anderen Deal suchen')}</button>`}
   </div>`
@@ -213,6 +218,7 @@ export function CardMeetings({ card }) {
           ${list.map(
             (m) => html`<${MeetingLine} key=${m.id} meeting=${m} note=${noteOf(m)}>
               ${meetingDealRow(m.id, card.id) &&
+              !meetingReadOnly(m) &&
               html`<button type="button" class="icon-btn small" aria-label=${t('Meeting lösen')} title=${t('Meeting lösen')} onClick=${() => unlink(m)}>
                 <${Icon} name="x" size=${16} />
               </button>`}

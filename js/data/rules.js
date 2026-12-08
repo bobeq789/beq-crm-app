@@ -305,6 +305,16 @@ export function canSeeMeeting(m, me) {
   return lower(m.created_by) === e || (m.teilnehmer_team || []).map(lower).includes(e)
 }
 
+// Wie sieht_meeting_ueber_deal() (77_meeting_ueber_deal.sql): ein privates Meeting, das einem Deal
+// zugeordnet ist, liest jedes Teammitglied, das den Deal sieht. Nur lesen, Schreiben prüft weiter
+// canSeeMeeting(). Gäste nie (die Demo-Sicht für Gäste filtert Meetings ohnehin weg).
+export function canReadMeeting(db, m, me) {
+  if (canSeeMeeting(m, me)) return true
+  if (!m) return false
+  const hidden = hiddenForMe(db, me).cards
+  return (db.meeting_deals || []).some((r) => r.meeting_id === m.id && !hidden.has(r.card_id) && (db.cards || []).some((c) => c.id === r.card_id))
+}
+
 // Wie tg_meetings_sichtbar(): Teilnehmer aus dem Team nur aktive Teammitglieder ohne Gäste,
 // klein und je einmal. Sichtbarkeit und Teilnehmer ändert nur, wer das Meeting angelegt hat.
 export function meetingVisibilityClean(db, r, old, me) {
@@ -362,12 +372,14 @@ export function hiddenForMe(db, me) {
 // Pipelines nur für Admins samt Spalten, Deals und allem, was an diesen Deals hängt, nicht
 export function memberView(db, me) {
   const visible = new Set(db.meetings.filter((m) => canSeeMeeting(m, me)).map((m) => m.id))
+  // Lesen auch über einen sichtbaren Deal (77), Notizen am Meeting bleiben privat
+  const readable = new Set(db.meetings.filter((m) => canReadMeeting(db, m, me)).map((m) => m.id))
   const hidden = hiddenForMe(db, me)
   const view = {
     ...db,
-    meetings: db.meetings.filter((m) => visible.has(m.id)).map(withoutTranscript),
-    meeting_persons: db.meeting_persons.filter((x) => visible.has(x.meeting_id)),
-    meeting_deals: (db.meeting_deals || []).filter((x) => visible.has(x.meeting_id)),
+    meetings: db.meetings.filter((m) => readable.has(m.id)).map(withoutTranscript),
+    meeting_persons: db.meeting_persons.filter((x) => readable.has(x.meeting_id)),
+    meeting_deals: (db.meeting_deals || []).filter((x) => readable.has(x.meeting_id)),
     // Zeiterfassung (71_zeiten.sql): eigene, Admins alle, Gäste nie
     zeiten: (db.zeiten || []).filter((z) => {
       const t = (db.team_members || []).find((x) => x.email === me && x.active)
