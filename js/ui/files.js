@@ -3,7 +3,7 @@
 import { html, useState, useEffect, useRef } from '../lib/preact.js'
 import { Icon } from '../lib/icons.js'
 import { fmtRelative, fmtSize, displayFileName } from '../lib/util.js'
-import { isGuest, listCardFiles, uploadCardFile, openCardFile, deleteCardFile, confirmDialog, toast } from '../store.js'
+import { isGuest, listCardFiles, uploadCardFile, openCardFile, deleteCardFile, confirmDialog, toast, mailCardFile } from '../store.js'
 import { t } from '../i18n.js'
 
 export function CardFiles({ card }) {
@@ -69,6 +69,10 @@ export function CardFiles({ card }) {
                   <span class="file-name">${displayFileName(f.path)}</span>
                 </button>
                 <span class="muted small file-meta">${fmtSize(f.size)}${f.size != null ? ' · ' : ''}${fmtRelative(f.created_at)}</span>
+                ${!guest &&
+                html`<button type="button" class="icon-btn small" title=${t('Per Mail senden')} aria-label=${t('„{name}“ per Mail senden', { name: displayFileName(f.path) })} onClick=${() => mailCardFile({ card, path: f.path, name: displayFileName(f.path) })}>
+                  <${Icon} name="send" size=${16} />
+                </button>`}
                 ${!guest &&
                 html`<button type="button" class="icon-btn small" aria-label=${t('„{name}“ löschen', { name: displayFileName(f.path) })} onClick=${() => del(f)}>
                   <${Icon} name="trash" size=${16} />

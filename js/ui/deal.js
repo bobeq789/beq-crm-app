@@ -16,6 +16,7 @@ import {
   productCategories,
   salesPeople,
   canEditSales,
+  canGiveSpecialPrice,
   cardDealOwner,
   syncDealValue,
   insert,
@@ -339,7 +340,12 @@ function DealEditor({ card, deal }) {
     <h4 class="deal-sub">${t('Produkte')}</h4>
     ${items.length > 0 &&
     html`<ul class="deal-items">
-      ${items.map((i) => html`<${ItemRow} key=${i.id} item=${i} onChange=${(patch) => changeItem(i, patch)} onRemove=${() => removeItem(i)} />`)}
+      ${items.map((i) => {
+        // Preis und Rabatt ändern nur Admins, und nur bei der Joint Venture Partnerschaft
+        const p = state.db.products.find((x) => x.id === i.product_id)
+        const special = (!p || (p.kategorie || 'jvp') === 'jvp') && canGiveSpecialPrice()
+        return html`<${ItemRow} key=${i.id} item=${i} special=${special} onChange=${(patch) => changeItem(i, patch)} onRemove=${() => removeItem(i)} />`
+      })}
     </ul>`}
     ${limitLines.length > 0 &&
     html`<ul class="deal-limits">
@@ -371,7 +377,9 @@ function DealEditor({ card, deal }) {
         <button type="button" class="btn" onClick=${() => setPending(null)}>${t('Abbrechen')}</button>
       </div>
       <p class="muted small">
-        ${amountPlan
+        ${amountPlan && amountPlan.bonus > 0
+          ? t('{n} Stück zu {price}, zusammen {sum}, dazu {bonus} Bonusaktien', { n: amountPlan.quantity.toLocaleString(locale()), price: fmtEuro(amountPlan.price), sum: fmtEuro(amountPlan.total), bonus: amountPlan.bonus.toLocaleString(locale()) })
+          : amountPlan
           ? t('{n} Stück zu {price}, zusammen {sum}', { n: amountPlan.quantity.toLocaleString(locale()), price: fmtEuro(amountPlan.price), sum: fmtEuro(amountPlan.total) })
           : rangeText(catOf(pendingProduct))
             ? t('Erlaubt: {range}. Die Stückzahl rechnet das CRM.', { range: rangeText(catOf(pendingProduct)) })
@@ -402,10 +410,10 @@ function DealEditor({ card, deal }) {
 // Angebot aus den Produkten (Wunsch vom 06.12.2026): PDF und Mail-Entwurf über den Dienst „angebot“.
 // Bis der Dienst eingespielt ist, sagt der Knopf nur „Kommt bald“.
 function offerSoon() {
-  toast(t('Kommt bald: Aus den Produkten entsteht hier ein Angebot als PDF mit Mail-Entwurf.'))
+  toast(t('Kommt bald: Aus den Produkten entsteht hier ein Angebot als PDF mit Mail-Entwurf. Bis dahin erstellst du Angebote im Chat mit Claude.'))
 }
 
-function ItemRow({ item, onChange, onRemove }) {
+function ItemRow({ item, special, onChange, onRemove }) {
   const [qty, setQty] = useState(String(item.quantity))
   const [price, setPrice] = useState(euroInput(item.unit_price_cents))
   const [disc, setDisc] = useState(String(Number(item.discount_percent || 0)))
@@ -431,15 +439,27 @@ function ItemRow({ item, onChange, onRemove }) {
       return
     }
     if (q !== Number(item.quantity) || p !== Number(item.unit_price_cents) || d !== Number(item.discount_percent || 0)) {
-      if ((await onChange({ quantity: q, unit_price_cents: p, discount_percent: d })) === false) reset()
+      const patch = special ? { quantity: q, unit_price_cents: p, discount_percent: d } : { quantity: q }
+      if ((await onChange(patch)) === false) reset()
     }
   }
+  // Listenpreis (setzt die Datenbank beim Anlegen) und Bonusaktien (Bonusmodell, 80)
+  const list = item.listenpreis_cents != null ? Number(item.listenpreis_cents) : null
+  const cheaper = list !== null && Number(item.unit_price_cents) < list
+  const bonus = Number(item.bonus_menge || 0)
   return html`<li class="deal-item">
     <span class="deal-item-name">${item.name}</span>
     <label class="deal-num"><span>${t('Menge')}</span><input inputmode="decimal" value=${qty} onInput=${(e) => setQty(e.target.value)} onBlur=${save} /></label>
-    <label class="deal-num wide"><span>${t('Preis €')}</span><input inputmode="decimal" value=${price} onInput=${(e) => setPrice(e.target.value)} onBlur=${save} /></label>
-    <label class="deal-num"><span>${t('Rabatt %')}</span><input inputmode="decimal" value=${disc} onInput=${(e) => setDisc(e.target.value)} onBlur=${save} /></label>
+    ${special
+      ? html`<label class="deal-num wide"><span>${t('Preis €')}</span><input inputmode="decimal" value=${price} onInput=${(e) => setPrice(e.target.value)} onBlur=${save} /></label>
+          <label class="deal-num"><span>${t('Rabatt %')}</span><input inputmode="decimal" value=${disc} onInput=${(e) => setDisc(e.target.value)} onBlur=${save} /></label>`
+      : html`<span class="deal-num wide deal-price-fixed"><span>${t('Preis €')}</span><span class="deal-price-val">${fmtEuro(item.unit_price_cents)}</span></span>
+          <span class="deal-num deal-price-fixed"><span>${t('Rabatt %')}</span><span class="deal-price-val">${Number(item.discount_percent || 0)}</span></span>`}
     <strong class="deal-item-sum">${fmtEuro(itemTotal(item))}</strong>
+    ${(cheaper || bonus > 0) &&
+    html`<span class="deal-item-extra muted small">
+      ${cheaper ? t('Sonderpreis, Liste {price}', { price: fmtEuro(list) }) : ''}${cheaper && bonus > 0 ? ' · ' : ''}${bonus > 0 ? t('plus {n} Bonusaktien', { n: bonus.toLocaleString(locale()) }) : ''}
+    </span>`}
     <button type="button" class="icon-btn small" aria-label=${t('„{name}“ entfernen', { name: item.name })} onClick=${onRemove}><${Icon} name="trash" size=${16} /></button>
   </li>`
 }

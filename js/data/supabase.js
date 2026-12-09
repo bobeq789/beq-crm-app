@@ -465,6 +465,10 @@ export async function createSupabaseApi(config) {
       if (old && old !== path) await client.storage.from('profilfotos').remove([old]).catch(() => {})
       return path
     },
+    // Funktion und Telefon (80_angebote_vorbereitung.sql), nur die eigene Zeile
+    async saveTeamProfile(funktion, telefon) {
+      check(await client.rpc('team_profil_setzen', { p_funktion: funktion, p_telefon: telefon }))
+    },
     async removeProfilePhoto() {
       const old = check(await client.rpc('profilfoto_setzen', { p_pfad: null }))
       if (old) await client.storage.from('profilfotos').remove([old]).catch(() => {})
@@ -739,6 +743,12 @@ export async function createSupabaseApi(config) {
     async uploadFile(path, file) {
       const { error } = await client.storage.from('dateien').upload(path, file, { contentType: file.type || 'application/octet-stream', upsert: false })
       if (error) throw error
+    },
+    // Datei als Blob, zum Beispiel als Anhang einer Mail (Angebot per Mail senden)
+    async downloadFile(path) {
+      const { data, error } = await client.storage.from('dateien').download(path)
+      if (error) throw error
+      return data
     },
     // Signierter Link, 10 Minuten gültig
     async fileUrl(path) {

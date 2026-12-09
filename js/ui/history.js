@@ -1,7 +1,7 @@
 // Verlauf einer Aufgabe in ganzen Sätzen, neueste oben (Daten aus card_events)
 import { html, useState, useEffect } from '../lib/preact.js'
 import { Icon } from '../lib/icons.js'
-import { fmtDate, fmtRelative, firstName, norm } from '../lib/util.js'
+import { fmtDate, fmtRelative, firstName, norm, fmtEuro } from '../lib/util.js'
 import { MailBody } from './emails.js'
 import { fetchCardEvents, memberName, myEmail, state, personByEmail, meetingsOfCard } from '../store.js'
 import { navigate } from '../router.js'
@@ -71,9 +71,27 @@ function mailSentence(info, me) {
   return say(self, 'Du hast die Mail {q} an {an} gesendet', '{who} hat die Mail {q} an {an} gesendet', { who, q, an }) + shared
 }
 
+// Angebot im Verlauf (81_angebote.sql): detail als JSON mit nummer, version, status, betrag_cents, neu
+const OFFER_STATES = { entwurf: 'Entwurf', freigegeben: 'freigegeben', versendet: 'versendet', angenommen: 'angenommen', abgelehnt: 'abgelehnt', abgelaufen: 'abgelaufen' }
+function offerSentence(e, me) {
+  let info = {}
+  try {
+    info = JSON.parse(e.detail || '{}') || {}
+  } catch {
+    info = {}
+  }
+  const nr = (info.nummer || '') + (info.version > 1 ? ' ' + t('(Version {n})', { n: info.version }) : '')
+  const v = { who: firstName(memberName(e.actor)) || e.actor, nr, sum: fmtEuro(Number(info.betrag_cents) || 0), s: t(OFFER_STATES[info.status] || info.status || '') }
+  const self = !!e.actor && norm(e.actor) === norm(me)
+  if (!e.actor) return info.status === 'abgelaufen' ? t('Angebot {nr} ist abgelaufen', v) : t('Angebot {nr}: {s}', v)
+  if (info.neu) return say(self, 'Du hast das Angebot {nr} über {sum} angelegt', '{who} hat das Angebot {nr} über {sum} angelegt', v)
+  return say(self, 'Du hast das Angebot {nr} auf {s} gesetzt', '{who} hat das Angebot {nr} auf {s} gesetzt', v)
+}
+
 // Ein Eintrag als Satz. Eigene Einträge mit „Du“.
 export function eventSentence(e, me = myEmail()) {
   if (e.kind === 'mail') return mailSentence(mailInfo(e) || {}, me)
+  if (e.kind === 'angebot') return offerSentence(e, me)
   const self = !!e.actor && norm(e.actor) === norm(me)
   const who = firstName(memberName(e.actor)) || e.actor
   const d = e.detail || ''

@@ -6,6 +6,8 @@ import { parseEuro } from './deal.js'
 import {
   setProfilePhoto,
   removeProfilePhoto,
+  saveTeamProfile,
+  member,
   avatarUrl,
   state,
   isDemo,
@@ -128,6 +130,7 @@ function TeamAdmin() {
             ${ROLES.map((r) => html`<option value=${r.value}>${t(r.label)}</option>`)}
           </select>
           ${m.role !== 'gast' && html`<${SalesTeamFields} member=${m} teams=${salesTeams} />`}
+          ${m.role !== 'gast' && html`<${OfferProfileFields} member=${m} />`}
           ${m.role === 'mitglied' &&
           html`<span class="sales-team-fields"><label class="check-label" title=${t('Sieht in „Sales“ die Zahlen aller und die Meta-Werbekampagnen, ändert aber nur die eigenen')}>
             <input
@@ -161,6 +164,42 @@ function TeamAdmin() {
       </div>
     </form>
   <//>`
+}
+
+// Kürzel (Angebotsnummern), Funktion und Telefon einer Person, für Admins (80_angebote_vorbereitung.sql)
+function OfferProfileFields({ member: m }) {
+  const [v, setV] = useState({ kuerzel: m.kuerzel || '', funktion: m.funktion || '', telefon: m.telefon || '' })
+  useEffect(() => setV({ kuerzel: m.kuerzel || '', funktion: m.funktion || '', telefon: m.telefon || '' }), [m.kuerzel, m.funktion, m.telefon])
+  const save = (key) => {
+    let value = v[key].trim()
+    if (key === 'kuerzel') {
+      value = value.toUpperCase()
+      if (value && !/^[A-Z]{2,4}$/.test(value)) {
+        toast(t('Das Kürzel hat 2 bis 4 Großbuchstaben, zum Beispiel AE.'), { error: true })
+        setV({ ...v, kuerzel: m.kuerzel || '' })
+        return
+      }
+      if (value && state.db.team_members.some((x) => x.id !== m.id && x.kuerzel === value)) {
+        toast(t('Das Kürzel {k} hat schon jemand anderes.', { k: value }), { error: true })
+        setV({ ...v, kuerzel: m.kuerzel || '' })
+        return
+      }
+    }
+    if ((value || null) !== (m[key] || null)) update('team_members', m.id, { [key]: value || null })
+  }
+  const input = (key, label, width) => html`<input
+    class=${'team-profile-' + key}
+    aria-label=${t('{what} von {name}', { what: label, name: m.name })}
+    placeholder=${label}
+    size=${width}
+    value=${v[key]}
+    onInput=${(e) => setV({ ...v, [key]: e.target.value })}
+    onBlur=${() => save(key)}
+    onKeyDown=${(e) => e.key === 'Enter' && e.target.blur()}
+  />`
+  return html`<span class="sales-team-fields team-profile-fields">
+    ${input('kuerzel', t('Kürzel'), 4)} ${input('funktion', t('Funktion'), 14)} ${input('telefon', t('Telefon'), 12)}
+  </span>`
 }
 
 // Sales-Team (frei benennbar, zum Beispiel „Team Eichenauer“) und Teamlead einer Person
@@ -493,6 +532,32 @@ function MailNoticeTile() {
   <//>`
 }
 
+// Funktion und Telefon (80_angebote_vorbereitung.sql): stehen in Angeboten unter deinem Namen. Das Kürzel
+// für Angebotsnummern (2026-0013-AE) trägt ein Admin in der Teamliste ein.
+function ProfileTile() {
+  const m = member(myEmail()) || {}
+  const [form, setForm] = useState({ funktion: m.funktion || '', telefon: m.telefon || '' })
+  const [busy, setBusy] = useState(false)
+  useEffect(() => setForm({ funktion: m.funktion || '', telefon: m.telefon || '' }), [m.funktion, m.telefon])
+  const dirty = form.funktion.trim() !== (m.funktion || '') || form.telefon.trim() !== (m.telefon || '')
+  const save = async (e) => {
+    e.preventDefault()
+    setBusy(true)
+    if (await saveTeamProfile(form.funktion.trim() || null, form.telefon.trim() || null)) toast(t('Gespeichert.'))
+    setBusy(false)
+  }
+  return html`<${Tile} title=${t('Für Angebote')}>
+    <p class="muted small">${t('Funktion und Telefon stehen in Angeboten unter deinem Namen.')}${m.kuerzel ? ' ' + t('Dein Kürzel für Angebotsnummern: {k}.', { k: m.kuerzel }) : ' ' + t('Für dich ist noch kein Kürzel eingetragen. Das macht ein Admin unter „Team“.')}</p>
+    <form class="form" onSubmit=${save}>
+      <div class="field-grid">
+        <${Field} label=${t('Funktion')} htmlFor="pf-funktion"><input id="pf-funktion" maxlength="80" value=${form.funktion} placeholder=${t('zum Beispiel Partnerbetreuung')} onInput=${(e) => setForm({ ...form, funktion: e.target.value })} /><//>
+        <${Field} label=${t('Telefon')} htmlFor="pf-telefon"><input id="pf-telefon" type="tel" maxlength="40" value=${form.telefon} placeholder="+49 …" onInput=${(e) => setForm({ ...form, telefon: e.target.value })} /><//>
+      </div>
+      <div class="form-actions"><button type="submit" class="btn btn-primary" disabled=${!dirty || busy}>${t('Speichern')}</button></div>
+    </form>
+  <//>`
+}
+
 // Profilfoto (38_profilfotos.sql): Bild auswählen, die App schneidet quadratisch zu und
 // verkleinert auf 256 Pixel (ohne Zusatzdaten wie Aufnahmeort), dann hochladen. Gäste nicht.
 function ProfilePhotoTile() {
@@ -576,6 +641,7 @@ export function SettingsPage() {
     <//>
 
     ${!isGuest() && html`<${ProfilePhotoTile} />`}
+    ${!isGuest() && html`<${ProfileTile} />`}
     <${InstallTile} />
     ${state.chat.available && html`<${PushTile} key=${state.prefsLoaded ? 'geladen' : 'leer'} />`}
     ${!isGuest() && html`<${MailNoticeTile} />`}

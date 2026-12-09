@@ -323,7 +323,8 @@ function prefill(d, mine) {
   const own = new Set(mine.map((b) => b.address))
   const m = d.mail
   const von = (m && mine.find((b) => mailboxesOf(m).includes(b.address))) || mine[0]
-  const base = { von: von ? von.address : '', an: d.to || '', cc: '', betreff: '', text: '', marker: '' }
+  // Neue Mail kann Betreff und Text mitbringen (Angebot oder Datei vom Deal per Mail)
+  const base = { von: von ? von.address : '', an: d.to || '', cc: '', betreff: d.betreff || '', text: d.text || '', marker: '' }
   if (!m) return base
   const subject = m.subject || ''
   if (d.mode === 'weiter') {
@@ -353,7 +354,8 @@ function MailCompose({ d }) {
   const mine = myActiveMailboxes()
   const [form, setForm] = useState(() => prefill(d, mine))
   const [showCc, setShowCc] = useState(false)
-  const [files, setFiles] = useState([])
+  // Anhänge, auch schon mitgebracht (Datei vom Deal, Angebot als PDF)
+  const [files, setFiles] = useState(() => (Array.isArray(d.files) ? d.files : []))
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState(null)
   const [sig, setSig] = useState({ status: 'laden', text: '' })
@@ -499,7 +501,10 @@ function MailCompose({ d }) {
         ...(track ? { verfolgen: true } : {}),
       })
       setBusy(false)
-      if (ok) close()
+      if (ok) {
+        if (typeof d.onSent === 'function') d.onSent()
+        close()
+      }
     } catch {
       setBusy(false)
       setError(t('Eine Datei ließ sich nicht lesen. Bitte noch einmal anhängen.'))

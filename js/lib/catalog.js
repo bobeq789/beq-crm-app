@@ -62,6 +62,7 @@ export function limitProblem(items, products, categories) {
 // wird (100.000 € bei 230 € je Stück sind 435 Stück, 100.050 €), außer das überschreitet den
 // Höchstbetrag, dann abgerundet. null, wenn es für den Tag oder Betrag keinen Preis gibt.
 export function quantityForAmount(p, day, amountCents, category) {
+  if (p && p.kategorie === 'aktien') return aktienPlan(p, day, amountCents)
   const price = catalogPrice(p, day, amountCents)
   if (!price) return null
   let quantity = Math.ceil(amountCents / price)
@@ -69,6 +70,22 @@ export function quantityForAmount(p, day, amountCents, category) {
   if (max !== null && quantity * price > max) quantity = Math.floor(amountCents / price)
   if (quantity < 1) return null
   return { price, quantity, total: quantity * price }
+}
+
+// Aktien nach dem Bonusmodell vom 08.12.2026 (80_angebote_vorbereitung.sql, aktien_bonus()):
+// gekauft wird zum Basispreis (unterste Stufe des Zeitraums), abgerundet, dazu Bonusaktien bis zum
+// Preis der Stufe des gekauften Betrags, aufgerundet. 500.000 € im Dezember 2026: 2.500 + 834.
+// Gleich gehalten mit aktienPlan() in functions/crm-mcp/tools.js und scripts/angebot.py im Skill.
+export function aktienPlan(p, day, amountCents) {
+  const price = catalogPrice(p, day)
+  if (!price || !(amountCents > 0)) return null
+  const quantity = Math.floor(amountCents / price)
+  if (quantity < 1) return null
+  const total = quantity * price
+  const tier = catalogPrice(p, day, total)
+  if (!tier) return null
+  const bonus = tier < price ? Math.max(0, Math.ceil(Number((total / tier - quantity).toFixed(6)))) : 0
+  return { price, quantity, total, bonus }
 }
 
 // Grenzen einer Kategorie als Text-Bausteine für die Oberfläche

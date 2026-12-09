@@ -361,8 +361,9 @@ select { appearance: auto; }
 .field-label { display: block; font-size: 13px; font-weight: 500; color: var(--muted); margin-bottom: 6px; }
 .field-hint { font-size: 13px; color: var(--muted); margin-top: 4px; }
 .field-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0 16px; }
+.field-grid-3 { grid-template-columns: minmax(0, 1fr) minmax(0, 2fr) minmax(0, 1.5fr); }
 .field-grid.three { grid-template-columns: 2fr 1fr 1.4fr; }
-@media (max-width: 599px) { .field-grid, .field-grid.three { grid-template-columns: minmax(0, 1fr); } }
+@media (max-width: 599px) { .field-grid, .field-grid.three, .field-grid-3 { grid-template-columns: minmax(0, 1fr); } }
 .form-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 8px; flex-wrap: wrap; }
 .form-error, .auth-error { color: var(--red); font-weight: 500; }
 .with-clear { display: flex; gap: 6px; align-items: center; }
@@ -1033,6 +1034,22 @@ button.att-btn:disabled { cursor: progress; }
 .deal-num { display: flex; flex-direction: column; gap: 2px; font-size: 12px; color: var(--muted); }
 .deal-num input { min-height: 36px; padding: 4px 8px; width: 100%; }
 .deal-item-sum { align-self: center; white-space: nowrap; text-align: right; min-width: 80px; }
+.deal-price-val { min-height: 36px; display: flex; align-items: center; font-size: 14px; color: var(--text); }
+.deal-item-extra { grid-column: 1 / -1; margin-top: -4px; }
+/* Angebote am Deal (81_angebote.sql) */
+.offer-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
+.offer-row { background: var(--surface); border-radius: 10px; padding: 10px 12px; display: flex; flex-direction: column; gap: 6px; }
+.offer-main { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.offer-nr { font-weight: 700; }
+.offer-sum { margin-left: auto; font-weight: 700; white-space: nowrap; }
+.offer-actions { display: flex; gap: 6px; flex-wrap: wrap; }
+.offer-badge-versendet, .offer-badge-freigegeben { background: var(--green-light); color: var(--navy); }
+.offer-badge-angenommen { background: var(--green); color: var(--navy); }
+.offer-badge-abgelehnt, .offer-badge-abgelaufen { color: var(--muted); }
+.offer-positions { list-style: none; margin: 0; padding: 0; font-size: 14px; }
+.offer-positions li { display: flex; gap: 6px; padding: 2px 0; }
+.offer-pos-sum { margin-left: auto; white-space: nowrap; }
+.offer-wait { margin: 0; }
 .deal-add { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
 .deal-add select { max-width: 100%; flex: 1 1 220px; }
 .deal-foot { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-top: 12px; flex-wrap: wrap; }

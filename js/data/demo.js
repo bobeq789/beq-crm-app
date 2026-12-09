@@ -1,7 +1,7 @@
 // Demo-Modus: Daten liegen nur in diesem Browser (localStorage). Gleiche Schnittstelle wie supabase.js.
 // Mit ?demo&gast sieht man die App so, wie ein Gast sie sieht.
 import { local, matches, uid, todayStr, fmtEuro } from '../lib/util.js'
-import { buildSeed, seedPins, seedIntern, seedTemplates, seedTermine, seedAnrufe, seedKalender, seedCloudTalk, seedWerbekosten, demoAdCostRows, seedAnzeigen, demoAdRows, seedZeiten, seedMeetingVisibility, seedTranscripts, DEMO_FIREFLIES, DEMO_DOCS, DEMO_ME, DEMO_GUEST, DEMO_TEAM } from './seed.js'
+import { buildSeed, seedPins, seedIntern, seedTemplates, seedTermine, seedAnrufe, seedKalender, seedCloudTalk, seedWerbekosten, demoAdCostRows, seedAnzeigen, demoAdRows, seedZeiten, seedAngebote, seedMeetingVisibility, seedTranscripts, DEMO_FIREFLIES, DEMO_DOCS, DEMO_ME, DEMO_GUEST, DEMO_TEAM } from './seed.js'
 import { firefliesId, parseFirefliesMail, formatSentences } from '../lib/fireflies.js'
 import {
   prepareInsert,
@@ -60,7 +60,7 @@ import {
   hiddenForMe,
 } from './rules.js'
 import * as chat from './chat_rules.js'
-import { limitProblem } from '../lib/catalog.js'
+import { limitProblem, catalogPrice, aktienPlan } from '../lib/catalog.js'
 // „tr“ statt „t“, weil hier lokale Variablen „t“ heißen (Teammitglied, Zeitgeber)
 import { t as tr } from '../i18n.js'
 
@@ -139,6 +139,12 @@ export function createDemoApi({ asGuest = false, asMember = null } = {}) {
   if (!db.zeiten_demo) {
     seedZeiten(db)
     db.zeiten_demo = true
+    local.set(KEY, db)
+  }
+  // Angebote (80, 81) für ältere Demo-Stände
+  if (!db.angebote_demo) {
+    seedAngebote(db)
+    db.angebote_demo = true
     local.set(KEY, db)
   }
   // Meta-Werbekampagnen je Anzeige (68_meta_anzeigen.sql) für ältere Demo-Stände
@@ -245,7 +251,70 @@ export function createDemoApi({ asGuest = false, asMember = null } = {}) {
       : `${hit.name}: höchstens ${fmtEuro(hit.grenze)} je Deal, hier ${fmtEuro(hit.summe)}. Bitte die Menge verringern.`
     throw dbError('23514', msg)
   }
+  // Listenpreis, Sonderpreis und Bonusaktien wie tg_deal_items_preis() in 80_angebote_vorbereitung.sql
+  const priceClean = (r, old) => {
+    const p = db.products.find((x) => x.id === r.product_id)
+    if (!p) return
+    const day = todayStr()
+    if (!old) r.listenpreis_cents = (p.kategorie === 'ps' ? catalogPrice(p, day, Math.round(r.quantity * r.unit_price_cents)) : catalogPrice(p, day)) ?? r.unit_price_cents
+    else r.listenpreis_cents = old.listenpreis_cents ?? null
+    const list = r.listenpreis_cents
+    const special = Number(r.discount_percent || 0) > 0 || (list != null && Number(r.unit_price_cents) < list)
+    const changed = !old || Number(r.unit_price_cents) !== Number(old.unit_price_cents) || Number(r.discount_percent || 0) !== Number(old.discount_percent || 0)
+    if (special && changed) {
+      if ((p.kategorie || 'jvp') !== 'jvp') throw dbError('23514', `Sonderpreise gibt es nur bei der Joint Venture Partnerschaft. Für ${p.name} gilt der Preis laut Katalog.`)
+      const self = db.team_members.find((t) => t.email === me && t.active)
+      if (!self || self.role !== 'admin') throw dbError('42501', 'Sonderpreise geben nur Admins. Bitte frag einen Admin.')
+    }
+    const base = catalogPrice(p, day)
+    r.bonus_menge = p.kategorie === 'aktien' && base && Number(r.unit_price_cents) === base ? (aktienPlan(p, day, Math.round(r.quantity * r.unit_price_cents)) || {}).bonus || 0 : 0
+  }
+  // Angebote wie tg_angebote_vorher() in 81_angebote.sql: Nummer, Version, Freigabe, Zeiten
+  const offerApprovers = (r) => [...new Set((db.produkt_kategorien || []).filter((c) => c.freigabe_noetig && (r.kategorien || []).includes(c.id)).flatMap((c) => c.freigabe_durch || []))]
+  const offerClean = (r, old) => {
+    const self = db.team_members.find((t) => t.email === me && t.active)
+    if (!self || self.role === 'gast') throw notAllowed()
+    const now = new Date().toISOString()
+    if (!old) {
+      if (!find('cards', r.card_id) || hiddenForMe(db, me).cards.has(r.card_id)) throw notAllowed()
+      r.owner = String(me).toLowerCase()
+      r.status = r.status || 'entwurf'
+      if (r.ersetzt) {
+        const prev = find('angebote', r.ersetzt)
+        if (!prev || prev.card_id !== r.card_id) throw dbError('22023', 'Die vorige Fassung gehört zu einem anderen Deal.')
+        Object.assign(r, { nummer: prev.nummer, jahr: prev.jahr, laufnummer: prev.laufnummer, version: Math.max(...db.angebote.filter((a) => a.nummer === prev.nummer).map((a) => a.version)) + 1 })
+      } else {
+        if (!self.kuerzel) throw dbError('22023', 'Für dich ist noch kein Kürzel eingetragen. Ein Admin trägt es in den Einstellungen unter „Team“ ein.')
+        const year = new Date().getFullYear()
+        const lauf = Math.max(12, ...db.angebote.filter((a) => a.jahr === year).map((a) => a.laufnummer)) + 1
+        Object.assign(r, { jahr: year, laufnummer: lauf, version: 1, nummer: `${year}-${String(lauf).padStart(4, '0')}-${self.kuerzel}` })
+      }
+      Object.assign(r, { freigegeben_von: null, freigegeben_at: null, versendet_at: null, entschieden_at: null })
+    } else {
+      for (const k of ['id', 'card_id', 'nummer', 'jahr', 'laufnummer', 'version', 'ersetzt', 'owner', 'created_at']) r[k] = old[k]
+    }
+    r.updated_at = now
+    r.kategorien = [...new Set((r.positionen || []).map((x) => x.kategorie).filter(Boolean))].sort()
+    if (old && r.status === old.status) return
+    const approvers = offerApprovers(r)
+    if (r.status === 'entwurf') Object.assign(r, { freigegeben_von: null, freigegeben_at: null, versendet_at: null, entschieden_at: null })
+    else if (r.status === 'freigegeben') {
+      if (approvers.length && !approvers.includes(me)) throw dbError('42501', 'Dieses Angebot geben nur ' + approvers.map((a) => (db.team_members.find((t) => t.email === a) || {}).name || a).join(' oder ') + ' frei.')
+      Object.assign(r, { freigegeben_von: me, freigegeben_at: now })
+    } else if (r.status === 'versendet') {
+      if (!r.freigegeben_at) {
+        if (approvers.length && !approvers.includes(me)) throw dbError('42501', 'Angebote mit Aktien gehen erst nach der Freigabe raus. Bitte zuerst freigeben lassen.')
+        Object.assign(r, { freigegeben_von: me, freigegeben_at: now })
+      }
+      r.versendet_at = r.versendet_at || now
+    } else if (r.status === 'angenommen' || r.status === 'abgelehnt') r.entschieden_at = now
+  }
+  const offerEvent = (r, neu) => ({ id: uid(), card_id: r.card_id, at: new Date().toISOString(), actor: me, kind: 'angebot', detail: JSON.stringify({ angebot_id: r.id, nummer: r.nummer, version: r.version, status: r.status, betrag_cents: r.betrag_cents, neu }) })
   const checkSales = (table, row) => {
+    if (table === 'angebote') {
+      if (!canSeeSales(db, me, row.owner || me)) throw notAllowed()
+      return
+    }
     if (!SALES.has(table)) return
     const self = db.team_members.find((t) => t.email === me)
     if (table === 'products' && (!self || self.role !== 'admin')) throw notAllowed()
@@ -317,6 +386,13 @@ export function createDemoApi({ asGuest = false, asMember = null } = {}) {
       if (t) t.foto = url
       save()
       return url
+    },
+    async saveTeamProfile(funktion, telefon) {
+      if (asGuest) throw notAllowed()
+      if (String(funktion || '').length > 80 || String(telefon || '').length > 40) throw dbError('22023', 'Funktion höchstens 80 und Telefon höchstens 40 Zeichen, bitte.')
+      const t = db.team_members.find((x) => x.email.toLowerCase() === me.toLowerCase())
+      if (t) Object.assign(t, { funktion: String(funktion || '').trim() || null, telefon: String(telefon || '').trim() || null })
+      save()
     },
     async removeProfilePhoto() {
       if (asGuest) throw notAllowed()
@@ -600,8 +676,11 @@ export function createDemoApi({ asGuest = false, asMember = null } = {}) {
       if (table === 'aktivitaeten' && !r.bereich) r.bereich = activityAreaSuggestion(db, r)
       if (table === 'deals' && db.deals.some((d) => d.card_id === r.card_id)) throw dbError('23505', 'deals_card_key')
       if (table === 'notes') r.mentions = cleanMentions(db, r, me, asGuest)
+      if (table === 'deal_items') priceClean(r, null)
+      if (table === 'angebote') offerClean(r, null)
       if (table === 'deal_items') checkLimits([...db.deal_items, r], r.deal_id)
       db[table] = [...db[table], r]
+      if (table === 'angebote') db.card_events.push(offerEvent(r, true))
       if (table === 'deal_items') recalcDeal(db, r.deal_id)
       afterInsert(db, table, r)
       // Verlauf wie die Trigger in der Datenbank
@@ -656,8 +735,20 @@ export function createDemoApi({ asGuest = false, asMember = null } = {}) {
       checkSales(table, old)
       checkSales(table, r)
       if (table === 'notes') r.mentions = cleanMentions(db, r, me, asGuest)
+      if (table === 'deal_items') priceClean(r, old)
+      if (table === 'angebote') offerClean(r, old)
       if (table === 'deal_items') checkLimits(db.deal_items.map((x) => (x.id === id ? r : x)), r.deal_id)
       db[table] = db[table].map((x) => (x.id === id ? r : x))
+      if (table === 'angebote' && r.status !== old.status) db.card_events.push(offerEvent(r, false))
+      // Deal gewonnen oder verloren: offene Angebote angenommen oder abgelehnt (tg_deals_angebote() in 81)
+      if (table === 'deals' && r.status !== old.status && (r.status === 'gewonnen' || r.status === 'verloren')) {
+        db.angebote = (db.angebote || []).map((a) => {
+          if (a.card_id !== r.card_id || !['freigegeben', 'versendet'].includes(a.status)) return a
+          const n = { ...a, status: r.status === 'gewonnen' ? 'angenommen' : 'abgelehnt', entschieden_at: new Date().toISOString() }
+          db.card_events.push(offerEvent(n, false))
+          return n
+        })
+      }
       if (table === 'deal_items') recalcDeal(db, r.deal_id)
       if (table === 'notes') {
         db.card_events.push(...noteEventsFor(r, me, old))
@@ -694,7 +785,8 @@ export function createDemoApi({ asGuest = false, asMember = null } = {}) {
       return ids.length
     },
     async remove(table, id) {
-      if (asGuest || table === 'mailboxes') throw notAllowed()
+      // Angebote werden nie gelöscht (81_angebote.sql)
+      if (asGuest || table === 'mailboxes' || table === 'angebote') throw notAllowed()
       checkDelete(db, table, id)
       const old = find(table, id)
       if (old && table === 'meetings' && !canSeeMeeting(old, me)) throw notAllowed()
@@ -972,6 +1064,11 @@ export function createDemoApi({ asGuest = false, asMember = null } = {}) {
     },
     async fileUrl() {
       throw dbError('demo', tr('Im Demo-Modus haben Dateien keinen Inhalt.'))
+    },
+    // Im Demo-Modus ein kleines Platzhalter-PDF, damit sich „Per Mail senden“ ausprobieren lässt
+    async downloadFile(path) {
+      if (!db.files.some((f) => f.path === path)) throw notAllowed()
+      return new Blob(['%PDF-1.4\n% Demo\n'], { type: 'application/pdf' })
     },
     async removeFile(path) {
       if (asGuest) throw notAllowed()

@@ -285,6 +285,8 @@ export function ContactDetail({ id }) {
             )}
             ${(p.emails || []).map((m) => html`<li><a href=${'mailto:' + m}><${Icon} name="mail" size=${18} /> ${m}</a></li>`)}
             ${p.linkedin_url && html`<li><a href=${webHref(p.linkedin_url)} target="_blank" rel="noopener noreferrer"><${Icon} name="linkedin" size=${18} /> LinkedIn</a></li>`}
+            ${addressLine(p) && html`<li class="contact-plain contact-address"><${Icon} name="orgs" size=${18} /> ${addressLine(p)}</li>`}
+            <li class="muted small contact-anrede">${p.anrede === 'du' ? t('Anrede: Du') : p.anrede === 'sie' ? t('Anrede: Sie') : t('Anrede: noch nicht gefragt')}</li>
           </ul>
           ${!(p.phones || []).length && !(p.emails || []).length && !p.linkedin_url && html`<${Empty}>${t('Noch keine Kontaktdaten.')}<//>`}
         <//>
@@ -300,6 +302,10 @@ export function ContactDetail({ id }) {
   </div>`
 }
 
+const ADDRESS_KEYS = ['anrede', 'strasse', 'plz', 'ort', 'land']
+// Anschrift in einer Zeile, leer heißt keine
+export const addressLine = (p) => [p.strasse, [p.plz, p.ort].filter(Boolean).join(' '), p.land].filter(Boolean).join(', ')
+
 export function ContactForm({ id }) {
   const existing = id ? getPerson(id) : null
   const presetOrg = new URLSearchParams(location.hash.split('?')[1] || '').get('firma')
@@ -314,6 +320,12 @@ export function ContactForm({ id }) {
     // Neuer Kontakt: betreut von der Person, die ihn anlegt
     betreuer: existing ? existing.betreuer || '' : isGuest() ? '' : norm(myEmail()),
     herkunft: existing ? existing.herkunft || '' : '',
+    // Anrede und Anschrift (80_angebote_vorbereitung.sql), für Angebote. Anrede leer heißt noch nicht gefragt.
+    anrede: existing ? existing.anrede || '' : '',
+    strasse: existing ? existing.strasse || '' : '',
+    plz: existing ? existing.plz || '' : '',
+    ort: existing ? existing.ort || '' : '',
+    land: existing ? existing.land || '' : '',
   }))
   const [saving, setSaving] = useState(false)
   const set = (patch) => setForm({ ...form, ...patch })
@@ -332,6 +344,11 @@ export function ContactForm({ id }) {
       linkedin_url: form.linkedin_url.trim() || null,
       labels: form.labels,
       ...(isGuest() ? {} : { betreuer: form.betreuer || null, herkunft: form.herkunft.trim() || null }),
+    }
+    // Neue Felder nur mitschicken, wenn etwas drinsteht oder schon etwas gespeichert war
+    for (const k of ADDRESS_KEYS) {
+      const v = String(form[k] || '').trim() || null
+      if (v !== null || (existing && existing[k])) row[k] = v
     }
     const saved = existing ? await update('persons', existing.id, row) : await insert('persons', row)
     setSaving(false)
@@ -362,6 +379,21 @@ export function ContactForm({ id }) {
       <${Field} label=${t('Telefonnummern')} htmlFor="p-phone">
         <${ListInput} idPrefix="p-phone" values=${form.phones} type="tel" placeholder="+49 …" addLabel=${t('Weitere Nummer')} onChange=${(phones) => set({ phones })} />
       <//>
+      <${Field} label=${t('Anrede')} htmlFor="p-anrede" hint=${t('Für Angebote nötig. Bitte nicht raten, sondern fragen.')}>
+        <select id="p-anrede" value=${form.anrede} onChange=${(e) => set({ anrede: e.target.value })}>
+          <option value="">${t('[noch nicht gefragt]')}</option>
+          <option value="sie">${t('Sie')}</option>
+          <option value="du">${t('Du')}</option>
+        </select>
+      <//>
+      <${Field} label=${t('Straße und Hausnummer')} htmlFor="p-strasse">
+        <input id="p-strasse" value=${form.strasse} autocomplete="off" onInput=${(e) => set({ strasse: e.target.value })} />
+      <//>
+      <div class="field-grid field-grid-3">
+        <${Field} label=${t('PLZ')} htmlFor="p-plz"><input id="p-plz" value=${form.plz} autocomplete="off" onInput=${(e) => set({ plz: e.target.value })} /><//>
+        <${Field} label=${t('Ort')} htmlFor="p-ort"><input id="p-ort" value=${form.ort} autocomplete="off" onInput=${(e) => set({ ort: e.target.value })} /><//>
+        <${Field} label=${t('Land')} htmlFor="p-land"><input id="p-land" value=${form.land} autocomplete="off" placeholder=${t('zum Beispiel Deutschland')} onInput=${(e) => set({ land: e.target.value })} /><//>
+      </div>
       <${Field} label="LinkedIn" htmlFor="p-linkedin">
         <input id="p-linkedin" type="url" value=${form.linkedin_url} placeholder="https://www.linkedin.com/in/…" onInput=${(e) => set({ linkedin_url: e.target.value })} />
       <//>

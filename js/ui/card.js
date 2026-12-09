@@ -46,6 +46,7 @@ import { Field, MultiSelect, PrioBadge, PriorityPicker, ProjectSelect, EntityPic
 import { History } from './history.js'
 import { CardMails, showsMailSection, cardMails } from './cardmails.js'
 import { CardFiles } from './files.js'
+import { CardOffers, showsOfferSection } from './angebote.js'
 import { CardDeal } from './deal.js'
 import { openShare } from './share.js'
 import { ActivitySection } from './activities.js'
@@ -521,6 +522,8 @@ export function CardPanel({ id }) {
   // Mails mit dem Kontakt (78_mail_eingang.sql), ohne Kontakt nur in Sales-Pipelines als Hinweis
   const showMails = showsMailSection(card, project)
   const mailCount = card.person_id ? cardMails(card).length : 0
+  // Angebote (81_angebote.sql), nur wenn es welche gibt
+  const showOffers = showsOfferSection(card)
   // Sprungleiste (neues Design vom 06.12.2026): alle Abschnitte bleiben untereinander, ein Klick
   // scrollt im Fenster dorthin
   const jumps = [
@@ -532,6 +535,7 @@ export function CardPanel({ id }) {
     // Meetings am Deal (69_meeting_deals.sql), nur wenn es welche gibt oder welche passen
     ...(showMeetings ? [{ id: 'deal-sec-meetings', label: t('Meetings'), n: meetingCount }] : []),
     ...(showMails ? [{ id: 'deal-sec-mails', label: t('Mails'), n: mailCount }] : []),
+    ...(showOffers ? [{ id: 'deal-sec-offers', label: t('Angebote') }] : []),
     { id: 'deal-sec-files', label: t('Dateien') },
     { id: 'deal-sec-history', label: t('Verlauf') },
   ]
@@ -656,6 +660,11 @@ export function CardPanel({ id }) {
     ${showMails &&
     html`<section class="deal-section" id="deal-sec-mails" aria-labelledby="deal-sec-mails-t">
       <${CardMails} card=${card} />
+    </section>`}
+
+    ${showOffers &&
+    html`<section class="deal-section" id="deal-sec-offers" aria-labelledby="deal-sec-offers-t">
+      <${CardOffers} card=${card} />
     </section>`}
 
     <section class="deal-section" id="deal-sec-files">

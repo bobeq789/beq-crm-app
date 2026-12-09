@@ -25,13 +25,13 @@ export const EXTRA_TABLES = ['card_events', 'card_seen']
 
 // Beim Start geladen, aber verzichtbar: fehlt die Tabelle (SQL-Datei noch nicht
 // ausgeführt), bleibt die Liste einfach leer
-export const OPTIONAL_TABLES = ['project_shares', 'products', 'deals', 'deal_items', 'mailboxes', 'aktivitaeten', 'unteraufgaben', 'kalender_abos', 'meeting_deals', 'zeiten', 'produkt_kategorien']
+export const OPTIONAL_TABLES = ['project_shares', 'products', 'deals', 'deal_items', 'mailboxes', 'aktivitaeten', 'unteraufgaben', 'kalender_abos', 'meeting_deals', 'zeiten', 'produkt_kategorien', 'angebote']
 
 // Nur im Demo-Modus: Dateien an Aufgaben (in Supabase liegen sie im Storage, nicht in einer Tabelle)
 export const DEMO_TABLES = ['files', 'nachfass_aus', 'nutzer_gesehen', 'nutzer_einstellungen', 'mail_spuren', 'kontakt_altdaten', 'chat_raeume', 'chat_mitglieder', 'chat_nachrichten', 'chat_gelesen', 'chat_reaktionen', 'chat_dateien', 'postfach_kalender']
 
 const WITH_UPDATED_AT = new Set(['projects', 'organizations', 'persons', 'meetings', 'cards', 'notes', 'events', 'products', 'deals', 'aktivitaeten', 'unteraufgaben', 'zeiten'])
-const WITH_CREATED_AT = new Set(['team_members', 'projects', 'stages', 'organizations', 'persons', 'meetings', 'cards', 'card_shares', 'project_shares', 'notes', 'emails', 'products', 'deals', 'deal_items', 'aktivitaeten', 'unteraufgaben', 'meeting_deals', 'zeiten'])
+const WITH_CREATED_AT = new Set(['team_members', 'projects', 'stages', 'organizations', 'persons', 'meetings', 'cards', 'card_shares', 'project_shares', 'notes', 'emails', 'products', 'deals', 'deal_items', 'aktivitaeten', 'unteraufgaben', 'meeting_deals', 'zeiten', 'angebote'])
 
 const DEFAULTS = {
   team_members: { role: 'mitglied', active: true, sales_team: null, team_lead: false, super_admin: false, sales_einblick: false },
@@ -75,6 +75,8 @@ const DEFAULTS = {
   card_shares: { created_by: null },
   project_shares: { created_by: null },
   products: { price_cents: 0, places: 0, bonus_places: 0, active: true, sort: 0 },
+  // Angebote (81_angebote.sql)
+  angebote: { status: 'entwurf', positionen: [], kategorien: [], betrag_cents: 0, version: 1, ersetzt: null, person_id: null, empfaenger_email: null, gueltig_bis: null, mail_betreff: null, mail_id: null, gmail_link: null, datei_pfad: null, datei_name: null, notiz: null },
   deals: { status: 'offen', value_cents: 0, probability: null, expected_close: null, closed_at: null, lost_reason: null, external_id: null, created_by: null },
   deal_items: { product_id: null, quantity: 1, unit_price_cents: 0, discount_percent: 0, places: 0, bonus_places: 0, sort: 0 },
   notes: { card_id: null, person_id: null, org_id: null, meeting_id: null, internal: false, author: null, external_id: null, mentions: [] },
@@ -386,6 +388,11 @@ export function memberView(db, me) {
       return t && t.role !== 'gast' && (t.role === 'admin' || z.person === lower(me))
     }),
     notes: db.notes.filter((n) => !n.meeting_id || visible.has(n.meeting_id)),
+    // Angebote (81_angebote.sql) wie Wert und Status, mit Sales-Einblick nur lesen
+    angebote: (db.angebote || []).filter((a) => {
+      const t = (db.team_members || []).find((x) => x.email === me && x.active)
+      return t && t.role !== 'gast' && (canSeeSales(db, me, a.owner) || t.role === 'admin' || !!t.sales_einblick)
+    }),
   }
   if (!hidden.projects.size) return view
   for (const [table, rows] of Object.entries(view)) {

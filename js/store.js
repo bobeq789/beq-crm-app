@@ -940,6 +940,63 @@ export async function openCardFile(path) {
   }
 }
 
+// Datei vom Deal als Anhang einer Mail (File mit Namen ohne Zeitstempel)
+export async function cardFileAsFile(path, name) {
+  const blob = await api.downloadFile(path)
+  const fileName = name || path.split('/').pop().replace(/^\d+-/, '')
+  const type = blob.type || (/\.pdf$/i.test(fileName) ? 'application/pdf' : 'application/octet-stream')
+  return new File([blob], fileName, { type })
+}
+// Mailfenster mit einer Datei vom Deal als Anhang, an den Kontakt des Deals. onSent läuft nach dem Senden.
+export async function mailCardFile({ card, path, name, to, betreff = '', text = '', onSent = null }) {
+  let file
+  try {
+    file = await cardFileAsFile(path, name)
+  } catch (err) {
+    toast(t('Die Datei ließ sich nicht laden. {err}', { err: errorText(err) }), { error: true })
+    return
+  }
+  const person = card && card.person_id ? getPerson(card.person_id) : null
+  const address = to || (person && (person.emails || [])[0]) || ''
+  openDialog({ kind: 'mail-compose', mode: 'neu', to: address, betreff, text, files: [file], onSent })
+}
+
+// ------------------------------------------------------------
+// Angebote (81_angebote.sql): Nummer, Version und Status setzt die Datenbank. Die App zeigt sie am
+// Deal, öffnet das PDF, schickt es per Mail und setzt den Status. Angelegt werden Angebote über Claude.
+// ------------------------------------------------------------
+export const OFFER_STATUS = ['entwurf', 'freigegeben', 'versendet', 'angenommen', 'abgelehnt', 'abgelaufen']
+export const offersOfCard = (cardId) =>
+  (state.db.angebote || [])
+    .filter((a) => a.card_id === cardId)
+    .sort((a, b) => String(b.created_at || '').localeCompare(String(a.created_at || '')) || (b.version || 0) - (a.version || 0))
+export const setOfferStatus = (offer, status) => update('angebote', offer.id, { status })
+// Wer ein Angebot ändern darf: wie Wert und Status (can_see_sales())
+export const canEditOffer = (offer) => !isGuest() && canEditSales(offer.owner)
+// Freigabe nötig (Aktien): wer darf freigeben, laut produkt_kategorien.freigabe_durch
+export function offerApprovers(offer) {
+  const cats = (state.db.produkt_kategorien || []).filter((c) => c.freigabe_noetig && (offer.kategorien || []).includes(c.id))
+  return [...new Set(cats.flatMap((c) => c.freigabe_durch || []).map(norm))]
+}
+export const offerNeedsApproval = (offer) => offerApprovers(offer).length > 0 && !offer.freigegeben_at
+// Angebot per Mail: PDF als Anhang, Betreff aus dem Angebot, nach dem Senden Status „versendet“
+export function mailOffer(offer) {
+  const card = getCard(offer.card_id)
+  if (!offer.datei_pfad) return toast(t('Zu diesem Angebot liegt noch kein PDF am Deal.'), { error: true })
+  if (offerNeedsApproval(offer)) return toast(t('Dieses Angebot geht erst nach der Freigabe raus.'), { error: true })
+  return mailCardFile({
+    card,
+    path: offer.datei_pfad,
+    name: offer.datei_name,
+    to: offer.empfaenger_email || '',
+    // Betreff geht in die gesendete Mail und bleibt deutsch
+    betreff: offer.mail_betreff || `Ihr Angebot ${offer.nummer}`,
+    onSent: () => {
+      if (['entwurf', 'freigegeben'].includes(offer.status)) setOfferStatus(offer, 'versendet')
+    },
+  })
+}
+
 export async function deleteCardFile(path) {
   try {
     await api.removeFile(path)
@@ -2117,6 +2174,20 @@ export async function setProfilePhoto(blob) {
   await loadAvatarUrls()
   emit()
 }
+// Funktion und Telefon für Angebote und Signaturen (team_profil_setzen()). Gibt true zurück, wenn gespeichert.
+export async function saveTeamProfile(funktion, telefon) {
+  try {
+    await api.saveTeamProfile(funktion, telefon)
+  } catch (err) {
+    toast(errorText(err), { error: true })
+    return false
+  }
+  const m = state.db.team_members.find((x) => norm(x.email) === norm(myEmail()))
+  if (m) Object.assign(m, { funktion: String(funktion || '').trim() || null, telefon: String(telefon || '').trim() || null })
+  state.db = { ...state.db }
+  emit()
+  return true
+}
 export async function removeProfilePhoto() {
   await api.removeProfilePhoto()
   const t = state.db.team_members.find((x) => norm(x.email) === norm(myEmail()))
@@ -2442,6 +2513,12 @@ export function salesPeople() {
 }
 // Wert und Status dieses Besitzers ändern (wie can_see_sales() in 08_sales.sql): Admins alle, sonst die
 // eigenen und als Teamlead die des Teams. Sales-Einblick allein gibt nur Lesen.
+// Sonderpreise (80_angebote_vorbereitung.sql, darf_sonderpreis()): nur Admins und Teamleads, nur bei der
+// Joint Venture Partnerschaft
+export function canGiveSpecialPrice() {
+  const me = state.db.team_members.find((t) => norm(t.email) === norm(myEmail()))
+  return !!me && me.active && me.role === 'admin'
+}
 export function canEditSales(owner) {
   const me = state.db.team_members.find((t) => norm(t.email) === norm(myEmail()))
   if (!me || me.role === 'gast' || !me.active) return false

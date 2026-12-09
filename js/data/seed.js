@@ -1610,3 +1610,39 @@ export function seedZeiten(db) {
   entry(exp, J, 1, 11, 120, 'Erster Entwurf', 'timer')
   entry(login, A, 2, 16, 30, 'Abnahme')
 }
+
+// Angebote (80_angebote_vorbereitung.sql, 81_angebote.sql): Kürzel, Kurznamen, Freigabe für Aktien
+// und ein versendetes Angebot mit PDF am Deal „Angebot Pilotinstallation an Nordlicht schicken“
+export function seedAngebote(db) {
+  db.angebote = db.angebote || []
+  const kuerzel = { [A]: 'AB', [J]: 'JK', [M]: 'MH' }
+  for (const t of db.team_members) if (kuerzel[t.email] && !t.kuerzel) t.kuerzel = kuerzel[t.email]
+  const names = { Netzwerkplatz: 'netzwerkplatz', 'Joint-Venture-Paket 1': 'jvp_paket_1', 'Joint-Venture-Paket 2': 'jvp_paket_2', 'Joint-Venture-Paket 3': 'jvp_paket_3', Partizipationsscheine: 'partizipationsscheine', 'A-Aktien': 'aktien_a' }
+  for (const p of db.products) if (names[p.name] && !p.kurzname) p.kurzname = names[p.name]
+  for (const c of db.produkt_kategorien || []) {
+    if (c.id === 'jvp') Object.assign(c, { nur_unternehmer: false, hinweis: 'Höchstens 100.000 EUR je Deal. Kann jedem angeboten werden.' })
+    if (c.id === 'aktien' && !(c.freigabe_durch || []).length) c.freigabe_durch = [A]
+  }
+  for (const i of db.deal_items) if (i.listenpreis_cents === undefined) i.listenpreis_cents = (db.products.find((p) => p.id === i.product_id) || {}).price_cents ?? i.unit_price_cents
+  const card = db.cards.find((c) => c.title === 'Angebot Pilotinstallation an Nordlicht schicken')
+  const p2 = db.products.find((p) => p.kurzname === 'jvp_paket_2')
+  if (!card || !p2 || db.angebote.some((a) => a.card_id === card.id)) return
+  const year = new Date().getFullYear()
+  const sent = daysAgo(3, 10, 15)
+  const path = `karten/${card.id}/${new Date(sent).getTime()}-Angebot-${year}-0012-AB.pdf`
+  db.files.push({ card_id: card.id, path, size: 184320, created_at: sent })
+  const person = card.person_id ? db.persons.find((x) => x.id === card.person_id) : null
+  const offer = {
+    id: uid(), card_id: card.id, nummer: `${year}-0012-AB`, jahr: year, laufnummer: 12, version: 1, ersetzt: null, status: 'versendet', owner: A,
+    person_id: card.person_id || null, empfaenger_email: person && person.emails && person.emails[0] ? person.emails[0] : null,
+    gueltig_bis: addDays(todayStr(), 11), betrag_cents: p2.price_cents,
+    positionen: [{ produkt: 'jvp_paket_2', name: p2.name, kategorie: 'jvp', einheit: 'paket', menge: 1, einzelpreis_cents: p2.price_cents, listenpreis_cents: p2.price_cents, rabatt_prozent: 0, bonus: 0, betrag_cents: p2.price_cents }],
+    kategorien: ['jvp'], mail_betreff: `Ihr Angebot ${year}-0012-AB`, mail_id: null, gmail_link: null, datei_pfad: path, datei_name: `Angebot-${year}-0012-AB.pdf`,
+    notiz: null, freigegeben_von: A, freigegeben_at: sent, versendet_at: sent, entschieden_at: null, created_at: daysAgo(3, 10, 0), updated_at: sent,
+  }
+  db.angebote.push(offer)
+  db.card_events.push(
+    { id: uid(), card_id: card.id, at: offer.created_at, actor: A, kind: 'angebot', detail: JSON.stringify({ angebot_id: offer.id, nummer: offer.nummer, version: 1, status: 'entwurf', betrag_cents: offer.betrag_cents, neu: true }) },
+    { id: uid(), card_id: card.id, at: sent, actor: A, kind: 'angebot', detail: JSON.stringify({ angebot_id: offer.id, nummer: offer.nummer, version: 1, status: 'versendet', betrag_cents: offer.betrag_cents, neu: false }) }
+  )
+}

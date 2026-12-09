@@ -13,5 +13,6 @@ import { EN_DESIGN } from './en-design.js'
 import { EN_MEETINGDEALS } from './en-meetingdeals.js'
 import { EN_ZEITEN } from './en-zeiten.js'
 import { EN_KATALOG } from './en-katalog.js'
+import { EN_ANGEBOTE } from './en-angebote.js'
 
-export const EN = { ...EN_KATALOG, ...EN_ZEITEN, ...EN_MEETINGDEALS, ...EN_DESIGN, ...EN_ADS, ...EN_REPORT, ...EN_CALLS, ...EN_TRANSCRIPTS, ...EN_INTERN, ...EN_BASE, ...EN_BOARD, ...EN_COMM, ...EN_MORE }
+export const EN = { ...EN_ANGEBOTE, ...EN_KATALOG, ...EN_ZEITEN, ...EN_MEETINGDEALS, ...EN_DESIGN, ...EN_ADS, ...EN_REPORT, ...EN_CALLS, ...EN_TRANSCRIPTS, ...EN_INTERN, ...EN_BASE, ...EN_BOARD, ...EN_COMM, ...EN_MORE }
