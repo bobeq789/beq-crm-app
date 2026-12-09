@@ -612,9 +612,28 @@ export async function mfaFinishLogin() {
 }
 export const mfaRemoveOthers = (keepId) => api.mfaRemoveOthers(keepId)
 
-export async function reload(throwErrors = false) {
+// Schreibvorgänge, die gerade zur Datenbank unterwegs sind. Ein Nachladen im Hintergrund
+// (autorefresh.js) verwirft sein Ergebnis, wenn währenddessen geschrieben wurde, sonst
+// verschwände eine eben angelegte Zeile kurz aus der Anzeige.
+let writesPending = 0
+let writeSeq = 0
+const writeStart = () => {
+  writesPending++
+  writeSeq++
+}
+const writeEnd = () => {
+  writesPending = Math.max(0, writesPending - 1)
+  writeSeq++
+}
+export const hasPendingWrites = () => writesPending > 0
+
+// opts.ifIdle: nur übernehmen, wenn während des Ladens nichts geschrieben wurde (gibt dann false zurück)
+export async function reload(throwErrors = false, opts = {}) {
   try {
-    state.db = await api.loadAll(state.role)
+    const seq = writeSeq
+    const db = await api.loadAll(state.role)
+    if (opts.ifIdle && (writesPending > 0 || seq !== writeSeq)) return false
+    state.db = db
     await loadFlags()
     await loadPins()
     await loadWritableCalendars()
@@ -630,9 +649,11 @@ export async function reload(throwErrors = false) {
     if (state.auth === 'ready' && state.db.team_members.some((t) => t.foto && !t.foto.startsWith('data:') && !state.avatarUrls[t.foto])) loadAvatarUrls()
     emit()
     if (state.auth === 'ready') refreshFollowUp()
+    return true
   } catch (err) {
     if (throwErrors) throw err
     toast(errorText(err), { error: true })
+    return false
   }
 }
 
@@ -1976,7 +1997,8 @@ export async function insert(table, row, opts = {}) {
   if (state.full[table]) state.full[table].add(r.id)
   emit()
   try {
-    const saved = await api.insert(table, r)
+    writeStart()
+    const saved = await api.insert(table, r).finally(writeEnd)
     replaceRow(table, saved)
     emit()
     // Neue Aufgabe direkt in einer Wartespalte: die Datenbank legt eine Wiedervorlage an
@@ -2001,7 +2023,8 @@ export async function update(table, id, patch, opts = {}) {
   state.db = { ...state.db }
   emit()
   try {
-    const saved = await api.update(table, id, patch)
+    writeStart()
+    const saved = await api.update(table, id, patch).finally(writeEnd)
     replaceRow(table, saved)
     emit()
     // Nach dem Verschieben die Aktivitäten nachladen, die Datenbank kann eine anlegen
@@ -2028,7 +2051,8 @@ export async function remove(table, id) {
   state.db = db
   emit()
   try {
-    await api.remove(table, id)
+    writeStart()
+    await api.remove(table, id).finally(writeEnd)
     return true
   } catch (err) {
     await failed(err)

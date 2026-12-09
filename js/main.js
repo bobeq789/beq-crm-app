@@ -32,6 +32,7 @@ import { Login, SetPassword, NotMember, AuthError, AuthOffline, Splash, MfaEnrol
 import { ClaudeConsent } from './ui/claude.js'
 import { t } from './i18n.js'
 import { startUpdateCheck, reloadNow, busyEditing, updateStatus } from './update.js'
+import { startAutoRefresh } from './autorefresh.js'
 
 const NAV_TEAM = [
   { key: '', label: 'Übersicht', icon: 'home' },
@@ -330,3 +331,4 @@ if ('serviceWorker' in navigator && location.protocol === 'https:') {
 }
 // Neue Version erkennen, auch wenn die App tagelang offen ist (nicht im Demo-Modus)
 if (!isDemo || /[?&]updatetest\b/.test(location.search)) startUpdateCheck()
+startAutoRefresh()
