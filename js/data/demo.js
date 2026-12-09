@@ -37,6 +37,7 @@ import {
   DEMO_TABLES,
   cardEventsFor,
   mailHistoryEvents,
+  cardMailBackfill,
   noteEventsFor,
   cardFlags,
   cardGiven,
@@ -121,10 +122,11 @@ export function createDemoApi({ asGuest = false, asMember = null } = {}) {
     db.cloudtalk_demo = true
     local.set(KEY, db)
   }
-  // Gesendete Mails im Verlauf (76_mail_verlauf.sql) für ältere Demo-Stände
-  if (!db.mail_verlauf_demo) {
+  // Mails im Verlauf (76_mail_verlauf.sql, seit 78 auch eingegangene) für ältere Demo-Stände
+  if (!db.mail_verlauf_demo2) {
     for (const m of db.emails || []) db.card_events.push(...mailHistoryEvents(db, m))
     db.mail_verlauf_demo = true
+    db.mail_verlauf_demo2 = true
     local.set(KEY, db)
   }
   // Kosten pro Lead (67_werbekosten.sql): Kampagnen, Werbekosten und Leads für ältere Demo-Stände
@@ -603,7 +605,7 @@ export function createDemoApi({ asGuest = false, asMember = null } = {}) {
       if (table === 'deal_items') recalcDeal(db, r.deal_id)
       afterInsert(db, table, r)
       // Verlauf wie die Trigger in der Datenbank
-      if (table === 'cards') db.card_events.push(...cardEventsFor(db, 'insert', null, r, me))
+      if (table === 'cards') db.card_events.push(...cardEventsFor(db, 'insert', null, r, me), ...cardMailBackfill(db, null, r))
       if (table === 'aktivitaeten') db.card_events.push(...activityEventsFor(r, me))
       if (table === 'aktivitaeten') moveForTermin(r)
       if (table === 'unteraufgaben') db.card_events.push(...subtaskEventsFor('insert', r, me))
@@ -661,7 +663,7 @@ export function createDemoApi({ asGuest = false, asMember = null } = {}) {
         db.card_events.push(...noteEventsFor(r, me, old))
         if (!asGuest) db.card_shares.push(...mentionSharesFor(db, r, old).map((s) => ({ ...s, created_by: me })))
       }
-      if (table === 'cards') db.card_events.push(...cardEventsFor(db, 'update', old, r, me))
+      if (table === 'cards') db.card_events.push(...cardEventsFor(db, 'update', old, r, me), ...cardMailBackfill(db, old, r))
       if (table === 'aktivitaeten') {
         afterUpdate(db, table, r)
         db.card_events.push(...activityEventsFor(r, me, old))

@@ -1896,6 +1896,15 @@ img.avatar-img { display: inline-block; object-fit: cover; padding: 0; backgroun
 /* Gesendete Mail im Verlauf (76_mail_verlauf.sql): Symbol und „Mail öffnen“ in der Zeile */
 .history-mail .history-text > .icon { display: inline-block; vertical-align: -1px; margin-right: 4px; color: var(--muted); }
 .history-mail .history-text .link-btn { display: inline; padding: 0; margin-left: 6px; }
+/* Mail im Verlauf aus einem Postfach, das ich nutze: ganze Zeile anklickbar, Mail klappt darunter auf */
+.history-list li.history-mail-own { display: block; }
+.history-mail-btn { display: flex; align-items: flex-start; gap: 8px; width: 100%; padding: 0; background: none; border: 0; color: inherit; font: inherit; text-align: left; cursor: pointer; }
+.history-mail-btn .history-text { flex: 1; }
+.history-mail-hint { color: var(--accent-text); font-size: 13px; margin-left: 4px; white-space: nowrap; }
+.history-mail-btn:hover .history-mail-hint, .history-mail-btn:focus-visible .history-mail-hint { text-decoration: underline; }
+.history-mail-body { margin: 6px 0 4px 32px; padding: 10px 12px; border-radius: 10px; background: var(--raised); }
+.history-mail-body .mail-body, .cm-body .mail-body { padding: 0; }
+.cm-body { margin: 0 0 10px 24px; padding: 10px 12px; border-radius: 10px; background: var(--raised); }
 .avatar-auto { background: var(--border); }
 .ct-who { white-space: nowrap; }
 .ct-who .avatar, .team-table .ct-link .avatar, .note-meta .avatar { vertical-align: middle; margin-right: 4px; }
@@ -2490,3 +2499,20 @@ body.side-slim .side-me { flex: none; }
 .deal-amount-row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
 .deal-amount-row input { flex: 1 1 180px; min-width: 0; }
 .deal-amount p { margin: 6px 0 0; }
+
+/* Mails im Deal (78_mail_eingang.sql, ui/cardmails.js) */
+.cm-list { list-style: none; margin: 0 0 6px; padding: 0; }
+.cm-list li + li { border-top: 1px solid var(--border); }
+.cm-row { display: flex; align-items: flex-start; gap: 10px; width: 100%; padding: 8px 2px; background: none; border: 0; color: inherit; font: inherit; text-align: left; cursor: pointer; }
+.cm-row:hover .cm-subject { text-decoration: underline; }
+.cm-row > svg { flex: none; margin-top: 3px; color: var(--muted); }
+.cm-main { display: flex; flex-direction: column; min-width: 0; flex: 1; }
+.cm-subject { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 500; }
+.cm-when { flex: none; white-space: nowrap; }
+.cm-hint { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 10px; padding: 10px 12px; border-radius: 10px; background: var(--raised); }
+.cm-hint > span { flex: 1 1 220px; }
+.cm-note { margin-top: 6px; }
+@media (max-width: 600px) {
+  .cm-row { flex-wrap: wrap; }
+  .cm-when { width: 100%; padding-left: 24px; }
+}

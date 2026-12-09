@@ -565,9 +565,11 @@ function event(cardId, actor, kind, detail, at) {
 // Gesendete Mail im Verlauf wie mail_verlauf() in 76_mail_verlauf.sql: je Kontakt unter den
 // Empfängern (nicht Team, kein Postfach) ein Eintrag an jedem offenen Deal, mit Sendezeit, ohne Person
 // und ohne Text der Mail. Gibt neue Einträge zurück.
+// Seit 78_mail_eingang.sql auch eingegangene Mails, wenn der Kontakt der Absender ist (richtung „ein“)
 export function mailHistoryEvents(db, mail) {
   const low = (x) => String(x || '').trim().toLowerCase()
-  if (!mail || mail.direction !== 'out' || !mail.sent_at) return []
+  if (!mail || !['out', 'in'].includes(mail.direction) || !mail.sent_at) return []
+  const incoming = mail.direction === 'in'
   const team = new Set((db.team_members || []).map((t) => low(t.email)))
   const boxes = new Set((db.mailboxes || []).map((b) => low(b.address)))
   const to = [...(mail.to_emails || []), ...(mail.cc_emails || [])].map(low)
@@ -581,10 +583,12 @@ export function mailHistoryEvents(db, mail) {
   const subject = String(mail.subject || '').replace(/\s+/g, ' ').trim()
   const detail = JSON.stringify({
     email_id: mail.id,
+    richtung: incoming ? 'ein' : 'aus',
     ...(subject ? { betreff: subject } : {}),
     von: from,
     ...(mail.from_name ? { von_name: mail.from_name } : {}),
-    ...(sender ? { absender: sender } : {}),
+    ...(sender && !incoming ? { absender: sender } : {}),
+    ...(incoming ? { postfach: low(mail.mailbox) } : {}),
     an: (mail.to_emails || []).map(low),
     ...((mail.cc_emails || []).length ? { cc: mail.cc_emails.map(low) } : {}),
     ...((mail.attachments || []).length ? { anhaenge: mail.attachments.length } : {}),
@@ -594,13 +598,28 @@ export function mailHistoryEvents(db, mail) {
   for (const personId of linked) {
     const person = (db.persons || []).find((x) => x.id === personId)
     const addrs = ((person && person.emails) || []).map(low).filter(Boolean)
-    if (!addrs.length || !addrs.some((a) => to.includes(a)) || addrs.includes(from)) continue
+    if (!addrs.length) continue
+    if (incoming ? !addrs.includes(from) : !addrs.some((a) => to.includes(a)) || addrs.includes(from)) continue
     if (addrs.some((a) => team.has(a) || boxes.has(a))) continue
     for (const c of db.cards || []) {
       if (c.person_id !== personId || c.archived || done.has(c.stage_id) || archivedProjects.has(c.project_id) || closed.has(c.id)) continue
       const dup = [...(db.card_events || []), ...out].some((e) => e.card_id === c.id && e.kind === 'mail' && String(e.detail || '').includes(`"email_id":"${mail.id}"`))
       if (!dup) out.push(event(c.id, null, 'mail', detail, mail.sent_at))
     }
+  }
+  return out
+}
+
+// Deal neu mit Kontakt, Kontakt gewechselt oder aus dem Archiv zurück: Mails des Kontakts
+// nachtragen (wie cards_mail_verlauf in 78_mail_eingang.sql)
+export function cardMailBackfill(db, oldCard, card) {
+  if (!card || !card.person_id) return []
+  if (oldCard && oldCard.person_id === card.person_id && !(oldCard.archived && !card.archived)) return []
+  const ids = new Set((db.email_persons || []).filter((x) => x.person_id === card.person_id).map((x) => x.email_id))
+  const out = []
+  for (const m of (db.emails || []).filter((x) => ids.has(x.id)).sort((a, b) => String(a.sent_at).localeCompare(String(b.sent_at)))) {
+    const add = mailHistoryEvents({ ...db, card_events: [...(db.card_events || []), ...out] }, m).filter((e) => e.card_id === card.id)
+    out.push(...add)
   }
   return out
 }

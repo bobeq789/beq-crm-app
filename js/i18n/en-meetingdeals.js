@@ -43,4 +43,17 @@ export const EN_MEETINGDEALS = {
   'mit Transkript': 'with transcript',
   'Privat von {name}.': 'Private to {name}.',
   'Du siehst es, weil es dem Deal {deals} zugeordnet ist. Alle, die den Deal sehen, können es lesen. Ändern kann es nur {name}.': 'You can see it because it is linked to the deal {deals}. Everyone who sees the deal can read it. Only {name} can change it.',
+  // Mails im Deal (78_mail_eingang.sql)
+  'gesendet an {name}': 'sent to {name}',
+  'erhalten von {name}': 'from {name}',
+  '{n} Anhänge': '{n} attachments',
+  '1 Anhang': '1 attachment',
+  'Dieser Deal hat keinen Kontakt. Mails werden erst zugeordnet, wenn ein Kontakt eingetragen ist.': 'This deal has no contact. Emails are only linked once a contact is set.',
+  'Kontakt wählen': 'Choose contact',
+  'Keine Mails mit {name} in deinen Postfächern.': 'No emails with {name} in your inboxes.',
+  'dem Kontakt': 'the contact',
+  'Hier stehen Mails aus deinen Postfächern. Betreff und Absender sehen alle mit dem Deal im Verlauf.': 'These are emails from your inboxes. Everyone with access to the deal sees subject and sender in the history.',
+  '{who} hat die Mail {q} an {an} geschickt': '{who} sent the email {q} to {an}',
+  'Mail zuklappen': 'Close email',
+  'Im Postfach öffnen': 'Open in inbox',
 }

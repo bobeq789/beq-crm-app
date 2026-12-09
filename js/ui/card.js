@@ -44,6 +44,7 @@ import { CardTime } from './zeiten.js'
 import { draftFromCard, cardDraftPatch, isDraftDirty, rebaseDraft } from '../lib/draft.js'
 import { Field, MultiSelect, PrioBadge, PriorityPicker, ProjectSelect, EntityPicker, Notes, Dot, LinkText, brandSafe, LabelPicker, Labels, useOverlay, Modal, CallButton } from './common.js'
 import { History } from './history.js'
+import { CardMails, showsMailSection, cardMails } from './cardmails.js'
 import { CardFiles } from './files.js'
 import { CardDeal } from './deal.js'
 import { openShare } from './share.js'
@@ -517,6 +518,9 @@ export function CardPanel({ id }) {
   const meetingCount = showMeetings ? meetingsOfCard(card).length : 0
   // Zeiterfassung (71_zeiten.sql): in internen Pipelines und wo schon Zeiten stehen
   const showTime = showsTimeSection(card)
+  // Mails mit dem Kontakt (78_mail_eingang.sql), ohne Kontakt nur in Sales-Pipelines als Hinweis
+  const showMails = showsMailSection(card, project)
+  const mailCount = card.person_id ? cardMails(card).length : 0
   // Sprungleiste (neues Design vom 06.12.2026): alle Abschnitte bleiben untereinander, ein Klick
   // scrollt im Fenster dorthin
   const jumps = [
@@ -527,6 +531,7 @@ export function CardPanel({ id }) {
     { id: 'deal-sec-notes', label: t('Notizen'), n: noteCount },
     // Meetings am Deal (69_meeting_deals.sql), nur wenn es welche gibt oder welche passen
     ...(showMeetings ? [{ id: 'deal-sec-meetings', label: t('Meetings'), n: meetingCount }] : []),
+    ...(showMails ? [{ id: 'deal-sec-mails', label: t('Mails'), n: mailCount }] : []),
     { id: 'deal-sec-files', label: t('Dateien') },
     { id: 'deal-sec-history', label: t('Verlauf') },
   ]
@@ -646,6 +651,11 @@ export function CardPanel({ id }) {
     ${showMeetings &&
     html`<section class="deal-section" id="deal-sec-meetings" aria-labelledby="deal-sec-meetings-t">
       <${CardMeetings} card=${card} />
+    </section>`}
+
+    ${showMails &&
+    html`<section class="deal-section" id="deal-sec-mails" aria-labelledby="deal-sec-mails-t">
+      <${CardMails} card=${card} />
     </section>`}
 
     <section class="deal-section" id="deal-sec-files">

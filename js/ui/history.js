@@ -2,6 +2,7 @@
 import { html, useState, useEffect } from '../lib/preact.js'
 import { Icon } from '../lib/icons.js'
 import { fmtDate, fmtRelative, firstName, norm } from '../lib/util.js'
+import { MailBody } from './emails.js'
 import { fetchCardEvents, memberName, myEmail, state, personByEmail, meetingsOfCard } from '../store.js'
 import { navigate } from '../router.js'
 import { Avatar } from './common.js'
@@ -53,6 +54,14 @@ const addrName = (a) => {
   return (p && p.name) || firstName(memberName(a)) || a
 }
 function mailSentence(info, me) {
+  // Eingegangen (78_mail_eingang.sql): der Kontakt hat geschrieben
+  if (info.richtung === 'ein') {
+    const q = info.betreff ? quote(info.betreff) : t('ohne Betreff')
+    const who = (personByEmail(info.von) || {}).name || info.von_name || info.von || ''
+    const to = (info.an || []).map(addrName)
+    const an = to.slice(0, 3).join(', ') + (to.length > 3 ? ' ' + t('und {n} weitere', { n: to.length - 3 }) : '')
+    return t('{who} hat die Mail {q} an {an} geschickt', { who, q, an })
+  }
   const to = (info.an || []).map(addrName)
   const an = to.slice(0, 3).join(', ') + (to.length > 3 ? ' ' + t('und {n} weitere', { n: to.length - 3 }) : '')
   const q = info.betreff ? quote(info.betreff) : t('ohne Betreff')
@@ -152,6 +161,29 @@ function MeetingEntry({ m }) {
   </li>`
 }
 
+// Mail im Verlauf (76, 78). Liegt die Mail in einem Postfach, das ich nutze (eigene oder gemeinsame,
+// dann steht sie in state.db.emails), ist die ganze Zeile anklickbar und klappt die Mail darunter auf.
+// Alle anderen sehen nur Betreff, Absender und Empfänger.
+function MailEntry({ e, info }) {
+  const [open, setOpen] = useState(false)
+  const mail = (state.db.emails || []).find((m) => m.id === info.email_id) || null
+  const face = e.actor || info.absender
+  const time = html`<span class="muted small" title=${new Date(e.at).toLocaleString(locale())}>${fmtRelative(e.at)}</span>`
+  const text = html`<${Icon} name=${info.richtung === 'ein' ? 'mail' : 'send'} size=${12} /> ${eventSentence(e)}`
+  const avatar = face ? html`<${Avatar} email=${face} />` : html`<span class="avatar avatar-sm avatar-auto" aria-hidden="true"></span>`
+  if (!mail) {
+    return html`<li class="history-mail">${avatar}<span class="history-text">${text}</span>${time}</li>`
+  }
+  return html`<li class=${'history-mail history-mail-own' + (open ? ' open' : '')}>
+    <button type="button" class="history-mail-btn" aria-expanded=${open} title=${open ? t('Mail zuklappen') : t('Mail öffnen')} onClick=${() => setOpen(!open)}>
+      ${avatar}
+      <span class="history-text">${text} <span class="history-mail-hint">${open ? t('Mail zuklappen') : t('Mail öffnen')}</span></span>
+      ${time}
+    </button>
+    ${open && html`<div class="history-mail-body"><${MailBody} mail=${mail} postfachLink=${true} /></div>`}
+  </li>`
+}
+
 export function History({ card }) {
   // Offen, damit die Chronologie (Mails, Meetings, Änderungen) sofort zu sehen ist
   const [open, setOpen] = useState(true)
@@ -185,12 +217,11 @@ export function History({ card }) {
               (e) => {
                 if (e.kind === 'meeting') return html`<${MeetingEntry} key=${e.id} m=${e.meeting} />`
                 const mail = mailInfo(e)
-                const face = e.actor || (mail && mail.absender)
-                // „Mail öffnen“ nur, wenn die Mail in einem eigenen oder gemeinsam genutzten Postfach liegt
-                const own = mail && (state.db.emails || []).some((m) => m.id === mail.email_id)
-                return html`<li key=${e.id} class=${mail ? 'history-mail' : ''}>
+                if (mail) return html`<${MailEntry} key=${e.id} e=${e} info=${mail} />`
+                const face = e.actor
+                return html`<li key=${e.id}>
                 ${face ? html`<${Avatar} email=${face} />` : html`<span class="avatar avatar-sm avatar-auto" aria-hidden="true"></span>`}
-                <span class="history-text">${mail && html`<${Icon} name="send" size=${12} /> `}${eventSentence(e)}${e.via === 'claude' && html` <span class="via-claude">${t('über Claude')}</span>`}${own && html` <button type="button" class="link-btn small" onClick=${() => navigate('/postfach', { mail: mail.email_id })}>${t('Mail öffnen')}</button>`}</span>
+                <span class="history-text">${eventSentence(e)}${e.via === 'claude' && html` <span class="via-claude">${t('über Claude')}</span>`}</span>
                 <span class="muted small" title=${new Date(e.at).toLocaleString(locale())}>${fmtRelative(e.at)}</span>
               </li>`
               }

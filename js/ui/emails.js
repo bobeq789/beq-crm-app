@@ -155,16 +155,47 @@ function nameFor(address) {
   return p ? p.name : address
 }
 
-function EmailRow({ mail }) {
-  const [open, setOpen] = useState(false)
+// Inhalt einer Mail zum Aufklappen (Kontakt, Firma, Deal-Verlauf, Abschnitt „Mails“ im Deal).
+// Lädt den Text erst beim Öffnen. Nur für Mails, die in state.db.emails liegen, also aus Postfächern,
+// die ich nutze (eigene oder gemeinsame, can_see_email()).
+export function MailBody({ mail, postfachLink = false }) {
   const [showQuoted, setShowQuoted] = useState(false)
   useEffect(() => {
-    if (open) ensureFull('emails', mail.id)
-  }, [open])
+    ensureFull('emails', mail.id)
+  }, [mail.id])
   const loaded = state.full.emails.has(mail.id)
+  const parts = loaded ? splitQuoted(htmlToText(mail.body)) : null
+  return html`<div class="mail-body">
+    ${!loaded
+      ? html`<p class="muted">${t('Wird geladen …')}</p>`
+      : html`<div class="prose"><${LinkText} text=${parts.main || t('(kein Text)')} /></div>
+          ${parts.quoted &&
+          html`<button type="button" class="link-btn" onClick=${() => setShowQuoted(!showQuoted)}>
+              ${showQuoted ? t('Zitierten Verlauf ausblenden') : t('Zitierten Verlauf anzeigen')}
+            </button>
+            ${showQuoted && html`<div class="prose quoted"><${LinkText} text=${parts.quoted} /></div>`}`}`}
+    <${MeetingImport} mail=${mail} />
+    <${MailAttachments} mail=${mail} />
+    <${SpurBox} mail=${mail} />
+    <div class="mail-foot">
+      <span class="muted small">${t('Postfach: {box}', { box: mail.mailbox })}</span>
+      ${postfachLink &&
+      html`<button type="button" class="link-btn" onClick=${() => navigate('/postfach', { mail: mail.id })}>
+        <${Icon} name="inbox" size=${16} /> ${t('Im Postfach öffnen')}
+      </button>`}
+      ${mail.provider_id &&
+      isOwnMailbox(mail.mailbox) &&
+      html`<a class="link-btn" href=${gmailUrl(mail.mailbox, mail.provider_id)} target="_blank" rel="noopener noreferrer">
+        <${Icon} name="external" size=${16} /> ${t('In Gmail öffnen')}
+      </a>`}
+    </div>
+  </div>`
+}
+
+function EmailRow({ mail }) {
+  const [open, setOpen] = useState(false)
   const out = mail.direction === 'out'
   const counterpart = out ? (mail.to_emails || []).map(nameFor).join(', ') : mail.from_name || nameFor(mail.from_email)
-  const parts = loaded ? splitQuoted(htmlToText(mail.body)) : null
   return html`<li class=${'mail' + (open ? ' open' : '')}>
     <button type="button" class="mail-head" aria-expanded=${open} onClick=${() => setOpen(!open)}>
       <span class=${'mail-dir ' + (out ? 'out' : 'in')} title=${out ? t('gesendet') : t('empfangen')}>
@@ -177,28 +208,7 @@ function EmailRow({ mail }) {
       </span>
       ${(mail.attachments || []).length > 0 && html`<${Icon} name="paperclip" size=${16} cls="mail-clip" />`}
     </button>
-    ${open &&
-    html`<div class="mail-body">
-      ${!loaded
-        ? html`<p class="muted">${t('Wird geladen …')}</p>`
-        : html`<div class="prose"><${LinkText} text=${parts.main || t('(kein Text)')} /></div>
-            ${parts.quoted &&
-            html`<button type="button" class="link-btn" onClick=${() => setShowQuoted(!showQuoted)}>
-                ${showQuoted ? t('Zitierten Verlauf ausblenden') : t('Zitierten Verlauf anzeigen')}
-              </button>
-              ${showQuoted && html`<div class="prose quoted"><${LinkText} text=${parts.quoted} /></div>`}`}`}
-      <${MeetingImport} mail=${mail} />
-      <${MailAttachments} mail=${mail} />
-      <${SpurBox} mail=${mail} />
-      <div class="mail-foot">
-        <span class="muted small">${t('Postfach: {box}', { box: mail.mailbox })}</span>
-        ${mail.provider_id &&
-        isOwnMailbox(mail.mailbox) &&
-        html`<a class="link-btn" href=${gmailUrl(mail.mailbox, mail.provider_id)} target="_blank" rel="noopener noreferrer">
-          <${Icon} name="external" size=${16} /> ${t('In Gmail öffnen')}
-        </a>`}
-      </div>
-    </div>`}
+    ${open && html`<${MailBody} mail=${mail} />`}
   </li>`
 }
 
