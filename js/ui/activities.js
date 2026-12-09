@@ -30,11 +30,21 @@ import {
   resultsFor,
   activityResult,
   setActivityResult,
+  openDialog,
+  canInviteFromDeal,
+  cardGuestSuggestion,
 } from '../store.js'
 import { openCard } from '../router.js'
 import { Tile, activityWhen } from './common.js'
 import { CallDetails } from './calls.js'
 import { t } from '../i18n.js'
+
+// Termin mit Einladung am Deal (79_termin_am_deal.sql): öffnet „Neuer Termin“ mit dem Kontakt als
+// Gast. Der Termin kommt in den Kalender und als Aktivität „Termin“ an den Deal.
+export function inviteFromDeal(card, extra = {}) {
+  if (!card) return
+  openDialog({ kind: 'new-event', card: card.id, title: card.title, guests: cardGuestSuggestion(card), ...extra })
+}
 
 const QUICK = [
   ['Heute', 0],
@@ -112,6 +122,16 @@ export function ActivityForm({ initial, target = {}, onSave, onCancel, onDelete 
         ${zustaendig && !activeMembers().some((m) => norm(m.email) === zustaendig) && html`<option value=${zustaendig}>${memberName(zustaendig)}</option>`}
       </select>`}
     </div>
+    ${art === 'termin' && target.card_id && !initial.id && canInviteFromDeal() &&
+    html`<button
+      type="button"
+      class="link-btn small act-invite"
+      onClick=${() => {
+        const start = new Date(`${faellig}T${uhrzeit || '10:00'}`)
+        onCancel()
+        inviteFromDeal(getCard(target.card_id), { start: Number.isNaN(start.getTime()) ? undefined : start.toISOString(), ...(titel.trim() ? { title: titel.trim() } : {}) })
+      }}
+    ><${Icon} name="calendar" size=${14} /> ${t('Stattdessen im Kalender anlegen und einladen')}</button>`}
     <input
       ref=${textRef}
       class="act-text"
@@ -298,7 +318,11 @@ export function ActivitySection({ list, here, target, card }) {
     return html`<section class="activities">
       <div class="act-head">
         <h3 class="section-title">${t('Aktivitäten')} ${open.length > 0 && html`<span class="count">${open.length}</span>`}</h3>
-        ${add}
+        <span class="act-head-actions">
+          ${card && canInviteFromDeal() &&
+          html`<button type="button" class="link-btn" onClick=${() => inviteFromDeal(card)}><${Icon} name="calendar" size=${16} /> ${t('Termin mit Einladung')}</button>`}
+          ${add}
+        </span>
       </div>
       <p class="muted small act-explain">${t('Nächste Schritte mit Datum: Anruf, Mail, Termin, To-do oder Wiedervorlage. Sie stehen in der Übersicht und in der Pipeline der zuständigen Person.')}</p>
       ${body}

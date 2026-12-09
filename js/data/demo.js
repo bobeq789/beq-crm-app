@@ -1261,6 +1261,10 @@ export function createDemoApi({ asGuest = false, asMember = null } = {}) {
 
       if (action === 'anlegen') {
         const t = p.termin || {}
+        // Termin am Deal (79_termin_am_deal.sql): Deal muss sichtbar sein, keine Wiederholung
+        const dealCard = p.karte ? db.cards.find((c) => c.id === p.karte) : null
+        if (p.karte && (!dealCard || dealCard.archived || hiddenForMe(db, me).cards.has(p.karte))) throw fail('Diesen Deal gibt es nicht mehr.')
+        if (dealCard && t.wiederholung) throw fail('Ein Termin am Deal lässt sich nicht wiederholen. Bitte ohne Wiederholung anlegen.')
         const base = 'crm' + crypto.randomUUID().replace(/-/g, '').slice(0, 12)
         const first = apply({ id: crypto.randomUUID(), calendar_id: cal.calendar_id, calendar_name: calName, calendar_color: calColor, event_id: base, ical_uid: base + '@example.com', title: '', location: null, meet_url: null, html_link: 'https://calendar.google.com/calendar/', organizer: cal.postfach, attendees: [], description: null, status: 'confirmed', details: { gaeste: [], serie: false }, created_at: now, updated_at: now }, { titel: t.titel, ort: t.ort, beschreibung: t.beschreibung, ganztaegig: !!t.ganztaegig, start: t.start, ende: t.ende, gaeste: t.gaeste || [], meet: t.meet === true })
         const rows = []
@@ -1278,8 +1282,25 @@ export function createDemoApi({ asGuest = false, asMember = null } = {}) {
           db.events.push(r)
           linkPersons(r)
         })
+        let aktivitaet
+        if (dealCard) {
+          // Wie kalender_termin_am_deal(): Aktivität „Termin“ am Deal, Kennung wie termin_kennung()
+          const start = new Date(first.start_at)
+          const pad = (n) => String(n).padStart(2, '0')
+          const made = await this.insert('aktivitaeten', {
+            card_id: dealCard.id,
+            art: 'termin',
+            titel: first.title.slice(0, 200) || null,
+            faellig: `${start.getFullYear()}-${pad(start.getMonth() + 1)}-${pad(start.getDate())}`,
+            uhrzeit: first.all_day ? null : `${pad(start.getHours())}:${pad(start.getMinutes())}:00`,
+            zustaendig: me,
+          })
+          const row = db.aktivitaeten.find((x) => x.id === made.id)
+          if (row) row.termin_uid = first.ical_uid
+          aktivitaet = made.id
+        }
         save()
-        return { ok: true, kalender: cal.calendar_id, event_id: rows[0].event_id, termine: [] }
+        return { ok: true, kalender: cal.calendar_id, event_id: rows[0].event_id, termine: [], ...(dealCard ? { aktivitaet } : {}) }
       }
       if (action === 'aendern') {
         if (!ev) throw fail('Diesen Termin gibt es bei Google nicht mehr.')
@@ -1328,6 +1349,30 @@ export function createDemoApi({ asGuest = false, asMember = null } = {}) {
         db.event_persons = db.event_persons.filter((x) => !gone.has(x.event_id))
         save()
         return { ok: true, kalender: cal.calendar_id, event_id: ev.event_id, termine: [] }
+      }
+      if (action === 'einladen') {
+        if (!ev) throw fail('Diesen Termin gibt es bei Google nicht mehr.')
+        const mine = !ev.organizer || own.includes(ev.organizer)
+        if (!mine && ev.details && ev.details.gaeste_einladen === false) throw dbError('meldung', tr('Bei diesem Termin dürfen Gäste niemanden einladen. Bitte {who} fragen.', { who: ev.organizer }))
+        const wanted = [...new Set((p.gaeste || []).map((a) => String(a).trim().toLowerCase()).filter(Boolean))].filter((a) => !own.includes(a))
+        const bad = wanted.find((a) => !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(a))
+        if (bad) throw dbError('meldung', tr('Die Adresse „{bad}“ stimmt nicht. Bitte prüfen.', { bad }))
+        if (!wanted.length) throw fail('Bitte mindestens eine Person einladen.')
+        const base = mine && p.serie === 'alle' ? seriesOf(ev) : null
+        const list = base ? inSeries(base) : [ev]
+        const fresh = wanted.filter((a) => !(ev.attendees || []).includes(a))
+        if (!fresh.length) throw fail(wanted.length === 1 ? 'Diese Person ist schon eingeladen.' : 'Diese Personen sind schon eingeladen.')
+        db.events = db.events.map((e) => {
+          if (!list.includes(e)) return e
+          const before = (e.details && e.details.gaeste) || []
+          const host = before.length ? [] : [{ email: e.organizer || cal.postfach, name: null, status: 'accepted', organisator: true, optional: false }]
+          const attendees = [...new Set([...(e.attendees && e.attendees.length ? e.attendees : [e.organizer || cal.postfach]), ...fresh])]
+          const gaeste = [...host, ...before, ...fresh.map((email) => ({ email, name: null, status: 'needsAction', organisator: false, optional: false }))]
+          return { ...e, attendees, details: { ...(e.details || {}), gaeste }, updated_at: now }
+        })
+        db.events.filter((e) => list.some((x) => x.id === e.id)).forEach(linkPersons)
+        save()
+        return { ok: true, kalender: cal.calendar_id, event_id: ev.event_id, eingeladen: fresh, termine: [] }
       }
       if (action === 'antworten') {
         const status = { zusagen: 'accepted', absagen: 'declined', vielleicht: 'tentative' }[p.antwort]

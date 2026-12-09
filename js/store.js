@@ -2519,6 +2519,29 @@ export async function calendarAction(action, payload) {
     return null
   }
 }
+// Kennung eines Termins über alle Kalender, wie termin_kennung() in 60_termin_kennzahlen.sql
+export function eventUid(ev) {
+  if (!ev || !ev.event_id) return null
+  if (!ev.ical_uid) return String(ev.calendar_id || '').toLowerCase() + '|' + ev.event_id
+  const m = String(ev.event_id).match(/(_[0-9]{8}(T[0-9]{6}Z?)?)$/)
+  return ev.ical_uid + (m ? m[1] : '')
+}
+// Deal, an dem der Termin als Aktivität hängt (automatisch verknüpft oder „Termin mit Einladung“,
+// 79_termin_am_deal.sql). Nur Deals, die ich sehe.
+export function eventCard(ev) {
+  const uid = eventUid(ev)
+  if (!uid) return null
+  const a = (state.db.aktivitaeten || []).find((x) => x.termin_uid === uid && x.card_id)
+  return a ? getCard(a.card_id) || null : null
+}
+// Gäste-Vorschlag für einen Termin am Deal: erste Adresse des Kontakts
+export function cardGuestSuggestion(card) {
+  const person = card && card.person_id ? getPerson(card.person_id) : null
+  const mail = person && (person.emails || []).find((x) => x && /@/.test(x))
+  return mail ? [norm(mail)] : []
+}
+// Termin am Deal anlegen geht, wenn ich einen schreibbaren Kalender habe und kein Gast bin
+export const canInviteFromDeal = () => !isGuest() && writableCalendars().length > 0
 // Termin nach Kalender und Kennung bei Google (nach dem Anlegen)
 export const findEvent = (calendarId, eventId) => state.db.events.find((e) => e.calendar_id === calendarId && e.event_id === eventId) || null
 

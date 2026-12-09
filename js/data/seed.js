@@ -1380,7 +1380,9 @@ export function seedCloudTalk(db) {
     const d = new Date()
     d.setDate(d.getDate() - days)
     d.setHours(hour, minute, 0, 0)
-    return d.toISOString()
+    // Nie in der Zukunft: früh am Morgen läge „heute 9:42“ noch vor uns, dann schlösse ein neuer
+    // Anruf den verpassten nicht (closeCallbacks() nimmt nur frühere), wie in echt auch
+    return new Date(Math.min(d.getTime(), Date.now() - 30 * 60000)).toISOString()
   }
   const plus = (at, s) => new Date(Date.parse(at) + s * 1000).toISOString()
   const calls = [

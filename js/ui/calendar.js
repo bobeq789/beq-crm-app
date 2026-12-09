@@ -44,8 +44,10 @@ import {
   isSeriesEvent,
   calendarAction,
   findEvent,
+  eventCard,
+  getCard,
 } from '../store.js'
-import { closeEvent, openEvent, navigate } from '../router.js'
+import { closeEvent, openEvent, navigate, openCard } from '../router.js'
 import { PageHead, Empty, Dot, Field, Modal, LinkText, Segmented, useIsMobile, dialogKinds, brandSafe, useOverlay } from './common.js'
 import { t, isEnglish } from '../i18n.js'
 
@@ -434,6 +436,7 @@ export function EventPanel({ id }) {
   const meeting = meetingForEvent(ev)
   const description = htmlToText(ev.description)
   const rights = eventRights(ev)
+  const deal = eventCard(ev)
   const isAbo = String(ev.calendar_id || '').startsWith('abo:')
   const gaeste = (ev.details && ev.details.gaeste) || []
   const guestStatus = new Map(gaeste.map((g) => [norm(g.email), g.status]))
@@ -474,6 +477,11 @@ export function EventPanel({ id }) {
           ${isSeriesEvent(ev) && html`<span class="muted small">· ${t('Serie')}</span>`}
         </p>
         ${readOnly && html`<p class="muted small">${readOnly}</p>`}
+        ${deal &&
+        html`<p class="event-deal">
+          <${Icon} name="board" size=${18} />
+          <button type="button" class="link-btn" onClick=${() => openCard(deal.id)}>${t('Deal „{title}“', { title: deal.title })}</button>
+        </p>`}
         ${ev.location &&
         html`<p class="event-where">
           <${Icon} name="place" size=${18} />
@@ -491,6 +499,8 @@ export function EventPanel({ id }) {
           html`<a class="btn btn-primary" href=${ev.meet_url} target="_blank" rel="noopener noreferrer"><${Icon} name="video" size=${18} /> ${t('Beitreten')}</a>`}
           ${rights.edit &&
           html`<button type="button" class="btn" onClick=${() => openDialog({ kind: 'event-edit', id: ev.id })}><${Icon} name="edit" size=${18} /> ${t('Bearbeiten')}</button>`}
+          ${(rights.edit || rights.answer) &&
+          html`<button type="button" class="btn" onClick=${() => openDialog({ kind: 'event-invite', id: ev.id })}><${Icon} name="plus" size=${18} /> ${t('Teilnehmer einladen')}</button>`}
           ${meeting && html`<a class="btn" href=${'#/meetings/' + meeting.id}><${Icon} name="meetings" size=${18} /> ${t('Zusammenfassung')}</a>`}
           ${ev.html_link &&
           html`<a class="btn" href=${ev.html_link} target="_blank" rel="noopener noreferrer"><${Icon} name="external" size=${18} /> ${t('In Google Kalender')}</a>`}
@@ -585,7 +595,7 @@ function initialForm(ev, d, cals) {
   const end = new Date(start.getTime() + 60 * 60000)
   const mine = cals.find((c) => c.calendar_id === norm(myEmail()))
   return {
-    title: '',
+    title: d.title || '',
     calendar: (cals.find((c) => c.calendar_id === d.calendar) || mine || cals[0]).calendar_id,
     allDay: false,
     startDate: ymd(start),
@@ -594,7 +604,7 @@ function initialForm(ev, d, cals) {
     endTime: toTimeInput(end),
     guests: (d.guests || []).map(norm),
     location: '',
-    description: '',
+    description: d.description || '',
     meet: true,
     repeat: '',
     scope: 'einzeln',
@@ -640,11 +650,120 @@ function EventEditor({ d }) {
   return html`<${EventForm} ev=${ev} d=${d} cals=${cals} />`
 }
 
+const guestLabel = (address) => {
+  const p = personByEmail(address)
+  return p ? p.name : member(address) ? memberName(address) : address
+}
+
+// Gäste wählen: Teammitglieder und Kontakte suchen oder eine Adresse eintippen (Enter).
+// exclude: Adressen, die nicht vorgeschlagen werden (schon eingeladen).
+function GuestPicker({ id, guests, onChange, exclude = [] }) {
+  const [text, setText] = useState('')
+  const pool = [
+    ...activeMembers().filter((m) => m.role !== 'gast').map((m) => ({ name: m.name, email: norm(m.email) })),
+    ...state.db.persons.filter((p) => (p.emails || []).length).map((p) => ({ name: p.name, email: norm(p.emails[0]) })),
+  ]
+  const q = norm(text).trim()
+  const suggestions = q
+    ? pool.filter((p) => !guests.includes(p.email) && !exclude.includes(p.email) && (norm(p.name).includes(q) || p.email.includes(q))).slice(0, 6)
+    : []
+  const add = (address) => {
+    const a = norm(address).trim()
+    if (a && /@/.test(a) && !guests.includes(a)) onChange([...guests, a])
+    setText('')
+  }
+  return html`
+    <div class="chips guest-chips">
+      ${guests.map(
+        (g) => html`<span class="chip">${guestLabel(g)}<button type="button" aria-label=${t('{name} entfernen', { name: g })} onClick=${() => onChange(guests.filter((x) => x !== g))}><${Icon} name="x" size=${14} /></button></span>`
+      )}
+    </div>
+    <div class="picker">
+      <input
+        id=${id}
+        value=${text}
+        autocomplete="off"
+        placeholder=${t('Kontakt suchen oder Adresse eintippen, Enter')}
+        onInput=${(e) => setText(e.target.value)}
+        onKeyDown=${(e) => {
+          if (e.key === 'Enter') {
+            e.preventDefault()
+            if (suggestions.length === 1) add(suggestions[0].email)
+            else add(text)
+          }
+        }}
+      />
+      ${suggestions.length > 0 &&
+      html`<ul class="picker-list">
+        ${suggestions.map(
+          (p) => html`<li><button type="button" onMouseDown=${(e) => e.preventDefault()} onClick=${() => add(p.email)}>
+            <span>${p.name}</span><span class="muted small">${p.email}</span>
+          </button></li>`
+        )}
+      </ul>`}
+    </div>`
+}
+
+// Teilnehmer zu einem Termin einladen (Wunsch vom 09.12.2026). Eigene Termine (auch die ganze Serie)
+// und Termine von anderen, wenn Google Gästen das Einladen erlaubt (der Dienst prüft das).
+// Benachrichtigen oder nicht: jedes Mal fragen wie beim Anlegen (Entscheidung vom 06.12.2026).
+function InviteDialog({ d }) {
+  const ev = getEvent(d.id)
+  const [guests, setGuests] = useState([])
+  const [scope, setScope] = useState('einzeln')
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+  if (!ev) {
+    return html`<${Modal} title=${t('Teilnehmer einladen')} onClose=${closeDialog}>
+      <p>${t('Diesen Termin gibt es nicht mehr.')}</p>
+      <div class="form-actions"><button type="button" class="btn" onClick=${closeDialog}>${t('Schließen')}</button></div>
+    <//>`
+  }
+  const rights = eventRights(ev)
+  const already = (ev.attendees || []).map(norm)
+  const series = rights.edit && isSeriesEvent(ev)
+  const run = async (notify) => {
+    if (busy) return
+    if (!guests.length) return setError(t('Bitte mindestens eine Person einladen.'))
+    setBusy(true)
+    const res = await calendarAction('einladen', { kalender: ev.calendar_id, event_id: ev.event_id, gaeste: guests, serie: series ? scope : 'einzeln', benachrichtigen: notify })
+    setBusy(false)
+    if (!res) return
+    closeDialog()
+    const names = (res.eingeladen || guests).map(guestLabel).join(', ')
+    toast(notify ? t('Eingeladen und benachrichtigt: {names}', { names }) : t('Eingeladen: {names}', { names }))
+    const row = res.event_id ? findEvent(res.kalender, res.event_id) : null
+    if (row && row.id !== ev.id) openEvent(row.id)
+  }
+  return html`<${Modal} title=${t('Teilnehmer einladen')} onClose=${closeDialog}>
+    <p class="muted small">${ev.title || t('(ohne Titel)')} · ${fmtDate(ev.start_at)}, ${fmtTimeRange(ev.start_at, ev.end_at, ev.all_day)}</p>
+    ${!rights.edit && html`<p class="muted small">${t('Den Termin hat jemand anderes angelegt. Google lässt Gäste meistens weitere Personen einladen, sonst kommt eine Meldung.')}</p>`}
+    <${Field} label=${t('Wen einladen?')} htmlFor="ev-invite">
+      <${GuestPicker} id="ev-invite" guests=${guests} onChange=${(g) => { setGuests(g.filter((x) => !already.includes(x))); setError('') }} exclude=${already} />
+    <//>
+    ${series &&
+    html`<${Segmented}
+      label=${t('Serie')}
+      value=${scope}
+      onChange=${setScope}
+      options=${[
+        { value: 'einzeln', label: 'Nur diesen Termin' },
+        { value: 'alle', label: 'Alle Termine der Serie' },
+      ]}
+    />`}
+    ${error && html`<p class="form-error" role="alert">${error}</p>`}
+    <div class="form-actions">
+      <button type="button" class="btn" disabled=${busy} onClick=${closeDialog}>${t('Abbrechen')}</button>
+      <button type="button" class="btn" disabled=${busy || !guests.length} onClick=${() => run(false)}>${t('Ohne Nachricht einladen')}</button>
+      <button type="button" class="btn btn-primary" disabled=${busy || !guests.length} onClick=${() => run(true)}><${Icon} name="send" size=${16} /> ${t('Einladen und benachrichtigen')}</button>
+    </div>
+  <//>`
+}
+
 function EventForm({ ev, d, cals }) {
   const editing = !!ev
   const [init] = useState(() => initialForm(ev, d, cals))
   const [form, setForm] = useState(init)
-  const [guestText, setGuestText] = useState('')
   // Schritt „Gäste benachrichtigen?“ (Entscheidung vom 06.12.2026: jedes Mal fragen)
   const [asking, setAsking] = useState(false)
   const [busy, setBusy] = useState(false)
@@ -676,22 +795,8 @@ function EventForm({ ev, d, cals }) {
     setError('')
   }
 
-  const pool = [
-    ...activeMembers().filter((m) => m.role !== 'gast').map((m) => ({ name: m.name, email: norm(m.email) })),
-    ...state.db.persons.filter((p) => (p.emails || []).length).map((p) => ({ name: p.name, email: norm(p.emails[0]) })),
-  ]
-  const suggestions = guestText.trim()
-    ? pool.filter((p) => !form.guests.includes(p.email) && (norm(p.name).includes(norm(guestText)) || p.email.includes(norm(guestText)))).slice(0, 6)
-    : []
-  const addGuest = (address) => {
-    const a = norm(address).trim()
-    if (a && /@/.test(a) && !form.guests.includes(a)) set({ guests: [...form.guests, a] })
-    setGuestText('')
-  }
-  const guestLabel = (address) => {
-    const p = personByEmail(address)
-    return p ? p.name : member(address) ? memberName(address) : address
-  }
+  // Termin am Deal (79_termin_am_deal.sql): hängt danach als Aktivität „Termin“ an diesem Deal
+  const deal = !editing && d.card ? getCard(d.card) : null
 
   const hasGuests = form.guests.length > 0 || (editing && init.guests.length > 0)
   const submit = (e) => {
@@ -716,8 +821,9 @@ function EventForm({ ev, d, cals }) {
     } else {
       res = await calendarAction('anlegen', {
         kalender: form.calendar,
-        termin: { titel: form.title.trim(), ...terminTimes(form), ort: form.location.trim(), beschreibung: form.description, gaeste: form.guests, meet: form.meet, wiederholung: form.repeat },
+        termin: { titel: form.title.trim(), ...terminTimes(form), ort: form.location.trim(), beschreibung: form.description, gaeste: form.guests, meet: form.meet, wiederholung: deal ? '' : form.repeat },
         benachrichtigen: notify,
+        ...(deal ? { karte: deal.id } : {}),
       })
     }
     setBusy(false)
@@ -731,8 +837,13 @@ function EventForm({ ev, d, cals }) {
       toast(notify ? t('Termin gespeichert, Gäste benachrichtigt.') : t('Termin gespeichert.'))
       // Verschobene Serien bekommen bei Google neue Kennungen: dann den neuen Termin zeigen
       if (row && row.id !== ev.id) openEvent(row.id)
+    } else if (res.hinweis) {
+      toast(t(res.hinweis), { error: true })
     } else {
-      toast(notify ? t('Termin angelegt, Einladungen verschickt.') : t('Termin angelegt.'), row ? { action: { label: t('Öffnen'), run: () => openEvent(row.id) } } : {})
+      const done = deal
+        ? notify ? t('Termin angelegt und am Deal eingetragen, Einladungen verschickt.') : t('Termin angelegt und am Deal eingetragen.')
+        : notify ? t('Termin angelegt, Einladungen verschickt.') : t('Termin angelegt.')
+      toast(done, row && !deal ? { action: { label: t('Öffnen'), run: () => openEvent(row.id) } } : {})
     }
   }
 
@@ -757,8 +868,9 @@ function EventForm({ ev, d, cals }) {
     <//>`
   }
 
-  return html`<${Modal} title=${editing ? t('Termin bearbeiten') : t('Neuer Termin')} onClose=${closeDialog} wide=${true}>
+  return html`<${Modal} title=${editing ? t('Termin bearbeiten') : deal ? t('Termin mit Einladung') : t('Neuer Termin')} onClose=${closeDialog} wide=${true}>
     <form onSubmit=${submit} class="event-form">
+      ${deal && html`<p class="event-form-deal"><${Icon} name="board" size=${16} />${t('Kommt als Aktivität „Termin“ an den Deal „{title}“.', { title: deal.title })}</p>`}
       <${Field} label=${t('Titel')} htmlFor="ev-title">
         <input id="ev-title" value=${form.title} onInput=${(e) => set({ title: e.target.value })} />
       <//>
@@ -788,7 +900,7 @@ function EventForm({ ev, d, cals }) {
           </div>
         <//>
       </div>
-      ${!editing &&
+      ${!editing && !deal &&
       html`<${Field} label=${t('Wiederholen')} htmlFor="ev-repeat">
         <select id="ev-repeat" value=${form.repeat} onChange=${(e) => set({ repeat: e.target.value })}>
           ${REPEATS.map((r) => html`<option value=${r.value}>${t(r.label)}</option>`)}
@@ -807,35 +919,7 @@ function EventForm({ ev, d, cals }) {
         />
       <//>`}
       <${Field} label=${t('Gäste')} htmlFor="ev-guests">
-        <div class="chips guest-chips">
-          ${form.guests.map(
-            (g) => html`<span class="chip">${guestLabel(g)}<button type="button" aria-label=${t('{name} entfernen', { name: g })} onClick=${() => set({ guests: form.guests.filter((x) => x !== g) })}><${Icon} name="x" size=${14} /></button></span>`
-          )}
-        </div>
-        <div class="picker">
-          <input
-            id="ev-guests"
-            value=${guestText}
-            autocomplete="off"
-            placeholder=${t('Kontakt suchen oder Adresse eintippen, Enter')}
-            onInput=${(e) => setGuestText(e.target.value)}
-            onKeyDown=${(e) => {
-              if (e.key === 'Enter') {
-                e.preventDefault()
-                if (suggestions.length === 1) addGuest(suggestions[0].email)
-                else addGuest(guestText)
-              }
-            }}
-          />
-          ${suggestions.length > 0 &&
-          html`<ul class="picker-list">
-            ${suggestions.map(
-              (p) => html`<li><button type="button" onMouseDown=${(e) => e.preventDefault()} onClick=${() => addGuest(p.email)}>
-                <span>${p.name}</span><span class="muted small">${p.email}</span>
-              </button></li>`
-            )}
-          </ul>`}
-        </div>
+        <${GuestPicker} id="ev-guests" guests=${form.guests} onChange=${(guests) => set({ guests })} />
       <//>
       <${Field} label=${t('Ort')} htmlFor="ev-loc"><input id="ev-loc" value=${form.location} onInput=${(e) => set({ location: e.target.value })} /><//>
       <${Field} label=${t('Beschreibung')} htmlFor="ev-desc">
@@ -1020,6 +1104,7 @@ function GoogleEventDialog({ d }) {
 dialogKinds['new-event'] = EventEditor
 dialogKinds['event-edit'] = EventEditor
 dialogKinds['event-delete'] = EventDeleteDialog
+dialogKinds['event-invite'] = InviteDialog
 
 // Termine heute und morgen (für die Übersicht)
 export function eventsTodayTomorrow(onlyMine, isMine) {

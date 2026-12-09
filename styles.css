@@ -818,6 +818,10 @@ button.row-link { width: 100%; border: 0; background: none; text-align: left; co
 .event-when .icon, .event-where .icon { color: var(--muted); }
 .chip-team { background: var(--chip-active-bg); box-shadow: none; padding-right: 12px; }
 .event-when .muted { font-weight: 400; }
+.event-deal { display: flex; align-items: center; gap: 8px; margin-bottom: 8px; }
+.event-deal .icon { color: var(--muted); }
+.event-form-deal { display: flex; align-items: center; gap: 8px; margin: 0 0 12px; padding: 8px 12px; border-radius: 10px; background: var(--card); font-size: 14px; }
+.event-form-deal .icon { color: var(--accent-text); flex: none; }
 /* Antwort als Gast und Zusagen der Gäste (62_termin_bearbeiten.sql) */
 .event-answer { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; margin: 4px 0 16px; }
 .guest-status { display: inline-flex; align-items: center; justify-content: center; width: 18px; height: 18px; margin-left: 6px; border-radius: 50%; font-size: 11px; font-weight: 700; }
@@ -1221,6 +1225,8 @@ button.att-btn:disabled { cursor: progress; }
    Formular als Fläche, im Fenster der Aufgabe in Kartenfarbe, auf Kacheln in Weiß bzw. Navy. */
 .act-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin: 24px 0 8px; }
 .act-head .section-title { margin: 0; }
+.act-head-actions { display: flex; align-items: center; gap: 16px; flex-wrap: wrap; justify-content: flex-end; }
+.act-invite { display: inline-flex; align-items: center; gap: 6px; align-self: flex-start; }
 .act-list { list-style: none; margin: 0; padding: 0; }
 .act-item { display: flex; align-items: center; gap: 10px; padding: 6px 0; border-top: 1px solid var(--border); }
 .act-item:first-child { border-top: 0; }
