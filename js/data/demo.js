@@ -1471,6 +1471,53 @@ export function createDemoApi({ asGuest = false, asMember = null } = {}) {
         save()
         return { ok: true, kalender: cal.calendar_id, event_id: ev.event_id, eingeladen: fresh, termine: [] }
       }
+      if (action === 'inhaber') {
+        // Wie kalender_inhaber_ziel() und kalender_termin_umziehen() (82_termin_inhaber.sql). Google lässt
+        // im Demo immer zu. Eine Serie zieht ganz um.
+        if (!ev) throw fail('Diesen Termin gibt es bei Google nicht mehr.')
+        organizerOnly('Den Inhaber ändern')
+        const isMember = (mail) => db.team_members.find((x) => x.email === mail && x.active !== false && x.role !== 'gast')
+        let goal = null
+        let person = me
+        if (p.ziel_kalender) {
+          goal = (await this.writableCalendars()).find((c) => c.calendar_id === p.ziel_kalender)
+          if (!goal) throw fail('In diesen Kalender kannst du keine Termine verschieben.')
+          const box = db.mailboxes.find((b) => b.address === goal.postfach)
+          if (box && isMember(box.owner)) person = box.owner
+        } else {
+          const who = String(p.ziel_person || '').trim().toLowerCase()
+          if (!who) throw fail('Bitte wählen, wohin der Termin soll.')
+          if (!isMember(who)) throw fail('Diese Person gibt es im Team nicht.')
+          person = who
+          const box = db.mailboxes.find((b) => b.address === who && b.status === 'aktiv' && b.sync_calendar !== false)
+          goal = box ? { calendar_id: box.address, postfach: box.address, google_id: 'primary', name: isMember(who).name } : null
+        }
+        if (goal && goal.calendar_id === cal.calendar_id) throw fail('Der Termin liegt schon in diesem Kalender.')
+        const base = seriesOf(ev)
+        const list = base ? inSeries(base) : [ev]
+        const uids = new Set(list.map((e) => e.ical_uid + ((String(e.event_id).match(/(_[0-9]{8}(T[0-9]{6}Z?)?)$/) || [])[1] || '')))
+        const sampleGoal = goal && db.events.find((e) => e.calendar_id === goal.calendar_id)
+        const goalOwner = goal && db.team_members.find((x) => x.email === goal.postfach)
+        const goalName = !goal ? null : sampleGoal ? sampleGoal.calendar_name : goal.google_id === 'primary' ? goal.name : `${goal.name} (${goalOwner ? goalOwner.name : goal.postfach})`
+        const ids = new Set(list.map((e) => e.id))
+        if (goal) {
+          const organizer = goal.google_id === 'primary' ? goal.postfach : String(goal.google_id).toLowerCase()
+          db.events = db.events.map((e) => (ids.has(e.id) ? { ...e, calendar_id: goal.calendar_id, calendar_name: goalName, calendar_color: sampleGoal ? sampleGoal.calendar_color : e.calendar_color, organizer, updated_at: now } : e))
+        } else {
+          db.events = db.events.filter((e) => !ids.has(e.id))
+          db.event_persons = db.event_persons.filter((x) => !ids.has(x.event_id))
+        }
+        for (const a of db.aktivitaeten || []) {
+          if (!a.termin_uid || !uids.has(a.termin_uid) || a.erledigt_at || a.ergebnis || a.zustaendig === person) continue
+          if (a.card_id && person !== me && hiddenForMe(db, person).cards.has(a.card_id)) continue
+          await this.update('aktivitaeten', a.id, { zustaendig: person })
+        }
+        save()
+        const memberRow = isMember(person)
+        const out = { ok: true, kalender: goal ? goal.calendar_id : null, event_id: ev.event_id, person, name: memberRow ? memberRow.name : person, serie: !!base, termine: [] }
+        if (!goal) out.hinweis = 'nicht-im-crm'
+        return out
+      }
       if (action === 'antworten') {
         const status = { zusagen: 'accepted', absagen: 'declined', vielleicht: 'tentative' }[p.antwort]
         if (!ev || !status) throw fail('Bitte zusagen, absagen oder „vielleicht“ wählen.')

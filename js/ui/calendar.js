@@ -501,6 +501,8 @@ export function EventPanel({ id }) {
           html`<button type="button" class="btn" onClick=${() => openDialog({ kind: 'event-edit', id: ev.id })}><${Icon} name="edit" size=${18} /> ${t('Bearbeiten')}</button>`}
           ${(rights.edit || rights.answer) &&
           html`<button type="button" class="btn" onClick=${() => openDialog({ kind: 'event-invite', id: ev.id })}><${Icon} name="plus" size=${18} /> ${t('Teilnehmer einladen')}</button>`}
+          ${rights.edit &&
+          html`<button type="button" class="btn" onClick=${() => openDialog({ kind: 'event-owner', id: ev.id })}><${Icon} name="account" size=${18} /> ${t('Inhaber ändern')}</button>`}
           ${meeting && html`<a class="btn" href=${'#/meetings/' + meeting.id}><${Icon} name="meetings" size=${18} /> ${t('Zusammenfassung')}</a>`}
           ${ev.html_link &&
           html`<a class="btn" href=${ev.html_link} target="_blank" rel="noopener noreferrer"><${Icon} name="external" size=${18} /> ${t('In Google Kalender')}</a>`}
@@ -756,6 +758,83 @@ function InviteDialog({ d }) {
       <button type="button" class="btn" disabled=${busy} onClick=${closeDialog}>${t('Abbrechen')}</button>
       <button type="button" class="btn" disabled=${busy || !guests.length} onClick=${() => run(false)}>${t('Ohne Nachricht einladen')}</button>
       <button type="button" class="btn btn-primary" disabled=${busy || !guests.length} onClick=${() => run(true)}><${Icon} name="send" size=${16} /> ${t('Einladen und benachrichtigen')}</button>
+    </div>
+  <//>`
+}
+
+// Inhaber ändern (Wunsch vom 10.12.2026, 82_termin_inhaber.sql): einen eigenen Termin in einen
+// anderen Kalender verschieben. Ziele: eigene und gemeinsame Kalender, in denen ich schreibe, und der
+// Hauptkalender von Kolleginnen und Kollegen. Ob Google das zulässt, prüft der Dienst (Freigabe mit
+// „Änderungen an Terminen vornehmen“). Eine Serie zieht immer ganz um.
+export function ownerTargets(ev) {
+  const here = ev ? ev.calendar_id : ''
+  const cals = writableCalendars()
+    .filter((c) => c.calendar_id !== here)
+    .map((c) => ({ value: 'k:' + c.calendar_id, label: c.google_id === 'primary' ? (member(c.postfach) ? memberName(c.postfach) : c.postfach) : c.name }))
+  const taken = new Set(writableCalendars().filter((c) => c.google_id === 'primary').map((c) => norm(c.postfach)))
+  const people = activeMembers()
+    .filter((m) => m.role !== 'gast' && !taken.has(norm(m.email)))
+    .map((m) => ({ value: 'p:' + norm(m.email), label: m.name || m.email }))
+    .sort((a, b) => a.label.localeCompare(b.label))
+  return { cals, people }
+}
+
+function OwnerDialog({ d }) {
+  const ev = getEvent(d.id)
+  const [choice, setChoice] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+  if (!ev || !eventRights(ev).edit) {
+    return html`<${Modal} title=${t('Inhaber ändern')} onClose=${closeDialog}>
+      <p>${ev ? t('Den Inhaber ändern kann nur, wer den Termin angelegt hat.') : t('Diesen Termin gibt es nicht mehr.')}</p>
+      <div class="form-actions"><button type="button" class="btn" onClick=${closeDialog}>${t('Schließen')}</button></div>
+    <//>`
+  }
+  const rights = eventRights(ev)
+  const { cals, people } = ownerTargets(ev)
+  const guests = eventGuests(ev)
+  const series = isSeriesEvent(ev)
+  const run = async (notify) => {
+    if (busy) return
+    if (!choice) return setError(t('Bitte wählen, wohin der Termin soll.'))
+    setBusy(true)
+    const payload = { kalender: ev.calendar_id, event_id: ev.event_id, benachrichtigen: notify }
+    if (choice.startsWith('k:')) payload.ziel_kalender = choice.slice(2)
+    else payload.ziel_person = choice.slice(2)
+    const res = await calendarAction('inhaber', payload)
+    setBusy(false)
+    if (!res) return
+    closeDialog()
+    const label = (cals.concat(people).find((o) => o.value === choice) || {}).label || res.name
+    if (res.hinweis === 'nicht-im-crm') {
+      toast(t('Der Termin gehört jetzt {name}. {name} hat den Kalender nicht im CRM verbunden, deshalb steht er hier nicht mehr.', { name: res.name || label }))
+    } else {
+      toast(t('Der Termin liegt jetzt im Kalender „{cal}“.', { cal: label }))
+    }
+    const row = res.kalender && res.event_id ? findEvent(res.kalender, res.event_id) : null
+    if (row) openEvent(row.id)
+    else closeEvent()
+  }
+  return html`<${Modal} title=${t('Inhaber ändern')} onClose=${closeDialog}>
+    <p class="muted small">${ev.title || t('(ohne Titel)')} · ${fmtDate(ev.start_at)}, ${fmtTimeRange(ev.start_at, ev.end_at, ev.all_day)}</p>
+    <${Field} label=${t('Neuer Kalender')} htmlFor="ev-owner">
+      <select id="ev-owner" value=${choice} onChange=${(e) => { setChoice(e.target.value); setError('') }}>
+        <option value="">${t('Bitte wählen')}</option>
+        ${cals.length > 0 && html`<optgroup label=${t('Meine Kalender')}>${cals.map((o) => html`<option value=${o.value}>${o.label}</option>`)}</optgroup>`}
+        ${people.length > 0 && html`<optgroup label=${t('Kalender von Kollegen')}>${people.map((o) => html`<option value=${o.value}>${o.label}</option>`)}</optgroup>`}
+      </select>
+    <//>
+    <p class="muted small">${t('Der Termin zieht in den neuen Kalender um, der wird bei Google sein Inhaber. Offene Termine am Deal gehen an die Person, der der Kalender gehört.')}</p>
+    ${choice.startsWith('p:') &&
+    html`<p class="muted small">${t('Das geht nur, wenn {name} den Kalender in Google für {box} mit „Änderungen an Terminen vornehmen“ freigegeben hat. Sonst kommt eine Meldung.', { name: (people.find((o) => o.value === choice) || {}).label || '', box: rights.calendar.postfach })}</p>`}
+    ${series && html`<p class="muted small">${t('Der Termin gehört zu einer Serie. Google verschiebt immer die ganze Serie.')}</p>`}
+    ${error && html`<p class="form-error" role="alert">${error}</p>`}
+    <div class="form-actions">
+      <button type="button" class="btn" disabled=${busy} onClick=${closeDialog}>${t('Abbrechen')}</button>
+      ${guests.length
+        ? html`<button type="button" class="btn" disabled=${busy || !choice} onClick=${() => run(false)}>${t('Ohne Nachricht verschieben')}</button>
+            <button type="button" class="btn btn-primary" disabled=${busy || !choice} onClick=${() => run(true)}>${t('Verschieben und Gäste benachrichtigen')}</button>`
+        : html`<button type="button" class="btn btn-primary" disabled=${busy || !choice} onClick=${() => run(false)}>${t('Inhaber ändern')}</button>`}
     </div>
   <//>`
 }
@@ -1105,6 +1184,7 @@ dialogKinds['new-event'] = EventEditor
 dialogKinds['event-edit'] = EventEditor
 dialogKinds['event-delete'] = EventDeleteDialog
 dialogKinds['event-invite'] = InviteDialog
+dialogKinds['event-owner'] = OwnerDialog
 
 // Termine heute und morgen (für die Übersicht)
 export function eventsTodayTomorrow(onlyMine, isMine) {
