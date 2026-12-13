@@ -1646,3 +1646,32 @@ export function seedAngebote(db) {
     { id: uid(), card_id: card.id, at: sent, actor: A, kind: 'angebot', detail: JSON.stringify({ angebot_id: offer.id, nummer: offer.nummer, version: 1, status: 'versendet', betrag_cents: offer.betrag_cents, neu: false }) }
   )
 }
+
+// Sonderkonditionen (83_sonderkonditionen.sql): Anna legt sie fest und gibt frei (wie Gerhard, Roman,
+// Sebastian). Jonas hat am Deal „Angebot Pilotinstallation an Nordlicht schicken“ einen Sonderpreis
+// vorgeschlagen, das Angebot wartet als Entwurf auf die Freigabe.
+export function seedSonderkonditionen(db) {
+  const anna = db.team_members.find((t) => t.email === A)
+  if (anna) anna.sonderkonditionen = true
+  for (const c of db.produkt_kategorien || []) if (c.id === 'aktien' && !(c.freigabe_durch || []).includes(A)) c.freigabe_durch = [...(c.freigabe_durch || []), A]
+  for (const a of db.angebote || []) if (a.sonderkondition === undefined) a.sonderkondition = false
+  const card = db.cards.find((c) => c.title === 'Rahmenvertrag mit Netzwerk Technik Brandt prüfen')
+  const p2 = db.products.find((p) => p.kurzname === 'jvp_paket_2')
+  if (!card || !p2 || db.angebote.some((a) => a.sonderkondition)) return
+  const year = new Date().getFullYear()
+  const lauf = Math.max(12, ...db.angebote.filter((a) => a.jahr === year).map((a) => a.laufnummer)) + 1
+  const nummer = `${year}-${String(lauf).padStart(4, '0')}-JK`
+  const at = daysAgo(0, 9, 30)
+  const preis = p2.price_cents - 80000
+  const person = card.person_id ? db.persons.find((x) => x.id === card.person_id) : null
+  const offer = {
+    id: uid(), card_id: card.id, nummer, jahr: year, laufnummer: lauf, version: 1, ersetzt: null, status: 'entwurf', owner: J,
+    person_id: card.person_id || null, empfaenger_email: person && person.emails && person.emails[0] ? person.emails[0] : null,
+    gueltig_bis: addDays(todayStr(), 14), betrag_cents: preis,
+    positionen: [{ produkt: 'jvp_paket_2', name: p2.name, kategorie: 'jvp', einheit: 'paket', menge: 1, einzelpreis_cents: preis, listenpreis_cents: p2.price_cents, rabatt_prozent: 0, bonus: 0, betrag_cents: preis }],
+    kategorien: ['jvp'], sonderkondition: true, mail_betreff: null, mail_id: null, gmail_link: null, datei_pfad: null, datei_name: null,
+    notiz: 'Sonderpreis wegen zweitem Standort vorgeschlagen', freigegeben_von: null, freigegeben_at: null, versendet_at: null, entschieden_at: null, created_at: at, updated_at: at,
+  }
+  db.angebote.push(offer)
+  db.card_events.push({ id: uid(), card_id: card.id, at, actor: J, kind: 'angebot', detail: JSON.stringify({ angebot_id: offer.id, nummer, version: 1, status: 'entwurf', betrag_cents: preis, neu: true }) })
+}

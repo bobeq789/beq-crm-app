@@ -341,10 +341,12 @@ function DealEditor({ card, deal }) {
     ${items.length > 0 &&
     html`<ul class="deal-items">
       ${items.map((i) => {
-        // Preis und Rabatt ändern nur Admins, und nur bei der Joint Venture Partnerschaft
+        // Sonderkonditionen nur mit Merkmal (83_sonderkonditionen.sql): JVP und Partizipationsscheine
+        // über Preis und Rabatt, Aktien nur über die Bonusaktien
         const p = state.db.products.find((x) => x.id === i.product_id)
-        const special = (!p || (p.kategorie || 'jvp') === 'jvp') && canGiveSpecialPrice()
-        return html`<${ItemRow} key=${i.id} item=${i} special=${special} onChange=${(patch) => changeItem(i, patch)} onRemove=${() => removeItem(i)} />`
+        const kind = p ? p.kategorie || 'jvp' : null
+        const special = !!kind && ['jvp', 'ps', 'aktien'].includes(kind) && canGiveSpecialPrice()
+        return html`<${ItemRow} key=${i.id} item=${i} kind=${kind} special=${special} onChange=${(patch) => changeItem(i, patch)} onRemove=${() => removeItem(i)} />`
       })}
     </ul>`}
     ${limitLines.length > 0 &&
@@ -413,7 +415,69 @@ function offerSoon() {
   toast(t('Kommt bald: Aus den Produkten entsteht hier ein Angebot als PDF mit Mail-Entwurf. Bis dahin erstellst du Angebote im Chat mit Claude.'))
 }
 
-function ItemRow({ item, special, onChange, onRemove }) {
+// Bonusaktien mit Sonderkondition: Sonderpreis je Aktie, Rabatt auf den Staffelpreis oder feste Zahl
+const BONUS_MODES = { preis: 'Sonderpreis je Aktie €', rabatt: 'Rabatt auf Staffel %', fest: 'Bonusaktien fest' }
+const bonusModeOf = (i) => (i.bonus_fest != null ? 'fest' : i.bonus_preis_cents != null ? 'preis' : i.bonus_rabatt_prozent != null ? 'rabatt' : '')
+const bonusValueOf = (i) =>
+  i.bonus_fest != null ? String(i.bonus_fest) : i.bonus_preis_cents != null ? euroInput(i.bonus_preis_cents) : i.bonus_rabatt_prozent != null ? String(Number(i.bonus_rabatt_prozent)) : ''
+function BonusEditor({ item, onChange }) {
+  const [mode, setMode] = useState(bonusModeOf(item))
+  const [val, setVal] = useState(bonusValueOf(item))
+  useEffect(() => {
+    setMode(bonusModeOf(item))
+    setVal(bonusValueOf(item))
+  }, [item.bonus_fest, item.bonus_preis_cents, item.bonus_rabatt_prozent])
+  const empty = { bonus_preis_cents: null, bonus_rabatt_prozent: null, bonus_fest: null }
+  const reset = () => {
+    setMode(bonusModeOf(item))
+    setVal(bonusValueOf(item))
+  }
+  const pick = async (m) => {
+    setMode(m)
+    setVal('')
+    if (!m && bonusModeOf(item) && (await onChange(empty)) === false) reset()
+  }
+  const save = async () => {
+    if (!mode) return
+    let patch = null
+    if (mode === 'preis') {
+      const v = parseEuro(val)
+      if (v !== null && v > 0 && v < Number(item.unit_price_cents)) patch = { ...empty, bonus_preis_cents: v }
+    } else if (mode === 'rabatt') {
+      const v = Number(String(val).replace(',', '.'))
+      if (v > 0 && v < 100) patch = { ...empty, bonus_rabatt_prozent: v }
+    } else {
+      const v = Number(String(val).replace(',', '.'))
+      if (Number.isInteger(v) && v >= 0) patch = { ...empty, bonus_fest: v }
+    }
+    if (!patch) {
+      if (String(val).trim() === '') return
+      toast(
+        mode === 'preis'
+          ? t('Der Sonderpreis für die Bonusaktien muss über 0 und unter dem Kaufpreis von {price} liegen.', { price: fmtEuro(item.unit_price_cents) })
+          : mode === 'rabatt'
+          ? t('Rabatt zwischen 0 und 100 Prozent, bitte.')
+          : t('Bitte eine ganze Zahl Bonusaktien eingeben.'),
+        { error: true }
+      )
+      return reset()
+    }
+    if (patch.bonus_preis_cents === (item.bonus_preis_cents ?? null) && patch.bonus_rabatt_prozent === (item.bonus_rabatt_prozent != null ? Number(item.bonus_rabatt_prozent) : null) && patch.bonus_fest === (item.bonus_fest ?? null)) return
+    if ((await onChange(patch)) === false) reset()
+  }
+  return html`<span class="deal-item-bonus">
+    <label class="deal-num wide"><span>${t('Bonusaktien')}</span>
+      <select value=${mode} onChange=${(e) => pick(e.target.value)}>
+        <option value="">${t('laut Staffel')}</option>
+        ${Object.entries(BONUS_MODES).map(([k, label]) => html`<option value=${k}>${t(label)}</option>`)}
+      </select>
+    </label>
+    ${mode &&
+    html`<label class="deal-num wide"><span>${t(BONUS_MODES[mode])}</span><input inputmode="decimal" value=${val} onInput=${(e) => setVal(e.target.value)} onBlur=${save} onKeyDown=${(e) => e.key === 'Enter' && e.target.blur()} /></label>`}
+  </span>`
+}
+
+function ItemRow({ item, kind, special, onChange, onRemove }) {
   const [qty, setQty] = useState(String(item.quantity))
   const [price, setPrice] = useState(euroInput(item.unit_price_cents))
   const [disc, setDisc] = useState(String(Number(item.discount_percent || 0)))
@@ -439,7 +503,7 @@ function ItemRow({ item, special, onChange, onRemove }) {
       return
     }
     if (q !== Number(item.quantity) || p !== Number(item.unit_price_cents) || d !== Number(item.discount_percent || 0)) {
-      const patch = special ? { quantity: q, unit_price_cents: p, discount_percent: d } : { quantity: q }
+      const patch = special && kind !== 'aktien' ? { quantity: q, unit_price_cents: p, discount_percent: d } : { quantity: q }
       if ((await onChange(patch)) === false) reset()
     }
   }
@@ -447,10 +511,18 @@ function ItemRow({ item, special, onChange, onRemove }) {
   const list = item.listenpreis_cents != null ? Number(item.listenpreis_cents) : null
   const cheaper = list !== null && Number(item.unit_price_cents) < list
   const bonus = Number(item.bonus_menge || 0)
+  const bonusSpecial =
+    item.bonus_fest != null
+      ? t('fest vereinbart')
+      : item.bonus_preis_cents != null
+      ? t('mit Sonderpreis {price} je Aktie', { price: fmtEuro(item.bonus_preis_cents) })
+      : item.bonus_rabatt_prozent != null
+      ? t('mit {n} % auf die Staffel', { n: Number(item.bonus_rabatt_prozent) })
+      : ''
   return html`<li class="deal-item">
     <span class="deal-item-name">${item.name}</span>
     <label class="deal-num"><span>${t('Menge')}</span><input inputmode="decimal" value=${qty} onInput=${(e) => setQty(e.target.value)} onBlur=${save} /></label>
-    ${special
+    ${special && kind !== 'aktien'
       ? html`<label class="deal-num wide"><span>${t('Preis €')}</span><input inputmode="decimal" value=${price} onInput=${(e) => setPrice(e.target.value)} onBlur=${save} /></label>
           <label class="deal-num"><span>${t('Rabatt %')}</span><input inputmode="decimal" value=${disc} onInput=${(e) => setDisc(e.target.value)} onBlur=${save} /></label>`
       : html`<span class="deal-num wide deal-price-fixed"><span>${t('Preis €')}</span><span class="deal-price-val">${fmtEuro(item.unit_price_cents)}</span></span>
@@ -458,8 +530,9 @@ function ItemRow({ item, special, onChange, onRemove }) {
     <strong class="deal-item-sum">${fmtEuro(itemTotal(item))}</strong>
     ${(cheaper || bonus > 0) &&
     html`<span class="deal-item-extra muted small">
-      ${cheaper ? t('Sonderpreis, Liste {price}', { price: fmtEuro(list) }) : ''}${cheaper && bonus > 0 ? ' · ' : ''}${bonus > 0 ? t('plus {n} Bonusaktien', { n: bonus.toLocaleString(locale()) }) : ''}
+      ${cheaper ? t('Sonderpreis, Liste {price}', { price: fmtEuro(list) }) : ''}${cheaper && bonus > 0 ? ' · ' : ''}${bonus > 0 ? t('plus {n} Bonusaktien', { n: bonus.toLocaleString(locale()) }) : ''}${bonusSpecial ? ' ' + bonusSpecial : ''}
     </span>`}
+    ${special && kind === 'aktien' && html`<${BonusEditor} item=${item} onChange=${onChange} />`}
     <button type="button" class="icon-btn small" aria-label=${t('„{name}“ entfernen', { name: item.name })} onClick=${onRemove}><${Icon} name="trash" size=${16} /></button>
   </li>`
 }

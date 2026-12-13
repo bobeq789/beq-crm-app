@@ -1036,6 +1036,10 @@ button.att-btn:disabled { cursor: progress; }
 .deal-item-sum { align-self: center; white-space: nowrap; text-align: right; min-width: 80px; }
 .deal-price-val { min-height: 36px; display: flex; align-items: center; font-size: 14px; color: var(--text); }
 .deal-item-extra { grid-column: 1 / -1; margin-top: -4px; }
+.deal-item > .icon-btn { grid-column: 6; grid-row: 1; }
+.deal-item-bonus { grid-column: 1 / -1; display: flex; flex-wrap: wrap; gap: 8px; align-items: end; }
+.deal-item-bonus .deal-num { min-width: 150px; }
+.deal-item-bonus select { min-height: 36px; padding: 4px 8px; }
 /* Angebote am Deal (81_angebote.sql) */
 .offer-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
 .offer-row { background: var(--surface); border-radius: 10px; padding: 10px 12px; display: flex; flex-direction: column; gap: 6px; }
@@ -1059,6 +1063,8 @@ button.att-btn:disabled { cursor: progress; }
   .deal-item > .icon-btn { grid-column: 4; grid-row: 1; }
   .deal-num { grid-row: 2; }
   .deal-item-sum { grid-column: 1 / -1; grid-row: 3; text-align: left; }
+  .deal-item-extra { grid-row: 4; }
+  .deal-item-bonus { grid-row: 5; }
 }
 .sales-team-fields { display: inline-flex; align-items: center; gap: 8px; }
 .sales-team-fields input:not([type]) , .sales-team-fields input[list] { width: 150px; min-height: 36px; padding: 4px 8px; }

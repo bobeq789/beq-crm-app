@@ -1,7 +1,7 @@
 // Demo-Modus: Daten liegen nur in diesem Browser (localStorage). Gleiche Schnittstelle wie supabase.js.
 // Mit ?demo&gast sieht man die App so, wie ein Gast sie sieht.
 import { local, matches, uid, todayStr, fmtEuro } from '../lib/util.js'
-import { buildSeed, seedPins, seedIntern, seedTemplates, seedTermine, seedAnrufe, seedKalender, seedCloudTalk, seedWerbekosten, demoAdCostRows, seedAnzeigen, demoAdRows, seedZeiten, seedAngebote, seedMeetingVisibility, seedTranscripts, DEMO_FIREFLIES, DEMO_DOCS, DEMO_ME, DEMO_GUEST, DEMO_TEAM } from './seed.js'
+import { buildSeed, seedPins, seedIntern, seedTemplates, seedTermine, seedAnrufe, seedKalender, seedCloudTalk, seedWerbekosten, demoAdCostRows, seedAnzeigen, demoAdRows, seedZeiten, seedAngebote, seedSonderkonditionen, seedMeetingVisibility, seedTranscripts, DEMO_FIREFLIES, DEMO_DOCS, DEMO_ME, DEMO_GUEST, DEMO_TEAM } from './seed.js'
 import { firefliesId, parseFirefliesMail, formatSentences } from '../lib/fireflies.js'
 import {
   prepareInsert,
@@ -60,7 +60,7 @@ import {
   hiddenForMe,
 } from './rules.js'
 import * as chat from './chat_rules.js'
-import { limitProblem, catalogPrice, aktienPlan } from '../lib/catalog.js'
+import { limitProblem, catalogPrice, aktienPlan, itemBonusSonder } from '../lib/catalog.js'
 // „tr“ statt „t“, weil hier lokale Variablen „t“ heißen (Teammitglied, Zeitgeber)
 import { t as tr } from '../i18n.js'
 
@@ -145,6 +145,12 @@ export function createDemoApi({ asGuest = false, asMember = null } = {}) {
   if (!db.angebote_demo) {
     seedAngebote(db)
     db.angebote_demo = true
+    local.set(KEY, db)
+  }
+  // Sonderkonditionen (83_sonderkonditionen.sql) für ältere Demo-Stände
+  if (!db.sonder_demo) {
+    seedSonderkonditionen(db)
+    db.sonder_demo = true
     local.set(KEY, db)
   }
   // Meta-Werbekampagnen je Anzeige (68_meta_anzeigen.sql) für ältere Demo-Stände
@@ -251,26 +257,67 @@ export function createDemoApi({ asGuest = false, asMember = null } = {}) {
       : `${hit.name}: höchstens ${fmtEuro(hit.grenze)} je Deal, hier ${fmtEuro(hit.summe)}. Bitte die Menge verringern.`
     throw dbError('23514', msg)
   }
-  // Listenpreis, Sonderpreis und Bonusaktien wie tg_deal_items_preis() in 80_angebote_vorbereitung.sql
+  // Listenpreis, Sonderkonditionen und Bonusaktien wie tg_deal_items_preis() in 83_sonderkonditionen.sql
+  const specialPeople = () => db.team_members.filter((t) => t.active && t.role !== 'gast' && t.sonderkonditionen)
+  const specialNames = () => {
+    const n = specialPeople().map((t) => t.name)
+    return n.length > 1 ? `${n.slice(0, -1).join(', ')} oder ${n[n.length - 1]}` : n[0] || 'niemand'
+  }
   const priceClean = (r, old) => {
     const p = db.products.find((x) => x.id === r.product_id)
     if (!p) return
     const day = todayStr()
+    for (const k of ['bonus_preis_cents', 'bonus_rabatt_prozent', 'bonus_fest']) if (r[k] === undefined) r[k] = old ? old[k] ?? null : null
     if (!old) r.listenpreis_cents = (p.kategorie === 'ps' ? catalogPrice(p, day, Math.round(r.quantity * r.unit_price_cents)) : catalogPrice(p, day)) ?? r.unit_price_cents
     else r.listenpreis_cents = old.listenpreis_cents ?? null
     const list = r.listenpreis_cents
-    const special = Number(r.discount_percent || 0) > 0 || (list != null && Number(r.unit_price_cents) < list)
-    const changed = !old || Number(r.unit_price_cents) !== Number(old.unit_price_cents) || Number(r.discount_percent || 0) !== Number(old.discount_percent || 0)
-    if (special && changed) {
-      if ((p.kategorie || 'jvp') !== 'jvp') throw dbError('23514', `Sonderpreise gibt es nur bei der Joint Venture Partnerschaft. Für ${p.name} gilt der Preis laut Katalog.`)
+    const bonusSet = [r.bonus_preis_cents, r.bonus_rabatt_prozent, r.bonus_fest].filter((x) => x != null).length
+    if (bonusSet && p.kategorie !== 'aktien') throw dbError('23514', 'Bonusaktien gibt es nur bei Aktien.')
+    if (bonusSet > 1) throw dbError('23514', 'Bitte nur eins: Sonderpreis, Rabatt oder feste Zahl Bonusaktien.')
+    const priceChanged = !old || Number(r.unit_price_cents) !== Number(old.unit_price_cents) || Number(r.discount_percent || 0) !== Number(old.discount_percent || 0)
+    const bonusChanged = !old || ['bonus_preis_cents', 'bonus_rabatt_prozent', 'bonus_fest'].some((k) => (r[k] ?? null) !== (old[k] ?? null))
+    let special = false
+    if (priceChanged && (Number(r.discount_percent || 0) > 0 || (list != null && Number(r.unit_price_cents) < list))) {
+      if (p.kategorie === 'aktien') throw dbError('23514', 'Bei Aktien bleibt der Kaufpreis der Basispreis. Ein Sonderpreis wirkt nur auf die Bonusaktien.')
+      special = true
+    }
+    if (p.kategorie === 'aktien' && bonusChanged && bonusSet) {
+      if (r.bonus_preis_cents != null && Number(r.bonus_preis_cents) >= Number(r.unit_price_cents))
+        throw dbError('23514', `Der Sonderpreis für die Bonusaktien muss unter dem Kaufpreis von ${fmtEuro(r.unit_price_cents)} liegen.`)
+      special = true
+    }
+    if (special) {
       const self = db.team_members.find((t) => t.email === me && t.active)
-      if (!self || self.role !== 'admin') throw dbError('42501', 'Sonderpreise geben nur Admins. Bitte frag einen Admin.')
+      const deal = db.deals.find((d) => d.id === r.deal_id)
+      const covered = deal && db.angebote.some((a) => a.card_id === deal.card_id && a.sonderkondition && a.freigegeben_at && ['freigegeben', 'versendet', 'angenommen'].includes(a.status))
+      if (!(self && self.sonderkonditionen) && !covered)
+        throw dbError('42501', `Sonderkonditionen legen nur ${specialNames()} fest. Im Angebot kannst du sie vorschlagen, freigeben tut eine dieser Personen.`)
     }
     const base = catalogPrice(p, day)
-    r.bonus_menge = p.kategorie === 'aktien' && base && Number(r.unit_price_cents) === base ? (aktienPlan(p, day, Math.round(r.quantity * r.unit_price_cents)) || {}).bonus || 0 : 0
+    r.bonus_menge = p.kategorie === 'aktien' && base && Number(r.unit_price_cents) === base ? (aktienPlan(p, day, Math.round(r.quantity * r.unit_price_cents), itemBonusSonder(r)) || {}).bonus || 0 : 0
   }
-  // Angebote wie tg_angebote_vorher() in 81_angebote.sql: Nummer, Version, Freigabe, Zeiten
-  const offerApprovers = (r) => [...new Set((db.produkt_kategorien || []).filter((c) => c.freigabe_noetig && (r.kategorien || []).includes(c.id)).flatMap((c) => c.freigabe_durch || []))]
+  // Sonderkondition eines Angebots wie angebot_sonderkondition() in 83, gegen den Katalog am Tag
+  const offerSpecial = (positions) =>
+    (positions || []).some((x) => {
+      const p = db.products.find((y) => (y.kurzname && y.kurzname === x.produkt) || y.name === (x.name || x.produkt))
+      if (!p) return true
+      if (Number(x.rabatt_prozent || 0) > 0) return true
+      const day = todayStr()
+      if (p.kategorie === 'aktien') {
+        if (x.bonus_sonderpreis_cents != null || x.bonus_rabatt_prozent != null || x.bonus_fest != null) return true
+        const plan = aktienPlan(p, day, Math.round(Number(x.menge || 1) * Number(x.einzelpreis_cents)))
+        return Number(x.bonus || 0) !== (plan ? plan.bonus : 0)
+      }
+      const list = p.kategorie === 'ps' ? catalogPrice(p, day, Math.round(Number(x.menge || 1) * Number(x.einzelpreis_cents))) : catalogPrice(p, day)
+      return list != null && Number(x.einzelpreis_cents) < list
+    })
+  // Angebote wie tg_angebote_vorher() in 83_sonderkonditionen.sql: Nummer, Version, Freigabe je Fassung, Zeiten
+  const offerApprovers = (r) => {
+    const byCat = [...new Set((db.produkt_kategorien || []).filter((c) => c.freigabe_noetig && (r.kategorien || []).includes(c.id)).flatMap((c) => c.freigabe_durch || []))]
+    if (!r.sonderkondition) return byCat
+    const special = specialPeople().map((t) => t.email)
+    return byCat.length ? special.filter((e) => byCat.includes(e)) : special
+  }
   const offerClean = (r, old) => {
     const self = db.team_members.find((t) => t.email === me && t.active)
     if (!self || self.role === 'gast') throw notAllowed()
@@ -291,22 +338,30 @@ export function createDemoApi({ asGuest = false, asMember = null } = {}) {
       }
       Object.assign(r, { freigegeben_von: null, freigegeben_at: null, versendet_at: null, entschieden_at: null })
     } else {
-      for (const k of ['id', 'card_id', 'nummer', 'jahr', 'laufnummer', 'version', 'ersetzt', 'owner', 'created_at']) r[k] = old[k]
+      for (const k of ['id', 'card_id', 'nummer', 'jahr', 'laufnummer', 'version', 'ersetzt', 'owner', 'created_at', 'freigegeben_von', 'freigegeben_at', 'versendet_at', 'entschieden_at']) r[k] = old[k]
+      if (old.status !== 'entwurf' && JSON.stringify(r.positionen) !== JSON.stringify(old.positionen))
+        throw dbError('22023', 'Dieses Angebot ist nicht mehr im Entwurf. Für andere Positionen bitte eine neue Fassung anlegen.')
     }
     r.updated_at = now
     r.kategorien = [...new Set((r.positionen || []).map((x) => x.kategorie).filter(Boolean))].sort()
+    r.sonderkondition = !old || JSON.stringify(r.positionen) !== JSON.stringify(old.positionen) ? offerSpecial(r.positionen) : !!old.sonderkondition
     if (old && r.status === old.status) return
     const approvers = offerApprovers(r)
+    const needs = r.sonderkondition || (db.produkt_kategorien || []).some((c) => c.freigabe_noetig && (r.kategorien || []).includes(c.id))
+    const names = approvers.map((a) => (db.team_members.find((t) => t.email === a) || {}).name || a)
+    const nameText = names.length > 1 ? `${names.slice(0, -1).join(', ')} oder ${names[names.length - 1]}` : names[0] || 'niemand'
+    const may = !needs || approvers.includes(me)
     if (r.status === 'entwurf') Object.assign(r, { freigegeben_von: null, freigegeben_at: null, versendet_at: null, entschieden_at: null })
     else if (r.status === 'freigegeben') {
-      if (approvers.length && !approvers.includes(me)) throw dbError('42501', 'Dieses Angebot geben nur ' + approvers.map((a) => (db.team_members.find((t) => t.email === a) || {}).name || a).join(' oder ') + ' frei.')
+      if (!may) throw dbError('42501', `Dieses Angebot geben nur ${nameText} frei.`)
       Object.assign(r, { freigegeben_von: me, freigegeben_at: now })
-    } else if (r.status === 'versendet') {
+    } else if (r.status === 'versendet' || (r.status === 'angenommen' && needs)) {
       if (!r.freigegeben_at) {
-        if (approvers.length && !approvers.includes(me)) throw dbError('42501', 'Angebote mit Aktien gehen erst nach der Freigabe raus. Bitte zuerst freigeben lassen.')
+        if (!may) throw dbError('42501', `Dieses Angebot geht erst nach der Freigabe durch ${nameText} raus. Bitte zuerst freigeben lassen.`)
         Object.assign(r, { freigegeben_von: me, freigegeben_at: now })
       }
-      r.versendet_at = r.versendet_at || now
+      if (r.status === 'versendet') r.versendet_at = r.versendet_at || now
+      else r.entschieden_at = now
     } else if (r.status === 'angenommen' || r.status === 'abgelehnt') r.entschieden_at = now
   }
   const offerEvent = (r, neu) => ({ id: uid(), card_id: r.card_id, at: new Date().toISOString(), actor: me, kind: 'angebot', detail: JSON.stringify({ angebot_id: r.id, nummer: r.nummer, version: r.version, status: r.status, betrag_cents: r.betrag_cents, neu }) })

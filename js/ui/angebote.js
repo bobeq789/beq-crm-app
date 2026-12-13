@@ -37,6 +37,18 @@ export function nextStatuses(offer, me) {
       return []
   }
 }
+// Sonderkondition einer Position als kurzer Text
+function positionNote(p) {
+  if (p.kategorie === 'aktien') {
+    if (p.bonus_sonderpreis_cents != null) return t('Bonus mit Sonderpreis {price} je Aktie', { price: fmtEuro(p.bonus_sonderpreis_cents) })
+    if (p.bonus_rabatt_prozent != null) return t('Bonus mit {n} % auf die Staffel', { n: p.bonus_rabatt_prozent })
+    if (p.bonus_fest != null) return t('Bonusaktien fest vereinbart')
+    return ''
+  }
+  if (p.rabatt_prozent > 0) return t('{n} % Rabatt', { n: p.rabatt_prozent })
+  if (p.listenpreis_cents && p.einzelpreis_cents < p.listenpreis_cents) return t('Sonderpreis {price} statt {list}', { price: fmtEuro(p.einzelpreis_cents), list: fmtEuro(p.listenpreis_cents) })
+  return ''
+}
 const ACTION_LABELS = { freigegeben: 'Freigeben', versendet: 'Als versendet markieren', angenommen: 'Angenommen', abgelehnt: 'Abgelehnt', entwurf: 'Zurück zum Entwurf' }
 
 export const showsOfferSection = (card) => offersOfCard(card.id).length > 0
@@ -83,7 +95,10 @@ function OfferRow({ offer, older, busy, onStatus }) {
       ${offer.owner ? html` · ${t('von {name}', { name: memberName(offer.owner) || offer.owner })}` : ''}
       ${offer.empfaenger_email ? html` · ${t('an {to}', { to: offer.empfaenger_email })}` : ''}
     </div>
-    ${waiting && html`<p class="muted small offer-wait">${t('Mit Aktien: geht erst nach Freigabe durch {names} raus.', { names: approvers.map((a) => memberName(a) || a).join(t(' oder ')) })}</p>`}
+    ${waiting &&
+    html`<p class="muted small offer-wait">${t(offer.sonderkondition ? 'Mit Sonderkondition: geht erst nach Freigabe durch {names} raus.' : 'Mit Aktien: geht erst nach Freigabe durch {names} raus.', { names: approvers.map((a) => memberName(a) || a).join(t(' oder ')) })}</p>`}
+    ${offer.freigegeben_at && offer.freigegeben_von && (offer.sonderkondition || approvers.length > 0) &&
+    html`<p class="muted small offer-approved">${t('Freigegeben von {name} am {date}, gilt für Version {n}', { name: memberName(offer.freigegeben_von) || offer.freigegeben_von, date: fmtDate(offer.freigegeben_at), n: offer.version })}</p>`}
     <div class="offer-actions">
       ${offer.datei_pfad &&
       html`<button type="button" class="btn btn-small" onClick=${() => openCardFile(offer.datei_pfad)}><${Icon} name="paperclip" size=${16} /> ${t('PDF öffnen')}</button>`}
@@ -101,6 +116,7 @@ function OfferRow({ offer, older, busy, onStatus }) {
         (p) => html`<li>
           ${p.option ? html`<span class="muted small">${t('Option {o}', { o: p.option })}: </span>` : ''}
           ${p.menge} × ${p.name}${p.bonus ? html` <span class="muted small">${t('plus {n} Bonusaktien', { n: p.bonus })}</span>` : ''}
+          ${positionNote(p) && html` <span class="muted small">${positionNote(p)}</span>`}
           <span class="offer-pos-sum">${fmtEuro(Number(p.betrag_cents) || 0)}</span>
         </li>`
       )}

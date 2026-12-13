@@ -973,10 +973,14 @@ export const offersOfCard = (cardId) =>
 export const setOfferStatus = (offer, status) => update('angebote', offer.id, { status })
 // Wer ein Angebot ändern darf: wie Wert und Status (can_see_sales())
 export const canEditOffer = (offer) => !isGuest() && canEditSales(offer.owner)
-// Freigabe nötig (Aktien): wer darf freigeben, laut produkt_kategorien.freigabe_durch
+// Freigabe nötig (wie tg_angebote_vorher() in 83_sonderkonditionen.sql): Sonderkondition nur Personen mit
+// dem Merkmal, Aktien laut produkt_kategorien.freigabe_durch, beides zusammen braucht beides
 export function offerApprovers(offer) {
   const cats = (state.db.produkt_kategorien || []).filter((c) => c.freigabe_noetig && (offer.kategorien || []).includes(c.id))
-  return [...new Set(cats.flatMap((c) => c.freigabe_durch || []).map(norm))]
+  const byCat = [...new Set(cats.flatMap((c) => c.freigabe_durch || []).map(norm))]
+  if (!offer.sonderkondition) return byCat
+  const special = specialPricePeople().map((t) => norm(t.email))
+  return byCat.length ? special.filter((e) => byCat.includes(e)) : special
 }
 export const offerNeedsApproval = (offer) => offerApprovers(offer).length > 0 && !offer.freigegeben_at
 // Angebot per Mail: PDF als Anhang, Betreff aus dem Angebot, nach dem Senden Status „versendet“
@@ -2513,12 +2517,14 @@ export function salesPeople() {
 }
 // Wert und Status dieses Besitzers ändern (wie can_see_sales() in 08_sales.sql): Admins alle, sonst die
 // eigenen und als Teamlead die des Teams. Sales-Einblick allein gibt nur Lesen.
-// Sonderpreise (80_angebote_vorbereitung.sql, darf_sonderpreis()): nur Admins und Teamleads, nur bei der
-// Joint Venture Partnerschaft
+// Sonderkonditionen (83_sonderkonditionen.sql, darf_sonderpreis()): festlegen und freigeben nur mit dem
+// Merkmal team_members.sonderkonditionen (Gerhard Fröse, Roman Zakrzewski, Sebastian Ruppert), bei allen
+// drei Kategorien. Alle anderen schlagen sie im Angebot vor.
 export function canGiveSpecialPrice() {
   const me = state.db.team_members.find((t) => norm(t.email) === norm(myEmail()))
-  return !!me && me.active && me.role === 'admin'
+  return !!me && me.active && me.role !== 'gast' && !!me.sonderkonditionen
 }
+export const specialPricePeople = () => state.db.team_members.filter((t) => t.active && t.role !== 'gast' && t.sonderkonditionen)
 export function canEditSales(owner) {
   const me = state.db.team_members.find((t) => norm(t.email) === norm(myEmail()))
   if (!me || me.role === 'gast' || !me.active) return false
