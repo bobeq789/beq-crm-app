@@ -50,6 +50,8 @@ export const state = {
   pins: new Map(),
   // Zählt hoch, wenn neue Verlaufseinträge ohne Kartenänderung dazukommen (zum Beispiel Dateien)
   historyTick: 0,
+  // zählt hoch, wenn Dateien an einem Deal dazukommen oder wegfallen (Dateien und Angebote laden neu)
+  filesTick: 0,
   // Follow-up (20_follow_up.sql), nur eigene Postfächer: „Antwort da“ je Aufgabe, neue Mails im
   // Posteingang, „Ohne Antwort“ (erst beim Öffnen des Reiters geladen), letzter Blick ins
   // Postfach vor diesem Öffnen (zum Hervorheben neuer Mails), Postfach gerade offen
@@ -907,10 +909,11 @@ export async function uploadCardFile(cardId, file) {
   try {
     await api.logFile(cardId, file.name)
     state.historyTick++
-    emit()
   } catch {
     // Datei ist da, nur der Verlaufseintrag fehlt
   }
+  state.filesTick++
+  emit()
   return true
 }
 
@@ -1001,9 +1004,65 @@ export function mailOffer(offer) {
   })
 }
 
+// PDF zu einem Angebot hochladen (Befund vom 13.12.2026: bei keinem der ersten Angebote kam das PDF aus
+// Claude im Speicher an, eingetragen war nur der Name). Fehlt die eingetragene Datei, landet das PDF
+// genau unter diesem Pfad, sonst unter einem neuen, und das Angebot zeigt dann darauf.
+export async function uploadOfferPdf(offer, file) {
+  if (!file) return false
+  if (!/\.pdf$/i.test(file.name) && file.type !== 'application/pdf') {
+    toast(t('Bitte ein PDF auswählen.'), { error: true })
+    return false
+  }
+  if (file.size > MAX_FILE_BYTES) {
+    toast(t('„{name}“ ist größer als 25 MB und wurde nicht hochgeladen. Bitte verkleinern oder als Link in eine Notiz schreiben.', { name: file.name }), { error: true })
+    return false
+  }
+  const pdf = file.type === 'application/pdf' ? file : new File([file], file.name, { type: 'application/pdf' })
+  const present = await listCardFiles(offer.card_id)
+  const missing = !!(offer.datei_pfad && present && !present.some((f) => f.path === offer.datei_pfad))
+  const freshPath = () => `karten/${offer.card_id}/${Date.now()}-${safeFileName(file.name)}`
+  let path = missing ? offer.datei_pfad : freshPath()
+  try {
+    await api.uploadFile(path, pdf)
+  } catch (err) {
+    // Liegt unter dem Pfad doch schon etwas, kommt das neue PDF unter einen eigenen Pfad
+    if (!(missing && /exists|duplicate|409/i.test(String((err && err.message) || '')))) {
+      toast(t('„{name}“ ließ sich nicht hochladen. {err}', { name: file.name, err: uploadErrorText(err) }), { error: true })
+      return false
+    }
+    path = freshPath()
+    try {
+      await api.uploadFile(path, pdf)
+    } catch (err2) {
+      toast(t('„{name}“ ließ sich nicht hochladen. {err}', { name: file.name, err: uploadErrorText(err2) }), { error: true })
+      return false
+    }
+  }
+  if (path !== offer.datei_pfad) {
+    const saved = await update('angebote', offer.id, { datei_pfad: path, datei_name: String(file.name).slice(0, 200) })
+    if (!saved) {
+      state.filesTick++
+      emit()
+      return false
+    }
+  }
+  try {
+    await api.logFile(offer.card_id, file.name)
+    state.historyTick++
+  } catch {
+    // PDF ist da, nur der Verlaufseintrag fehlt
+  }
+  state.filesTick++
+  emit()
+  toast(t('PDF zu Angebot {nr} hochgeladen.', { nr: offer.nummer }))
+  return true
+}
+
 export async function deleteCardFile(path) {
   try {
     await api.removeFile(path)
+    state.filesTick++
+    emit()
     return true
   } catch (err) {
     toast(t('Die Datei ließ sich nicht löschen. {err}', { err: errorText(err) }), { error: true })

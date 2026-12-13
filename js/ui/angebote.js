@@ -3,10 +3,10 @@
 // „Per Mail senden“ (Mailfenster mit dem PDF als Anhang, danach Status „versendet“) und den Status
 // ändern. Angelegt werden Angebote über Claude (Skill „beq-angebot“, Werkzeug angebot_entwurf),
 // Nummer, Version und Freigabe-Regeln setzt die Datenbank.
-import { html, useState } from '../lib/preact.js'
+import { html, useState, useEffect, useRef } from '../lib/preact.js'
 import { Icon } from '../lib/icons.js'
 import { fmtDate, fmtEuro, norm } from '../lib/util.js'
-import { offersOfCard, setOfferStatus, canEditOffer, offerApprovers, offerNeedsApproval, mailOffer, openCardFile, memberName, myEmail, toast } from '../store.js'
+import { state, offersOfCard, setOfferStatus, canEditOffer, offerApprovers, offerNeedsApproval, mailOffer, openCardFile, memberName, myEmail, toast, isGuest, listCardFiles, uploadOfferPdf } from '../store.js'
 import { t } from '../i18n.js'
 
 export const OFFER_LABELS = {
@@ -53,9 +53,26 @@ const ACTION_LABELS = { freigegeben: 'Freigeben', versendet: 'Als versendet mark
 
 export const showsOfferSection = (card) => offersOfCard(card.id).length > 0
 
+// Zustand des PDF: 'ok', 'missing' (Name eingetragen, Datei fehlt), 'none' (nichts eingetragen),
+// 'unknown' (Dateiliste nicht geladen, dann wie bisher)
+export function offerPdfState(offer, files) {
+  if (!offer.datei_pfad) return 'none'
+  if (!files) return 'unknown'
+  return files.some((f) => f.path === offer.datei_pfad) ? 'ok' : 'missing'
+}
+
 export function CardOffers({ card }) {
   const list = offersOfCard(card.id)
   const [busy, setBusy] = useState(null)
+  const [files, setFiles] = useState(null)
+  useEffect(() => {
+    if (!list.length) return undefined
+    let alive = true
+    listCardFiles(card.id).then((f) => alive && setFiles(f))
+    return () => {
+      alive = false
+    }
+  }, [card.id, list.length, state.filesTick])
   if (!list.length) return null
   // Ältere Fassungen derselben Nummer zugeklappt unter der neuesten
   const latest = []
@@ -73,14 +90,17 @@ export function CardOffers({ card }) {
   return html`<div class="card-offers">
     <h3 class="deal-section-title" id="deal-sec-offers-t">${t('Angebote')} <span class="count">${latest.length}</span></h3>
     <ul class="offer-list">
-      ${latest.map((o) => html`<${OfferRow} key=${o.id} offer=${o} older=${older.get(o.nummer) || []} busy=${busy === o.id} onStatus=${(s) => change(o, s)} />`)}
+      ${latest.map((o) => html`<${OfferRow} key=${o.id} offer=${o} pdf=${offerPdfState(o, files)} older=${older.get(o.nummer) || []} busy=${busy === o.id} onStatus=${(s) => change(o, s)} />`)}
     </ul>
   </div>`
 }
 
-function OfferRow({ offer, older, busy, onStatus }) {
+function OfferRow({ offer, pdf, older, busy, onStatus }) {
   const [open, setOpen] = useState(false)
   const edit = canEditOffer(offer)
+  const hasPdf = pdf === 'ok' || pdf === 'unknown'
+  // Hochladen: in den eingetragenen Pfad kann jede Person im Team, ein neuer Pfad ändert das Angebot
+  const mayUpload = !isGuest() && (pdf === 'missing' || (pdf === 'none' && edit))
   const next = edit ? nextStatuses(offer, myEmail()) : []
   const waiting = offerNeedsApproval(offer) && ['entwurf'].includes(offer.status)
   const approvers = offerApprovers(offer)
@@ -100,14 +120,17 @@ function OfferRow({ offer, older, busy, onStatus }) {
     ${offer.freigegeben_at && offer.freigegeben_von && (offer.sonderkondition || approvers.length > 0) &&
     html`<p class="muted small offer-approved">${t('Freigegeben von {name} am {date}, gilt für Version {n}', { name: memberName(offer.freigegeben_von) || offer.freigegeben_von, date: fmtDate(offer.freigegeben_at), n: offer.version })}</p>`}
     <div class="offer-actions">
-      ${offer.datei_pfad &&
+      ${hasPdf &&
       html`<button type="button" class="btn btn-small" onClick=${() => openCardFile(offer.datei_pfad)}><${Icon} name="paperclip" size=${16} /> ${t('PDF öffnen')}</button>`}
-      ${edit && offer.datei_pfad && !waiting && ['entwurf', 'freigegeben', 'versendet'].includes(offer.status) &&
+      ${mayUpload && html`<${OfferPdfUpload} offer=${offer} />`}
+      ${edit && hasPdf && !waiting && ['entwurf', 'freigegeben', 'versendet'].includes(offer.status) &&
       html`<button type="button" class="btn btn-small" onClick=${() => mailOffer(offer)}><${Icon} name="send" size=${16} /> ${t('Per Mail senden')}</button>`}
       ${offer.gmail_link && html`<a class="btn btn-small" href=${offer.gmail_link} target="_blank" rel="noopener noreferrer">${t('In Gmail öffnen')}</a>`}
       ${next.map((s) => html`<button type="button" class="btn btn-small" disabled=${busy} onClick=${() => onStatus(s)}>${t(ACTION_LABELS[s])}</button>`)}
     </div>
-    ${!offer.datei_pfad && html`<p class="muted small">${t('Das PDF liegt noch nicht am Deal.')}</p>`}
+    ${pdf === 'none' && html`<p class="muted small">${t('Das PDF liegt noch nicht am Deal.')}</p>`}
+    ${pdf === 'missing' &&
+    html`<p class="small offer-pdf-missing" role="status">${t('Das PDF fehlt am Deal. Eingetragen ist „{name}“, die Datei selbst ist nicht angekommen. Bitte das PDF hochladen.', { name: offer.datei_name || offer.datei_pfad.split('/').pop().replace(/^\d+-/, '') })}</p>`}
     ${(offer.positionen || []).length > 0 &&
     html`<button type="button" class="link-btn small" aria-expanded=${open ? 'true' : 'false'} onClick=${() => setOpen(!open)}>${open ? t('Positionen ausblenden') : t('Positionen anzeigen')}</button>`}
     ${open &&
@@ -124,4 +147,30 @@ function OfferRow({ offer, older, busy, onStatus }) {
     ${older.length > 0 &&
     html`<p class="muted small">${t('Frühere Fassungen: {list}', { list: older.map((o) => t('Version {n} ({status})', { n: o.version, status: offerLabel(o.status) })).join(', ') })}</p>`}
   </li>`
+}
+
+// Knopf „PDF hochladen“ mit verstecktem Dateifeld (nur PDF)
+function OfferPdfUpload({ offer }) {
+  const input = useRef(null)
+  const [busy, setBusy] = useState(false)
+  const pick = async (file) => {
+    if (!file) return
+    setBusy(true)
+    await uploadOfferPdf(offer, file)
+    setBusy(false)
+  }
+  return html`<button type="button" class="btn btn-small btn-primary offer-pdf-upload" disabled=${busy} onClick=${() => input.current && input.current.click()}>
+      <${Icon} name="paperclip" size=${16} /> ${busy ? t('Wird hochgeladen …') : t('PDF hochladen')}
+    </button>
+    <input
+      ref=${input}
+      type="file"
+      accept="application/pdf,.pdf"
+      hidden
+      aria-label=${t('PDF zu Angebot {nr} auswählen', { nr: offer.nummer })}
+      onChange=${(e) => {
+        pick(e.target.files && e.target.files[0])
+        e.target.value = ''
+      }}
+    />`
 }

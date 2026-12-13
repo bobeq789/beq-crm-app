@@ -3,7 +3,7 @@
 import { html, useState, useEffect, useRef } from '../lib/preact.js'
 import { Icon } from '../lib/icons.js'
 import { fmtRelative, fmtSize, displayFileName } from '../lib/util.js'
-import { isGuest, listCardFiles, uploadCardFile, openCardFile, deleteCardFile, confirmDialog, toast, mailCardFile } from '../store.js'
+import { state, isGuest, listCardFiles, uploadCardFile, openCardFile, deleteCardFile, confirmDialog, toast, mailCardFile } from '../store.js'
 import { t } from '../i18n.js'
 
 export function CardFiles({ card }) {
@@ -17,6 +17,13 @@ export function CardFiles({ card }) {
     setFiles(null)
     load()
   }, [card.id])
+  // Dateien, die anderswo dazukommen (zum Beispiel „PDF hochladen“ am Angebot)
+  const tick = useRef(state.filesTick)
+  useEffect(() => {
+    if (tick.current === state.filesTick) return
+    tick.current = state.filesTick
+    load()
+  }, [state.filesTick])
 
   const add = async (list) => {
     const chosen = [...list]

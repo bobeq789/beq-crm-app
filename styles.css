@@ -1054,6 +1054,7 @@ button.att-btn:disabled { cursor: progress; }
 .offer-positions li { display: flex; gap: 6px; padding: 2px 0; }
 .offer-pos-sum { margin-left: auto; white-space: nowrap; }
 .offer-wait { margin: 0; }
+.offer-pdf-missing { margin: 0; color: var(--red-text); }
 .deal-add { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
 .deal-add select { max-width: 100%; flex: 1 1 220px; }
 .deal-foot { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-top: 12px; flex-wrap: wrap; }

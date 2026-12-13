@@ -98,4 +98,11 @@ export const EN_ANGEBOTE = {
   'Bei Aktien bleibt der Kaufpreis der Basispreis. Ein Sonderpreis wirkt nur auf die Bonusaktien.': 'For shares the purchase price stays the base price. A special price only affects the bonus shares.',
   'Bonusaktien gibt es nur bei Aktien.': 'Bonus shares only exist for shares.',
   'Dieses Angebot ist nicht mehr im Entwurf. Für andere Positionen bitte eine neue Fassung anlegen.': 'This offer is no longer a draft. For other items please create a new version.',
+  // PDF hochladen am Angebot (13.12.2026)
+  'PDF hochladen': 'Upload PDF',
+  'Wird hochgeladen …': 'Uploading …',
+  'Bitte ein PDF auswählen.': 'Please choose a PDF.',
+  'PDF zu Angebot {nr} hochgeladen.': 'PDF for offer {nr} uploaded.',
+  'PDF zu Angebot {nr} auswählen': 'Choose PDF for offer {nr}',
+  'Das PDF fehlt am Deal. Eingetragen ist „{name}“, die Datei selbst ist nicht angekommen. Bitte das PDF hochladen.': 'The PDF is missing on the deal. “{name}” is recorded, but the file itself never arrived. Please upload the PDF.',
 }
