@@ -2257,6 +2257,15 @@ body.search-sheet-open .sidebar { z-index: 70; }
 .all-projects a { display: flex; align-items: center; gap: 10px; min-height: 44px; padding: 0 10px; border-radius: var(--radius-sm); color: var(--text); font-weight: 500; }
 .all-projects a:hover { background: var(--hover); text-decoration: none; }
 .all-projects-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.all-projects-row { display: flex; align-items: center; gap: 2px; }
+.all-projects-row > a { flex: 1; min-width: 0; }
+/* Favoriten (13.12.2026): Stern als Knopf, gefüllt = Favorit */
+.fav-btn { display: inline-flex; align-items: center; justify-content: center; flex: none; width: 40px; height: 40px; border: 0; border-radius: 50%; background: transparent; color: var(--muted); }
+.fav-btn:hover { background: var(--hover); color: var(--text); }
+.fav-btn.on { color: var(--accent-text); }
+.fav-btn.on svg, .pp-fav svg, .side-fav svg { fill: currentColor; }
+.fav-spacer { flex: none; width: 40px; }
+.side-fav { flex: none; display: inline-flex; color: var(--green); }
 @media (prefers-color-scheme: dark) { :root:not([data-theme='light']) .all-projects-head { background: var(--navy-3); } }
 :root[data-theme='dark'] .all-projects-head { background: var(--navy-3); }
 /* Übersicht: Kennzahlen oben (OverviewStats in ui/overview.js). Grün nur an „Heute dran“, wenn etwas ansteht */
@@ -2354,7 +2363,7 @@ body.side-slim { --side-w: 68px; }
 body.side-slim .sidebar { padding-left: 10px; padding-right: 10px; }
 body.side-slim .side-top { flex-direction: column; gap: 10px; }
 body.side-slim .side-brand { display: none; }
-body.side-slim .side-label, body.side-slim .side-head, body.side-slim .side-num, body.side-slim .side-star,
+body.side-slim .side-label, body.side-slim .side-head, body.side-slim .side-num, body.side-slim .side-star, body.side-slim .side-fav,
 body.side-slim .side-lock, body.side-slim .side-search-text, body.side-slim .side-search-btn .search-kbd,
 body.side-slim .side-foot .demo-badge, body.side-slim .side-empty { display: none; }
 body.side-slim .side-link { justify-content: center; padding: 0; position: relative; }

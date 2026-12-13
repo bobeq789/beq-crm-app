@@ -2250,6 +2250,33 @@ export function ownWords(email, name) {
 // Wort der Person beginnt („Alex“ für Alexander). Gleich gehalten mit wordFits() in crm-mcp/tools.js.
 export const wordFits = (w, words) => words.has(w) || (w.length >= 4 && [...words].some((x) => x.length > w.length && x.startsWith(w)))
 export const isOwnProject = (p, words) => !!p && plainWords(p.name).some((w) => wordFits(w, words))
+
+// Favoriten (Wunsch vom 13.12.2026): Pipelines, die eine Person mit dem Stern markiert, stehen in der
+// Seitenleiste unter „Meine Pipelines & Favoriten“ und in der Klappliste oben. Je Person auf allen
+// Geräten in nutzer_einstellungen.werte.pipeline_favoriten (Kennungen in der Reihenfolge des Markierens,
+// höchstens 30). Eigene Pipelines stehen dort ohnehin und brauchen keinen Stern.
+const MAX_FAVORITES = 30
+export function favoriteProjectIds() {
+  const list = state.prefs && Array.isArray(state.prefs.pipeline_favoriten) ? state.prefs.pipeline_favoriten : []
+  return list.filter((id) => typeof id === 'string')
+}
+export const isFavoriteProject = (id) => !!id && favoriteProjectIds().includes(id)
+// Sichtbare, nicht archivierte Favoriten ohne eigene Pipelines
+export function favoriteProjects(words) {
+  return favoriteProjectIds()
+    .map((id) => state.db.projects.find((p) => p.id === id))
+    .filter((p) => p && !p.archived && !isOwnProject(p, words))
+}
+export async function toggleFavoriteProject(id) {
+  if (!id) return false
+  const known = new Set(state.db.projects.map((p) => p.id))
+  const now = favoriteProjectIds().filter((x) => known.has(x))
+  const on = !now.includes(id)
+  const next = on ? [...now, id].slice(-MAX_FAVORITES) : now.filter((x) => x !== id)
+  const ok = await savePrefs({ pipeline_favoriten: next })
+  if (ok) toast(on ? t('Als Favorit gemerkt. Die Pipeline steht jetzt links unter „Meine Pipelines & Favoriten“.') : t('Aus den Favoriten entfernt.'))
+  return ok
+}
 // Wem eine Pipeline gehört („Intern Alex“, „Vertrieb Mikhail“, Wunsch vom 02.12.2026): genau ein
 // aktives Teammitglied ohne Gäste, dessen Wörter passen. Sonst (Partnervertrieb, Person nicht im
 // Team, mehrdeutig) null. Neue Deals in dieser Pipeline bekommen die Person als zuständig, die

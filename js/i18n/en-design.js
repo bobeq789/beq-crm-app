@@ -57,4 +57,13 @@ export const EN_DESIGN = {
   'Keine Telefonnummer am Kontakt': 'No phone number on the contact',
   'Keine E-Mail-Adresse am Kontakt': 'No email address on the contact',
   'Notiz': 'Note',
+  // Favoriten (13.12.2026)
+  'Meine Pipelines & Favoriten': 'My pipelines & favorites',
+  'Favorit': 'Favorite',
+  'Als Favorit merken': 'Add to favorites',
+  'Aus den Favoriten entfernen': 'Remove from favorites',
+  'Als Favorit merken: {name}': 'Add to favorites: {name}',
+  'Aus den Favoriten entfernen: {name}': 'Remove from favorites: {name}',
+  'Als Favorit gemerkt. Die Pipeline steht jetzt links unter „Meine Pipelines & Favoriten“.': 'Added to favorites. The pipeline now appears on the left under “My pipelines & favorites”.',
+  'Aus den Favoriten entfernt.': 'Removed from favorites.',
 }

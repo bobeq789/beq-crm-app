@@ -49,11 +49,12 @@ import {
   pinsInProject,
   isNew,
   TERMIN_STAGE_KINDS,
+  isFavoriteProject,
 } from '../store.js'
 import { navigate, openCard } from '../router.js'
 import { PageHead, Dot, Avatar, PrioBars, nextStepState, DueBadge, NewBadge, Modal, Field, Empty, Labels, CardActivityBadges, dialogKinds, useIsMobile, Segmented } from './common.js'
 import { CardTable } from './cardtable.js'
-import { rememberProject } from './sidebar.js'
+import { rememberProject, FavoriteButton } from './sidebar.js'
 import { t, stageLabel, locale } from '../i18n.js'
 
 const DONE_LIMIT = 15
@@ -349,8 +350,10 @@ export function ProjectPicker({ currentId }) {
   const all = activeProjects()
   const mine = ownWords(myEmail(), memberName(myEmail()))
   const own = (p) => isOwnProject(p, mine)
-  // Eigene Pipelines stehen immer da, auch leer
-  const filled = all.filter((p) => hasCards(p.id) || p.id === currentId || own(p))
+  // Favoriten (Stern, 13.12.2026) stehen nach den eigenen
+  const fav = (p) => !own(p) && isFavoriteProject(p.id)
+  // Eigene Pipelines und Favoriten stehen immer da, auch leer
+  const filled = all.filter((p) => hasCards(p.id) || p.id === currentId || own(p) || fav(p))
   const empty = all.filter((p) => !filled.includes(p))
   const current = all.find((p) => p.id === currentId)
   const shared = (p) => projectSharesOf(p.id).length > 0
@@ -370,6 +373,7 @@ export function ProjectPicker({ currentId }) {
       <${Dot} color=${p.color} />
       <span class="pp-name">${p.name}</span>
       ${own(p) && html`<span class="pp-star" title=${t('Deine Pipeline')} aria-label=${t('deine Pipeline')}><${Icon} name="star" size=${14} /></span>`}
+      ${fav(p) && html`<span class="pp-star pp-fav" title=${t('Favorit')} aria-label=${t('Favorit')}><${Icon} name="star" size=${14} /></span>`}
       ${p.nur_admins && html`<span class="pp-lock" title=${t('Nur für Admins sichtbar')} aria-label=${t('nur für Admins sichtbar')}><${Icon} name="lock" size=${14} /></span>`}
       ${shared(p) && html`<span class="tab-shared" title=${t('Mit Gästen geteilt')} aria-label=${t('mit Gästen geteilt')}><${Icon} name="users" size=${15} /></span>`}
       <span class="count">${openCountOf(p.id)}</span>
@@ -377,7 +381,7 @@ export function ProjectPicker({ currentId }) {
     </button>
   </li>`
   // Eigene zuerst, sonst die Reihenfolge der Pipelines
-  const ownFirst = (list) => [...list.filter(own), ...list.filter((p) => !own(p))]
+  const ownFirst = (list) => [...list.filter(own), ...list.filter(fav), ...list.filter((p) => !own(p) && !fav(p))]
   const intern = ownFirst(filled.filter((p) => projectArea(p) === 'intern'))
   const sales = ownFirst(filled.filter((p) => projectArea(p) === 'sales'))
   const label = current ? current.name : t('Pipeline wählen')
@@ -798,6 +802,7 @@ export function Board({ projectId, archiveOpen = false, archiveQuery = '' }) {
     <${PageHead} kicker="Board" title=${current.name} />
     <div class="project-tabs project-bar">
       <${ProjectPicker} currentId=${current.id} />
+      ${!isOwnProject(current, ownWords(myEmail(), memberName(myEmail()))) && html`<${FavoriteButton} project=${current} cls="tab tab-icon" />`}
       <button type="button" class="tab tab-icon" aria-label=${t('Neue Pipeline')} title=${t('Neue Pipeline')} onClick=${newProject}><${Icon} name="plus" size=${18} /></button>
       <button
         type="button"
