@@ -575,4 +575,8 @@ export const EN_COMM = {
   'Den Inhaber ändern nur Teammitglieder.': 'Only team members can change the owner.',
   'Diesen Termin hat {who} angelegt. Den Inhaber ändern kann ihn nur diese Person.': '{who} created this event. Only that person can change its owner.',
   'Google lässt das Verschieben in den Kalender von {name} nicht zu. {name} muss den Kalender in Google für {box} mit „Änderungen an Terminen vornehmen“ freigeben.': 'Google does not allow moving the event to {name}’s calendar. {name} needs to share the calendar in Google with {box} using “Make changes to events”.',
+  // Postfach: Ansicht und Löschen in der Zeile (13.12.2026)
+  'Vorschau': 'Preview',
+  'Antworten: {subject}': 'Reply: {subject}',
+  'Mail löschen: {subject}': 'Delete email: {subject}',
 }

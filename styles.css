@@ -1187,6 +1187,27 @@ button.att-btn:disabled { cursor: progress; }
 .pf-clip { flex: none; color: var(--muted); }
 .pf-snippet { color: var(--muted); font-size: 13px; overflow: hidden; text-overflow: ellipsis; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
 .pf-more { margin: 8px 12px; }
+/* Zeile mit Knöpfen beim Darüberfahren (Antworten, Löschen), 13.12.2026 */
+.pf-row { position: relative; }
+.pf-row-actions {
+  position: absolute; right: 6px; top: 6px; display: flex; gap: 2px; padding: 2px;
+  background: var(--surface); border-radius: 999px; opacity: 0; pointer-events: none;
+}
+.pf-row:hover .pf-row-actions, .pf-row:focus-within .pf-row-actions { opacity: 1; pointer-events: auto; }
+.pf-row-actions .icon-btn { width: 34px; height: 34px; color: var(--muted); }
+.pf-row-actions .icon-btn:hover { color: var(--text); }
+.pf-row-actions .pf-row-delete:hover { color: var(--red); }
+@media (hover: none) { .pf-row-actions { display: none; } }
+/* Ansicht „Liste“: eine Zeile je Mail über die ganze Breite */
+.pf-row-wide .pf-item { display: grid; grid-template-columns: minmax(140px, 220px) minmax(0, 1fr) auto; align-items: center; gap: 14px; padding: 9px 12px; }
+.pf-row-wide + .pf-row-wide { border-top: 1px solid var(--border); }
+.pf-wide-main { display: flex; align-items: center; gap: 8px; min-width: 0; overflow: hidden; white-space: nowrap; }
+.pf-wide-subject { flex: none; max-width: 60%; overflow: hidden; text-overflow: ellipsis; font-size: 14px; }
+.pf-wide-snippet { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; color: var(--muted); font-size: 14px; }
+.pf-new .pf-wide-subject { font-weight: 700; color: var(--text); }
+.pf-row-wide .pf-row-actions { top: 50%; transform: translateY(-50%); }
+.pf-row-wide .spur-badges { flex: none; }
+.pf-reader-full { max-width: 980px; }
 .pf-reader-wrap { position: sticky; top: calc(var(--topbar-h) + 16px); }
 .pf-empty-reader { background: var(--surface); border-radius: var(--radius); padding: 48px 20px; text-align: center; color: var(--muted); }
 .pf-reader { background: var(--surface); border-radius: var(--radius); padding: 20px 22px; }

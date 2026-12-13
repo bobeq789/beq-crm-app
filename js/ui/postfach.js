@@ -5,7 +5,7 @@
 // Mailtext wird nie als HTML eingesetzt, sondern als Text (htmlToText).
 import { html, useState, useEffect, useLayoutEffect, useRef } from '../lib/preact.js'
 import { Icon } from '../lib/icons.js'
-import { fmtDate, fmtTime, fmtDateTime, fmtSize, htmlToText, splitQuoted, gmailUrl, matches, norm, todayStr } from '../lib/util.js'
+import { fmtDate, fmtTime, fmtDateTime, fmtSize, htmlToText, splitQuoted, gmailUrl, matches, norm, todayStr, local } from '../lib/util.js'
 import { useRoute, setParam } from '../router.js'
 import {
   state,
@@ -66,25 +66,58 @@ function mailboxesOf(m) {
 // ------------------------------------------------------------
 // Liste
 // ------------------------------------------------------------
-// Neu seit dem letzten Blick: fett mit gefülltem Pfeil, wie ungelesen (Gmail bleibt unberührt)
-function MailItem({ mail, active, onOpen }) {
+// Löschen mit Rückfrage, nur im selbst verbundenen Postfach, nicht in gemeinsamen (google-mail prüft
+// dasselbe). Aus der Zeile und aus der geöffneten Mail. Gibt true zurück, wenn gelöscht.
+async function confirmDeleteMail(mail) {
+  const ok = await confirmDialog({
+    title: t('Mail löschen?'),
+    text: t('Die Mail kommt in den Papierkorb von Gmail und verschwindet aus dem CRM. Im Papierkorb lässt sie sich 30 Tage lang wiederherstellen.'),
+    confirmLabel: t('Löschen'),
+    danger: true,
+  })
+  return ok && (await deleteMail(mail))
+}
+
+// Neu seit dem letzten Blick: fett mit gefülltem Pfeil, wie ungelesen (Gmail bleibt unberührt).
+// Zwei Formen (Wunsch vom 13.12.2026): schmal neben der Vorschau (drei Zeilen) und breit als
+// eine Zeile (Absender, Betreff mit Anfang des Textes, Zeit). Beim Darüberfahren erscheinen
+// „Antworten“ und, im eigenen Postfach, „Löschen“.
+function MailItem({ mail, active, onOpen, wide }) {
   const out = mail.direction === 'out'
   const who = out ? t('An {who}', { who: (mail.to_emails || []).map(nameFor).join(', ') }) : fromName(mail)
   const files = attachmentsOf(mail)
   const fresh = isNewMail(mail)
-  return html`<li>
+  const owned = isOwnedMailbox(mail.mailbox)
+  const subject = mail.subject || t('(ohne Betreff)')
+  const remove = async () => {
+    if ((await confirmDeleteMail(mail)) && active) setParam('mail', null, true)
+  }
+  return html`<li class=${'pf-row' + (wide ? ' pf-row-wide' : '')}>
     <button type="button" class=${'pf-item' + (active ? ' active' : '') + (fresh ? ' pf-new' : '')} aria-current=${active ? 'true' : undefined} onClick=${() => onOpen(mail.id)}>
-      <span class="pf-line1">
-        <span class="pf-who">${fresh && html`<span class="pf-new-mark" aria-label=${t('Neu')}></span>`}${who || t('(unbekannt)')}</span>
-        <span class="pf-time">${shortTime(mail.sent_at)}</span>
-      </span>
-      <span class="pf-subject">
-        ${files.length > 0 && html`<${Icon} name="paperclip" size=${14} cls="pf-clip" />`}
-        ${mail.subject || t('(ohne Betreff)')}
-      </span>
-      ${mail.snippet && html`<span class="pf-snippet">${mail.snippet}</span>`}
-      <${SpurBadges} mail=${mail} />
+      ${wide
+        ? html`<span class="pf-who">${fresh && html`<span class="pf-new-mark" aria-label=${t('Neu')}></span>`}${who || t('(unbekannt)')}</span>
+            <span class="pf-wide-main">
+              ${files.length > 0 && html`<${Icon} name="paperclip" size=${14} cls="pf-clip" />`}
+              <span class="pf-wide-subject">${subject}</span>
+              ${mail.snippet && html`<span class="pf-wide-snippet">${mail.snippet}</span>`}
+              <${SpurBadges} mail=${mail} />
+            </span>
+            <span class="pf-time">${shortTime(mail.sent_at)}</span>`
+        : html`<span class="pf-line1">
+              <span class="pf-who">${fresh && html`<span class="pf-new-mark" aria-label=${t('Neu')}></span>`}${who || t('(unbekannt)')}</span>
+              <span class="pf-time">${shortTime(mail.sent_at)}</span>
+            </span>
+            <span class="pf-subject">
+              ${files.length > 0 && html`<${Icon} name="paperclip" size=${14} cls="pf-clip" />`}
+              ${subject}
+            </span>
+            ${mail.snippet && html`<span class="pf-snippet">${mail.snippet}</span>`}
+            <${SpurBadges} mail=${mail} />`}
     </button>
+    <span class="pf-row-actions">
+      <button type="button" class="icon-btn" title=${t('Antworten')} aria-label=${t('Antworten: {subject}', { subject })} onClick=${() => openCompose({ mode: 'antworten', mail })}><${Icon} name="reply" size=${17} /></button>
+      ${owned && html`<button type="button" class="icon-btn pf-row-delete" title=${t('Löschen')} aria-label=${t('Mail löschen: {subject}', { subject })} onClick=${remove}><${Icon} name="trash" size=${17} /></button>`}
+    </span>
   </li>`
 }
 
@@ -106,13 +139,7 @@ function MailReader({ mail, onBack }) {
   const persons = state.db.email_persons.filter((x) => x.email_id === mail.id).map((x) => state.db.persons.find((p) => p.id === x.person_id)).filter(Boolean)
   const reply = (mode) => openCompose({ mode, mail })
   const remove = async () => {
-    const ok = await confirmDialog({
-      title: t('Mail löschen?'),
-      text: t('Die Mail kommt in den Papierkorb von Gmail und verschwindet aus dem CRM. Im Papierkorb lässt sie sich 30 Tage lang wiederherstellen.'),
-      confirmLabel: t('Löschen'),
-      danger: true,
-    })
-    if (ok && (await deleteMail(mail))) (onBack || (() => setParam('mail', null, true)))()
+    if (await confirmDeleteMail(mail)) (onBack || (() => setParam('mail', null, true)))()
   }
   return html`<article class="pf-reader">
     ${onBack && html`<button type="button" class="link-btn pf-back" onClick=${onBack}><${Icon} name="back" size=${16} /> ${t('Zurück zur Liste')}</button>`}
@@ -211,6 +238,14 @@ export function PostfachPage() {
   }, [routeQuery])
   const [limit, setLimit] = useState(PAGE)
   const [syncing, setSyncing] = useState(false)
+  // Ansicht am Rechner (Wunsch vom 13.12.2026): „Vorschau“ (Liste links, Mail rechts) oder „Liste“
+  // (ganze Breite, die Mail öffnet sich an ihrer Stelle). Je Gerät gemerkt, am Handy immer Liste.
+  const [view, setView] = useState(() => (local.get('beqcrm-postfach-ansicht', 'vorschau') === 'liste' ? 'liste' : 'vorschau'))
+  const changeView = (v) => {
+    setView(v)
+    local.set('beqcrm-postfach-ansicht', v)
+  }
+  const wide = !mobile && view === 'liste'
   const selectedId = route.params.get('mail')
   // Öffnen merkt sich den letzten Blick (auf allen Geräten), die Zahl am Postfach geht auf null
   useEffect(() => {
@@ -230,7 +265,7 @@ export function PostfachPage() {
     .filter((m) => !query || matches(query, m.subject, m.from_name, m.from_email, (m.to_emails || []).join(' '), m.snippet))
     .sort((a, b) => String(b.sent_at).localeCompare(String(a.sent_at)))
   const selected = selectedId ? state.db.emails.find((m) => m.id === selectedId) : null
-  const open = (id) => setParam('mail', id, !mobile)
+  const open = (id) => setParam('mail', id, !mobile && !wide)
   const back = () => setParam('mail', null, true)
 
   const runSync = async () => {
@@ -244,9 +279,12 @@ export function PostfachPage() {
     <button type="button" class="btn btn-primary" onClick=${() => openCompose({ mode: 'neu' })}><${Icon} name="plus" size=${18} /> ${t('Neue Mail')}</button>
   </div>`
 
-  // Handy: entweder Liste oder Mail
+  // Handy und Ansicht „Liste“: entweder Liste oder Mail
   if (mobile && selected) {
     return html`<div class="page"><${MailReader} mail=${selected} onBack=${back} key=${selected.id} /></div>`
+  }
+  if (wide && selected) {
+    return html`<div class="page page-wide"><div class="pf-reader-full"><${MailReader} mail=${selected} onBack=${back} key=${selected.id} /></div></div>`
   }
 
   const listView = folder === 'ohne'
@@ -254,7 +292,7 @@ export function PostfachPage() {
     : html`<section class="pf-list" aria-label=${t('Mails')}>
     ${list.length === 0
       ? html`<${Empty}>${state.db.emails.length ? t('Keine Mails für diese Auswahl.') : boxes.length ? t('Noch keine Mails. Der erste Abgleich läuft in den nächsten Minuten.') : t('Noch kein Postfach verbunden. Unter Einstellungen, „Postfächer und Kalender“ verbindest du deins.')}<//>`
-      : html`<ul class="pf-items">${list.slice(0, limit).map((m) => html`<${MailItem} key=${m.id} mail=${m} active=${m.id === selectedId} onOpen=${open} />`)}</ul>
+      : html`<ul class="pf-items">${list.slice(0, limit).map((m) => html`<${MailItem} key=${m.id} mail=${m} active=${m.id === selectedId} onOpen=${open} wide=${wide} />`)}</ul>
           ${list.length > limit && html`<button type="button" class="link-btn pf-more" onClick=${() => setLimit(limit + PAGE)}>${t('Ältere anzeigen ({n})', { n: list.length - limit })}</button>`}`}
   </section>`
 
@@ -285,8 +323,9 @@ export function PostfachPage() {
         <${Icon} name="search" size=${18} />
         <input type="search" value=${query} placeholder=${t('Suchen: Betreff, Absender, Empfänger')} aria-label=${t('Mails durchsuchen')} onInput=${(e) => setQuery(e.target.value)} />
       </label>
+      ${!mobile && html`<${Segmented} label="Ansicht" value=${view} onChange=${changeView} options=${[{ value: 'vorschau', label: 'Vorschau' }, { value: 'liste', label: 'Liste' }]} />`}
     </div>
-    ${mobile
+    ${mobile || wide
       ? listView
       : html`<div class="pf-split">
           ${listView}
