@@ -61,4 +61,22 @@ export const EN_REPORT = {
   'Deals aller Pipelines ohne Archiv. Nur Admins sehen diese Seite. Deals mit mehreren Zuständigen zählen bei jeder Person.':
     'Deals of all pipelines without the archive. Only admins can see this page. Deals with several owners count for each person.',
   Bericht: 'Report',
+  // Termine im Tätigkeitsbericht (Wunsch vom 15.12.2026)
+  'ganztägig bis {date}': 'all day until {date}',
+  organisiert: 'organizer',
+  zugesagt: 'accepted',
+  vielleicht: 'maybe',
+  'nicht beantwortet': 'no reply',
+  'mit 1 Gast': 'with 1 guest',
+  'mit {n} Gästen': 'with {n} guests',
+  'Termin {q}': 'Event {q}',
+  '[ohne Titel]': '[no title]',
+  'Termin öffnen': 'Open event',
+  'Termine im Kalender': 'Calendar events',
+  '1 ganztägig': '1 all day',
+  '{n} ganztägig': '{n} all day',
+  'Termine: aus den im CRM verbundenen Kalendern, die schon begonnen haben. Aus dem eigenen Kalender alle außer abgesagten, aus anderen Kalendern nur mit Einladung. Nur Titel, Zeit und Zahl der Gäste. Ob jemand wirklich teilgenommen hat, weiß der Kalender nicht.':
+    'Events: from the calendars connected to the CRM, only those that have started. From the own calendar all except declined ones, from other calendars only with an invitation. Only title, time and number of guests. The calendar does not know whether someone actually attended.',
+  'Termine aus dem Kalender sind nicht enthalten. Die Kalender von {name} sehen nur die Person selbst, ihr Teamlead und der Super-Admin.':
+    'Calendar events are not included. Only the person, their team lead and the super admin can see the calendars of {name}.',
 }

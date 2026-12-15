@@ -3,16 +3,17 @@
 // Zahlen, darunter jede Tätigkeit nach Tagen. „Als PDF“ druckt nur den Bericht (Druckdialog des
 // Browsers, dort „Als PDF sichern“), ohne Zusatzsoftware, auch am Handy.
 // Inhalt: Deals, Aktivitäten, Notizen (mit Text), Anrufe und Meetings mit den ersten 3 bis 4 Sätzen
-// der Zusammenfassung (seit 07.12.2026, private nur, wenn ich sie ohnehin sehe). Nie Mails (auch
-// nicht als Anzahl, harte Regel), nie Transkripte, Termine aus Kalendern oder Chat. Rechnung in
-// lib/report.js.
+// der Zusammenfassung (seit 07.12.2026, private nur, wenn ich sie ohnehin sehe), Termine aus den
+// Kalendern der Person (Wunsch vom 15.12.2026, nur Titel, Zeit, Dauer, Antwort, Zahl der Gäste, nur
+// wenn ich ihre Kalender sehen darf: sie selbst, ihr Teamlead, der Super-Admin). Nie Mails (auch
+// nicht als Anzahl, harte Regel), nie Transkripte oder Chat. Rechnung in lib/report.js.
 import { html, render, useState, useEffect } from '../lib/preact.js'
 import { Icon } from '../lib/icons.js'
 import { fmtDate, fmtEuro, fmtTime, todayStr, addDays, norm, local } from '../lib/util.js'
 import { buildReport, periodBounds, timeSummary } from '../lib/report.js'
 import { hm } from '../lib/zeiten.js'
-import { state, isAdmin, myEmail, memberName, getCard, getPerson, getOrg, activityKind, resultsFor, fetchReportEvents, fetchReportMeetings } from '../store.js'
-import { openCard, navigate } from '../router.js'
+import { state, isAdmin, myEmail, memberName, getCard, getPerson, getOrg, activityKind, resultsFor, fetchReportEvents, fetchReportMeetings, fetchReportCalendar, canSeeCalendarsOf, calendarScopeOf } from '../store.js'
+import { openCard, openEvent, navigate } from '../router.js'
 import { Tile, Empty, Field, Segmented, Avatar } from './common.js'
 import { fmtSeconds } from './calls.js'
 import { t, isEnglish, stageLabel, locale } from '../i18n.js'
@@ -102,6 +103,21 @@ export function itemText(i, me) {
     const meta = [t('{von} bis {bis}', { von: fmtTime(i.at), bis: fmtTime(i.ende) }), i.quelle === 'timer' ? t('mit der Uhr') : ''].filter(Boolean).join(' · ')
     return { what: t('{d} Std. erfasst', { d: hm(i.minuten) }), meta, detail: i.notiz || '' }
   }
+  if (i.group === 'termin') {
+    const days = i.ganztaegig && i.ende ? Math.round((new Date(i.ende) - new Date(i.at)) / 86400000) : 1
+    const when = i.ganztaegig
+      ? days > 1
+        ? t('ganztägig bis {date}', { date: fmtDate(addDays(i.at.slice(0, 10), days - 1)) })
+        : t('ganztägig')
+      : i.ende
+        ? t('{von} bis {bis}', { von: fmtTime(i.at), bis: fmtTime(i.ende) })
+        : ''
+    const answer = { organisiert: t('organisiert'), accepted: t('zugesagt'), tentative: t('vielleicht'), needsAction: t('nicht beantwortet') }[i.kind] || ''
+    const meta = [when, i.minuten ? t('{n} Minuten', { n: i.minuten }) : '', answer, i.gaeste === 1 ? t('mit 1 Gast') : i.gaeste > 1 ? t('mit {n} Gästen', { n: i.gaeste }) : '']
+      .filter(Boolean)
+      .join(' · ')
+    return { what: t('Termin {q}', { q: quote(i.titel || t('[ohne Titel]')) }), meta }
+  }
   if (i.group === 'meeting') {
     const what = i.kind === 'angelegt' ? t('Meeting {q}', { q: quote(i.titel) }) : t('Am Meeting {q} teilgenommen', { q: quote(i.titel) })
     const meta = [i.dauer ? t('{n} Minuten', { n: i.dauer }) : '', i.privat ? t('privat') : ''].filter(Boolean).join(' · ')
@@ -124,6 +140,8 @@ export function itemText(i, me) {
 // Wofür: Deal, sonst Kontakt, sonst Firma
 function target(i) {
   if (i.group === 'meeting') return { type: 'meeting', id: i.meeting_id, label: t('Meeting öffnen') }
+  // Termin öffnen nur, wenn er in den geladenen Terminen liegt (das Fenster sucht dort)
+  if (i.group === 'termin') return (state.db.events || []).some((e) => e.id === i.event_id) ? { type: 'event', id: i.event_id, label: t('Termin öffnen') } : null
   const card = i.card_id ? getCard(i.card_id) : null
   if (card) return { type: 'card', id: card.id, label: card.title }
   if (i.card_id) return { type: 'none', label: t('[Deal nicht sichtbar]') }
@@ -137,8 +155,7 @@ function target(i) {
 function Target({ tg, links }) {
   if (!tg) return ''
   if (!links || tg.type === 'none') return html`<span class="rp-target">${tg.label}</span>`
-  if (!links && tg.type === 'meeting') return ''
-  const go = () => (tg.type === 'card' ? openCard(tg.id) : navigate((tg.type === 'person' ? '/kontakte/' : tg.type === 'meeting' ? '/meetings/' : '/firmen/') + tg.id))
+  const go = () => (tg.type === 'card' ? openCard(tg.id) : tg.type === 'event' ? openEvent(tg.id) : navigate((tg.type === 'person' ? '/kontakte/' : tg.type === 'meeting' ? '/meetings/' : '/firmen/') + tg.id))
   return html`<button type="button" class="rp-target ct-link" onClick=${go}>${tg.label}</button>`
 }
 
@@ -189,7 +206,8 @@ function TimeSummary({ report, links }) {
 }
 
 // Der Bericht selbst, auf der Seite (mit Links) und im Druck (ohne)
-export function ReportDoc({ report, email, from, to, links = true, createdAt = new Date().toISOString() }) {
+// calendar: true, wenn die Termine der Person drin sind, false, wenn ich ihre Kalender nicht sehen darf
+export function ReportDoc({ report, email, from, to, links = true, calendar = false, createdAt = new Date().toISOString() }) {
   const s = report.stats
   const name = memberName(email) || email
   return html`<article class="rp-doc">
@@ -214,6 +232,7 @@ export function ReportDoc({ report, email, from, to, links = true, createdAt = n
       />
       <${Stat} label=${t('Notizen')} value=${s.notes} />
       <${Stat} label=${t('Meetings')} value=${s.meetings} sub=${s.meetingMinutes ? t('{n} Minuten', { n: s.meetingMinutes }) : ''} />
+      ${calendar && html`<${Stat} label=${t('Termine im Kalender')} value=${s.termine} sub=${[s.terminMinutes ? t('{d} Std.', { d: hm(s.terminMinutes) }) : '', s.termineAllDay ? (s.termineAllDay === 1 ? t('1 ganztägig') : t('{n} ganztägig', { n: s.termineAllDay })) : ''].filter(Boolean).join(', ')} />`}
       ${s.timeMinutes > 0 && html`<${Stat} label=${t('Erfasste Zeit')} value=${t('{d} Std.', { d: hm(s.timeMinutes) })} sub=${s.timeEntries === 1 ? t('1 Eintrag') : t('{n} Einträge', { n: s.timeEntries })} />`}
       <${Stat} label=${t('Tage mit Tätigkeiten')} value=${s.activeDays} />
     </section>
@@ -234,7 +253,7 @@ export function ReportDoc({ report, email, from, to, links = true, createdAt = n
                   <span class="rp-what">
                     <strong>${x.what}</strong>${i.via === 'claude' ? html` <span class="via-claude">${t('über Claude')}</span>` : ''}
                     ${x.meta && html`<span class="rp-for muted"> · ${x.meta}</span>`}
-                    ${tg && (links || tg.type !== 'meeting') && html`<span class="rp-for"> · <${Target} tg=${tg} links=${links} /></span>`}
+                    ${tg && (links || (tg.type !== 'meeting' && tg.type !== 'event')) && html`<span class="rp-for"> · <${Target} tg=${tg} links=${links} /></span>`}
                     ${x.detail && html`<span class=${'rp-detail' + (x.note ? ' rp-note' : '')}>${x.detail}</span>`}
                   </span>
                 </li>`
@@ -243,6 +262,11 @@ export function ReportDoc({ report, email, from, to, links = true, createdAt = n
           </section>`
         )}
     <p class="rp-foot muted small">${t('Enthält Deals, Aktivitäten, Notizen, Anrufe, erfasste Zeiten und Meetings (gekürzte Zusammenfassung) aus dem CRM. Mails, Transkripte und Chat sind nicht enthalten. Private Meetings stehen nur drin, wenn du sie selbst sehen darfst.')}</p>
+    <p class="rp-foot rp-cal-foot muted small">
+      ${calendar
+        ? t('Termine: aus den im CRM verbundenen Kalendern, die schon begonnen haben. Aus dem eigenen Kalender alle außer abgesagten, aus anderen Kalendern nur mit Einladung. Nur Titel, Zeit und Zahl der Gäste. Ob jemand wirklich teilgenommen hat, weiß der Kalender nicht.')
+        : t('Termine aus dem Kalender sind nicht enthalten. Die Kalender von {name} sehen nur die Person selbst, ihr Teamlead und der Super-Admin.', { name })}
+    </p>
   </article>`
 }
 
@@ -276,6 +300,7 @@ export function ActivityReport({ initialEmail = '' }) {
   const [range, setRange] = useState(() => presetRange(preset === 'eigen' ? 'woche' : preset))
   const [events, setEvents] = useState(null)
   const [meetings, setMeetings] = useState([])
+  const [calRows, setCalRows] = useState([])
   const [error, setError] = useState(false)
   const valid = range.from && range.to && range.from <= range.to
 
@@ -289,10 +314,12 @@ export function ActivityReport({ initialEmail = '' }) {
     setEvents(null)
     setError(false)
     const b = periodBounds(range.from, range.to)
-    Promise.all([fetchReportEvents(email, b.startIso, b.endIso), fetchReportMeetings(b.startIso, b.endIso)])
-      .then(([list, ms]) => {
+    const withCalendar = canSeeCalendarsOf(email)
+    Promise.all([fetchReportEvents(email, b.startIso, b.endIso), fetchReportMeetings(b.startIso, b.endIso), withCalendar ? fetchReportCalendar(b.startIso, b.endIso) : []])
+      .then(([list, ms, cal]) => {
         if (stale) return
         setMeetings(ms || [])
+        setCalRows(cal || [])
         setEvents(list || [])
       })
       .catch(() => !stale && setError(true))
@@ -312,9 +339,11 @@ export function ActivityReport({ initialEmail = '' }) {
     setEmail(v)
     local.set('beqcrm-bericht-person', v)
   }
+  const calendar = canSeeCalendarsOf(email)
+  const termine = calendar ? { rows: calRows, ...calendarScopeOf(email) } : null
   const report =
     events && valid
-      ? buildReport({ email, from: range.from, to: range.to, events, activities: state.db.aktivitaeten || [], notes: state.db.notes || [], deals: state.db.deals || [], meetings, zeiten: state.db.zeiten || [] })
+      ? buildReport({ email, from: range.from, to: range.to, events, activities: state.db.aktivitaeten || [], notes: state.db.notes || [], deals: state.db.deals || [], meetings, zeiten: state.db.zeiten || [], termine })
       : null
 
   return html`<div class="rp">
@@ -337,7 +366,7 @@ export function ActivityReport({ initialEmail = '' }) {
         </div>
       </div>
       <div class="rp-actions">
-        <button type="button" class="btn btn-primary" disabled=${!report} onClick=${() => printReport({ report, email, from: range.from, to: range.to })}>
+        <button type="button" class="btn btn-primary" disabled=${!report} onClick=${() => printReport({ report, email, from: range.from, to: range.to, calendar })}>
           <${Icon} name="file" size=${16} /> ${t('Als PDF')}
         </button>
         <span class="muted small">${t('Öffnet den Druckdialog. Dort „Als PDF sichern“ wählen.')}</span>
@@ -350,6 +379,6 @@ export function ActivityReport({ initialEmail = '' }) {
         ? html`<p class="form-error">${t('Der Bericht lässt sich gerade nicht laden. Bitte gleich noch einmal versuchen.')}</p>`
         : !report
           ? html`<p class="muted">${t('Wird geladen …')}</p>`
-          : html`<div class="rp-preview"><${ReportDoc} report=${report} email=${email} from=${range.from} to=${range.to} /></div>`}
+          : html`<div class="rp-preview"><${ReportDoc} report=${report} email=${email} from=${range.from} to=${range.to} calendar=${calendar} /></div>`}
   </div>`
 }

@@ -13,8 +13,13 @@
 //   nur, wenn die Person, die den Bericht erstellt, sie ohnehin sieht (Zugriffsregeln, 49).
 // - zeiten der Person mit Beginn im Zeitraum (71_zeiten.sql, Wunsch vom 07.12.2026): je Eintrag eine
 //   Zeile, dazu Summen je Tag, Woche und Deal (timeSummary()). Laufende Uhren zählen nicht.
-// Nie: Mails (auch nicht als Anzahl, harte Regel), Notizen an Meetings, Transkripte, Termine aus
-// Kalendern, Chat.
+// - Termine aus Kalendern (Wunsch vom 15.12.2026, calendarItems()): Termine, die im Zeitraum schon
+//   begonnen haben, aus dem eigenen Hauptkalender der Person (außer abgesagt) und aus allen anderen
+//   Kalendern nur, wenn sie dort als Gast steht und nicht abgesagt hat oder organisiert. Nur Titel,
+//   Zeit, Dauer, Antwort und Zahl der Gäste, nie Beschreibung, Ort oder Namen der Gäste. Sichtbar wie
+//   jeder Kalender (can_see_calendar(): die Person selbst, ihr Teamlead, der Super-Admin), das prüft
+//   ui/report.js mit canSeeCalendarsOf().
+// Nie: Mails (auch nicht als Anzahl, harte Regel), Notizen an Meetings, Transkripte, Chat.
 
 export const DEAL_KINDS = ['angelegt', 'spalte', 'projekt', 'zustaendig', 'mitzustaendig_dazu', 'mitzustaendig_weg', 'dringlichkeit', 'faelligkeit', 'titel', 'archiv', 'datei']
 // Geplant und erledigt in derselben Minute heißt: gleich als erledigt eingetragen (zum Beispiel ein Anruf)
@@ -79,9 +84,62 @@ function firstSentences(text, n) {
 // Meetings der Person: angelegt oder Teilnehmerin aus dem Team
 export const meetingOfPerson = (m, me) => low(m.created_by) === me || (m.teilnehmer_team || []).some((x) => low(x) === me)
 
-// data: { events, activities, notes, deals, meetings } (Zeilen aus der Datenbank)
+// Termine der Person aus den Kalendern (Zeilen aus events). own: Adressen der Person (Anmeldung und
+// selbst verbundene Postfächer), main: Kennungen ihrer eigenen Hauptkalender (calendar_id ohne „#“,
+// nicht gemeinsam genutzt). Ein Termin, der in mehreren Kalendern liegt, zählt einmal.
+const ANSWER_RANK = { organisiert: 6, eigen: 5, accepted: 4, unbekannt: 3, tentative: 2, needsAction: 1 }
+const MAX_EVENT_MIN = 24 * 60
+export function calendarItems(rows, { own = [], main = [] } = {}, b, now = Date.now()) {
+  const mine = new Set(own.map(low))
+  const mainCals = new Set(main.map(low))
+  const best = new Map()
+  for (const ev of rows || []) {
+    if (!ev || ev.status === 'cancelled') continue
+    const start = ms(ev.start_at)
+    if (!inside(start, b) || start > now) continue
+    // Gäste mit Antwort (details.gaeste, seit 13_abgleich.sql), bei älteren Zeilen nur die Adressen
+    const detailed = ev.details && Array.isArray(ev.details.gaeste)
+    const guests = detailed
+      ? ev.details.gaeste.filter((g) => g && g.email)
+      : (ev.attendees || []).map((email) => ({ email, status: 'unbekannt', organisator: low(email) === low(ev.organizer) }))
+    const meGuest = guests.find((g) => mine.has(low(g.email)))
+    const iOrganize = mine.has(low(ev.organizer)) || !!(meGuest && meGuest.organisator)
+    const inMain = mainCals.has(low(ev.calendar_id))
+    if (meGuest && meGuest.status === 'declined') continue
+    // Gäste ohne die Person selbst
+    const others = guests.filter((g) => !mine.has(low(g.email))).length
+    let answer
+    // Selbst organisiert ohne weitere Gäste ist ein eigener Termin (Google trägt sich selbst als Organisator ein)
+    if (iOrganize) answer = others ? 'organisiert' : 'eigen'
+    else if (meGuest) answer = meGuest.status || 'needsAction'
+    else if (inMain) answer = 'eigen'
+    else continue
+    const end = ms(ev.end_at)
+    const minuten = ev.all_day || !Number.isFinite(end) ? 0 : Math.min(MAX_EVENT_MIN, Math.max(0, Math.round((end - start) / 60000)))
+    const item = {
+      id: 'k:' + ev.id,
+      at: ev.start_at,
+      ende: ev.end_at || null,
+      group: 'termin',
+      kind: answer,
+      titel: ev.title || '',
+      ganztaegig: !!ev.all_day,
+      minuten,
+      gaeste: others,
+      event_id: ev.id,
+      calendar_id: ev.calendar_id,
+    }
+    const key = (ev.ical_uid || ev.event_id || ev.id) + '|' + ev.start_at
+    const old = best.get(key)
+    if (!old || (ANSWER_RANK[answer] || 0) > (ANSWER_RANK[old.kind] || 0)) best.set(key, item)
+  }
+  return [...best.values()]
+}
+
+// data: { events, activities, notes, deals, meetings, zeiten, termine } (Zeilen aus der Datenbank),
+// termine: { rows, own, main } oder null, wenn ich die Kalender der Person nicht sehen darf
 // Rückgabe: { stats, items (neueste zuerst), days: [{ day, items }] }
-export function buildReport({ email, from, to, events = [], activities = [], notes = [], deals = [], meetings = [], zeiten = [] }) {
+export function buildReport({ email, from, to, events = [], activities = [], notes = [], deals = [], meetings = [], zeiten = [], termine = null, now = Date.now() }) {
   const me = low(email)
   const b = periodBounds(from, to)
   const items = []
@@ -146,6 +204,8 @@ export function buildReport({ email, from, to, events = [], activities = [], not
     })
   }
 
+  if (termine) items.push(...calendarItems(termine.rows, termine, b, now))
+
   items.sort((x, y) => String(y.at).localeCompare(String(x.at)))
   const days = []
   for (const it of items) {
@@ -166,7 +226,8 @@ export function reportStats(items, me) {
   const won = of('deal', 'gewonnen')
   return {
     total: items.length,
-    activeDays: new Set(items.map((i) => localDay(i.at))).size,
+    // Ganztägige Termine (Urlaub, Feiertag, Messe) machen keinen Tag zum Arbeitstag
+    activeDays: new Set(items.filter((i) => !i.ganztaegig).map((i) => localDay(i.at))).size,
     dealsCreated: of('deal', 'angelegt').length,
     dealsMoved: items.filter((i) => i.group === 'deal' && (i.kind === 'spalte' || i.kind === 'projekt')).length,
     dealsGiven: items.filter((i) => i.group === 'deal' && (i.kind === 'zustaendig' || i.kind === 'mitzustaendig_dazu') && i.detail && low(i.detail) !== me).length,
@@ -187,6 +248,9 @@ export function reportStats(items, me) {
     meetingMinutes: of('meeting').reduce((sum, i) => sum + i.dauer, 0),
     timeEntries: of('zeit').length,
     timeMinutes: of('zeit').reduce((sum, i) => sum + i.minuten, 0),
+    termine: of('termin').length,
+    terminMinutes: of('termin').reduce((sum, i) => sum + i.minuten, 0),
+    termineAllDay: of('termin').filter((i) => i.ganztaegig).length,
   }
 }
 

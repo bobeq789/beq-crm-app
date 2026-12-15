@@ -17,22 +17,22 @@
 import { state, emit } from './store.js'
 import { hasUnsavedChanges } from './router.js'
 import { local } from './lib/util.js'
+import { APP_VERSION } from './version.js'
 
 const CHECK_MS = 10 * 60 * 1000
 const TRIED_KEY = 'beqcrm-update-versucht'
 export const COUNTDOWN_MS = 60 * 1000
 export const MAX_WAIT_MS = 30 * 60 * 1000
-let loadedVersion = null
+// Die Fassung, die gerade läuft, steht im Code selbst (version.js), nie aus dem Netz gelesen
+const loadedVersion = APP_VERSION
 let newVersion = null
 let detectedAt = 0
 let lastCheck = 0
-let versionKnown
-const versionReady = new Promise((resolve) => (versionKnown = resolve))
 
 // Version, mit der diese Seite geladen wurde (beim Start aus sw.js gelesen), null solange unbekannt
 export const appVersion = () => loadedVersion
-// Wartet höchstens ms Millisekunden auf die Version (für die Anwesenheit im Team)
-export const whenVersionKnown = (ms = 5000) => Promise.race([versionReady, new Promise((r) => setTimeout(() => r(loadedVersion), ms))])
+// Für die Anwesenheit im Team (früher wartete das auf die erste Abfrage, jetzt ist sie sofort bekannt)
+export const whenVersionKnown = () => Promise.resolve(loadedVersion)
 // Nummer aus „beqcrm-v87“, sonst null
 export const versionNumber = (v) => {
   const m = /(\d+)\s*$/.exec(String(v || ''))
@@ -100,11 +100,9 @@ export async function checkForUpdate() {
   lastCheck = Date.now()
   try {
     const v = await publishedVersion()
-    if (!v) return
-    if (!loadedVersion) {
-      loadedVersion = v
-      versionKnown(v)
-    } else if (v !== loadedVersion && v !== newVersion) {
+    // Nur eine höhere Nummer zählt (direkt nach dem Veröffentlichen liefert GitHub Pages kurz noch die alte sw.js)
+    const n = versionNumber(v)
+    if (n !== null && n > versionNumber(loadedVersion) && v !== newVersion) {
       newVersion = v
       detectedAt = Date.now()
       state.updateReady = true

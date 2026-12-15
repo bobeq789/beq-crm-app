@@ -1271,6 +1271,28 @@ export async function fetchCardEvents(cardId) {
 // Tätigkeitsbericht (ui/report.js, nur Admins): Verlauf einer Person im Zeitraum. Fehler gehen an die Seite.
 export const fetchReportEvents = (email, startIso, endIso) => api.reportEvents(email, startIso, endIso)
 export const fetchReportMeetings = (startIso, endIso) => api.reportMeetings(startIso, endIso)
+// Tätigkeitsbericht, Termine aus Kalendern (Wunsch vom 15.12.2026): alle Termine im Zeitraum, die ich
+// sehen darf (Zugriffsregeln von events). Welche davon der Person gehören, rechnet calendarItems().
+export const fetchReportCalendar = (startIso, endIso) => api.reportCalendar(startIso, endIso)
+// Darf ich die Kalender dieser Person sehen? Wie can_see_calendar(): ich selbst, der Super-Admin und
+// als Teamlead die Personen meines Sales-Teams. Andere Admins nicht (Entscheidung vom 09.11.2026).
+export function canSeeCalendarsOf(email) {
+  const who = norm(email)
+  if (!who || isGuest()) return false
+  if (who === norm(myEmail()) || isSuperAdmin()) return true
+  const me = state.db.team_members.find((t) => norm(t.email) === norm(myEmail()))
+  const other = state.db.team_members.find((t) => norm(t.email) === who)
+  return !!(me && other && me.team_lead && me.sales_team && other.sales_team === me.sales_team)
+}
+// Adressen und eigene Hauptkalender einer Person: Anmeldeadresse und selbst verbundene Postfächer.
+// Gemeinsam genutzte Postfächer (zugriff nicht leer, zum Beispiel das Sekretariat) zählen nicht als
+// eigener Kalender, Termine daraus nur, wenn die Person dort Gast ist.
+export function calendarScopeOf(email) {
+  const who = norm(email)
+  const boxes = (state.db.mailboxes || []).filter((b) => norm(b.owner) === who && !(b.zugriff || []).length)
+  const own = [...new Set([who, ...boxes.map((b) => norm(b.address))])]
+  return { own, main: own }
+}
 
 // Lange Texte (Zusammenfassung, Mailtext) erst beim Öffnen laden
 export async function ensureFull(table, id) {

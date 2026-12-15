@@ -990,6 +990,12 @@ export function createDemoApi({ asGuest = false, asMember = null } = {}) {
       if (asGuest || !isAdmin()) return []
       return clone(db.meetings.filter((m) => canReadMeeting(db, m, me) && m.held_at >= startIso && m.held_at < endIso))
     },
+    // Tätigkeitsbericht: Termine im Zeitraum (die Demo kennt keine Kalender-Sperren, ob ich die Kalender
+    // der Person sehen darf, prüft ui/report.js mit canSeeCalendarsOf())
+    async reportCalendar(startIso, endIso) {
+      if (asGuest || !isAdmin()) return []
+      return clone(db.events.filter((e) => e.start_at >= startIso && e.start_at < endIso))
+    },
     // Karte als gesehen merken
     // Angeheftete Deals: nur die eigenen, Gäste nie, höchstens 50 (wie 47_angeheftet.sql)
     async pins() {

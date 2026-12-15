@@ -648,6 +648,26 @@ export async function createSupabaseApi(config) {
           .limit(1000)
       )
     },
+    // Tätigkeitsbericht: Termine im Zeitraum ohne Beschreibung und Ort. Die Zugriffsregeln von events
+    // gelten (can_see_calendar()), Termine fremder Kalender kommen nur, wo ich sie sehen darf.
+    async reportCalendar(startIso, endIso) {
+      const pageSize = 1000
+      let rows = []
+      for (let from = 0; from < 10000; from += pageSize) {
+        const data = check(
+          await client
+            .from('events')
+            .select('id,calendar_id,event_id,ical_uid,title,start_at,end_at,all_day,organizer,attendees,status,details')
+            .gte('start_at', startIso)
+            .lt('start_at', endIso)
+            .order('start_at', { ascending: false })
+            .range(from, from + pageSize - 1)
+        )
+        rows = rows.concat(data)
+        if (data.length < pageSize) break
+      }
+      return rows
+    },
     // Karte als gesehen merken (über card_id und email)
     async markSeen(cardId, email) {
       check(await client.from('card_seen').upsert({ card_id: cardId, email: email.toLowerCase(), seen_at: new Date().toISOString() }, { onConflict: 'card_id,email' }))
