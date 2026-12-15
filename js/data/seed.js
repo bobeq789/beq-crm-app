@@ -38,6 +38,9 @@ export function buildSeed() {
   db.team_members[1].sales_team = 'Team Nord'
   db.team_members[1].team_lead = true
   db.team_members[2].sales_team = 'Team Nord'
+  // Zuletzt gemeldete App-Version (86_app_version.sql): eine Person mit älterer Fassung, nicht online
+  db.team_members[1].app_version = 'beqcrm-v101'
+  db.team_members[1].app_version_at = new Date(Date.now() - 2 * 86400000).toISOString()
 
   // Projekte und Spalten aus den Einstellungen
   const projectDefs = [

@@ -447,6 +447,10 @@ export async function createSupabaseApi(config) {
       if (anhaenge && anhaenge.length) row.anhaenge = anhaenge
       return check(await client.from('chat_nachrichten').insert(row).select().single())
     },
+    // App-Version melden (86_app_version.sql): je Person zuletzt gestartete Fassung für die Team-Seite
+    async reportAppVersion(version) {
+      check(await client.rpc('app_version_melden', { p_version: version }))
+    },
     // Profilfotos (38_profilfotos.sql): signierte Links für eine Stunde, hochladen in den eigenen
     // Ordner, setzen über profilfoto_setzen() (gibt den alten Pfad zurück, die alte Datei fliegt raus).
     async profilePhotoUrls(paths) {

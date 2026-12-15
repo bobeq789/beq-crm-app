@@ -434,6 +434,15 @@ export function createDemoApi({ asGuest = false, asMember = null } = {}) {
       save()
       return clone(row)
     },
+    // App-Version melden (86_app_version.sql): im Demo-Modus direkt am eigenen Teammitglied
+    async reportAppVersion(version) {
+      if (asGuest || !/^beqcrm-v\d{1,6}$/.test(String(version || ''))) return
+      const m = db.team_members.find((x) => x.email === me)
+      if (!m) return
+      m.app_version = version
+      m.app_version_at = new Date().toISOString()
+      save()
+    },
     // Profilfotos (38_profilfotos.sql): im Demo-Modus als Bild direkt am Teammitglied (data:-Adresse)
     async profilePhotoUrls() {
       return {}

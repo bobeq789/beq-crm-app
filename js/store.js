@@ -13,6 +13,7 @@ import { hm } from './lib/zeiten.js'
 import { templateValues, sortTemplates } from './lib/templates.js'
 import { createDemoApi } from './data/demo.js'
 import { createSupabaseApi } from './data/supabase.js'
+import { APP_VERSION } from './version.js'
 
 const config = window.CRM_CONFIG || {}
 const params = new URLSearchParams(location.search)
@@ -373,6 +374,20 @@ export async function afterLogin(email) {
   }
 }
 
+// App-Version melden (86_app_version.sql, Wunsch vom 15.12.2026): beim Start und danach stündlich,
+// solange die Seite sichtbar ist. Die Team-Seite zeigt so auch für Personen, die gerade nicht online
+// sind, mit welcher Fassung sie zuletzt gearbeitet haben. Fehler (zum Beispiel vor 86) bleiben still.
+let versionTimer = null
+function startVersionReport() {
+  if (state.role === 'gast' || versionTimer) return
+  const send = () => {
+    if (document.visibilityState !== 'visible') return
+    Promise.resolve(api.reportAppVersion && api.reportAppVersion(APP_VERSION)).catch(() => {})
+  }
+  send()
+  versionTimer = setInterval(send, 60 * 60 * 1000)
+}
+
 async function enterApp() {
   await reload(true)
   const email = norm(state.sessionEmail)
@@ -384,6 +399,7 @@ async function enterApp() {
   restorePendingCall()
   loadAvatarUrls()
   startFollowUp()
+  startVersionReport()
   import('./chat.js').then((m) => m.startChat()).catch(() => {})
   await autoConnectMailbox()
 }

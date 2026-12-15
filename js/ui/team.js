@@ -7,7 +7,7 @@
 // Nur eine Ansicht: Die Datenbank ändert sich dafür nicht, Aufgaben sieht ohnehin das ganze Team.
 // Archivierte Aufgaben zählen nicht mit.
 import { html } from '../lib/preact.js'
-import { todayStr, endOfWeekStr, addDays, norm } from '../lib/util.js'
+import { todayStr, endOfWeekStr, addDays, norm, fmtDateTime } from '../lib/util.js'
 import { state, activeMembers, activeProjects, cardKind, isCardOf, activityHolder, isAdmin } from '../store.js'
 import { navigate } from '../router.js'
 import { PageHead, Tile, Empty, Dot, Avatar, Segmented } from './common.js'
@@ -150,7 +150,8 @@ function TeamOverview({ tabs }) {
 }
 
 // Wer welche Version der App gerade offen hat (Anwesenheit in chat.js, seit App Version 87).
-// Fassungen vor 87 schicken keine Version mit und stehen als „älter als 87“ da.
+// Fassungen vor 87 schicken keine Version mit und stehen als „älter als 87“ da. Wer nicht online ist,
+// steht mit der zuletzt gemeldeten Version (team_members.app_version, 86_app_version.sql, ab Version 103).
 function AppVersions() {
   const latest = versionNumber(latestVersion())
   const online = new Set(state.chat.online || [])
@@ -161,22 +162,33 @@ function AppVersions() {
       const list = online.has(e) ? (state.chat.versions || {})[e] || [null] : []
       const nums = list.map(versionNumber)
       const oldest = nums.length ? (nums.some((n) => n == null) ? null : Math.min(...nums)) : undefined
-      return { member: m, devices: list.length, nums, oldest }
+      return { member: m, devices: list.length, nums, oldest, last: versionNumber(m.app_version), lastAt: m.app_version_at || null }
     })
-    .sort((a, b) => Number(b.devices > 0) - Number(a.devices > 0) || a.member.name.localeCompare(b.member.name, 'de'))
+    .sort(
+      (a, b) =>
+        Number(b.devices > 0) - Number(a.devices > 0) ||
+        String(b.lastAt || '').localeCompare(String(a.lastAt || '')) ||
+        a.member.name.localeCompare(b.member.name, 'de')
+    )
+  const isCurrent = (n) => n != null && latest != null && n >= latest
   const label = (n) => (n == null ? t('älter als 87') : t('Version {v}', { v: n }))
   return html`<${Tile} title=${t('App-Version')}>
-    <p class="muted small">${t('Wer welche Version der App gerade offen hat. Ältere Versionen laden sich ab Version 87 von selbst neu.')}</p>
+    <p class="muted small">${t('Wer welche Version der App gerade offen hat, sonst die zuletzt gemeldete. Ältere Versionen laden sich ab Version 87 von selbst neu.')}</p>
     <ul class="app-versions">
       ${rows.map(
         (r) => html`<li key=${r.member.email}>
           <${Avatar} email=${r.member.email} />
           <span class="av-name">${r.member.name}</span>
           ${r.devices === 0
-            ? html`<span class="muted small">${t('nicht online')}</span>`
+            ? r.last != null
+              ? html`<span class="av-versions">
+                  <span class=${'badge' + (isCurrent(r.last) ? ' badge-ok' : ' badge-old')}>${t('Zuletzt Version {v}', { v: r.last })}, ${isCurrent(r.last) ? t('aktuell') : t('veraltet')}</span>
+                  <span class="muted small">${t('nicht online, gemeldet {when}', { when: fmtDateTime(r.lastAt) })}</span>
+                </span>`
+              : html`<span class="muted small">${t('nicht online, noch keine Meldung')}</span>`
             : html`<span class="av-versions">
                 ${[...new Set(r.nums)].map((n) => {
-                  const current = n != null && latest != null && n >= latest
+                  const current = isCurrent(n)
                   return html`<span key=${String(n)} class=${'badge' + (current ? ' badge-ok' : ' badge-old')}>${label(n)}, ${current ? t('aktuell') : t('veraltet')}</span>`
                 })}
                 ${r.devices > 1 && html`<span class="muted small">${t('{n} Geräte', { n: r.devices })}</span>`}
