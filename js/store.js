@@ -2127,6 +2127,9 @@ export async function insert(table, row, opts = {}) {
     if (table === 'deals' && isClosedDeal(saved)) refreshCard(saved.card_id)
     // Neuer Termin: die Datenbank kann den Deal nach „Termin gelegt“ schieben (60_termin_kennzahlen.sql)
     if (table === 'aktivitaeten' && saved.art === 'termin' && saved.card_id) refreshCard(saved.card_id)
+    // Meeting zugeordnet oder Teilnehmer dazu: die Datenbank schreibt die Notiz am Deal (84_meeting_notiz.sql)
+    if (table === 'meeting_deals') refreshCardNotes(saved.card_id, true)
+    if (table === 'meeting_persons') refreshMeetingNotes(saved.meeting_id)
     return saved
   } catch (err) {
     if (opts.quiet) await reload()
@@ -2153,6 +2156,8 @@ export async function update(table, id, patch, opts = {}) {
     if (table === 'deals' && isClosedDeal(saved) && !isClosedDeal(old)) refreshCard(saved.card_id)
     // Ergebnis am Termin: die Datenbank kann den Deal in die passende Spalte schieben (60_termin_kennzahlen.sql)
     if (table === 'aktivitaeten' && saved.art === 'termin' && saved.card_id && (saved.ergebnis || null) !== (old.ergebnis || null)) refreshCard(saved.card_id)
+    // Zusammenfassung, Zeit oder Teilnehmer geändert: Notizen an den Deals neu (84_meeting_notiz.sql)
+    if (table === 'meetings' && MEETING_NOTE_FIELDS.some((k) => k in patch)) refreshMeetingNotes(id)
     return saved
   } catch (err) {
     if (opts.quiet) await reload()
@@ -2173,6 +2178,9 @@ export async function remove(table, id) {
   try {
     writeStart()
     await api.remove(table, id).finally(writeEnd)
+    // Zuordnung gelöst: die unveränderte Meeting-Notiz ist weg (84_meeting_notiz.sql)
+    if (table === 'meeting_deals' && old) refreshCardNotes(old.card_id)
+    if (table === 'meeting_persons' && old) refreshMeetingNotes(old.meeting_id)
     return true
   } catch (err) {
     await failed(err)
@@ -2263,6 +2271,11 @@ export function memberName(email) {
 }
 export function memberInitials(email) {
   return initials(memberName(email))
+}
+// Kürzel einer Person (team_members.kuerzel, wie in Angebotsnummern), ohne Eintrag die Initialen
+export function memberShort(email) {
+  const m = member(email)
+  return (m && m.kuerzel) || (email ? initials(memberName(email)) : '')
 }
 // Teammitglieder, die Aufgaben übernehmen können (ohne Gäste)
 export function activeMembers() {
@@ -2836,6 +2849,17 @@ export function activityHolder(a) {
 // liegt (gerade angelegt), der Vorschlag wie in der Datenbank.
 export const activityArea = (a) => a.bereich || activityAreaSuggestion(state.db, a)
 export const activityAreaFor = (target) => activityAreaSuggestion(state.db, target || {})
+// Arbeiten mehrere Personen mit (Wunsch vom 15.12.2026)? Am Deal: Zuständige des Deals und
+// Zuständige aller seiner Aktivitäten, auf Kontakt- und Firmenseite die der gezeigten Aktivitäten.
+// Nur dann steht hinter jeder Aktivität das Kürzel der zuständigen Person.
+export function activityPeople(list, card) {
+  const set = new Set(card ? cardHolders(card) : [])
+  for (const a of list || []) {
+    const h = activityHolder(a)
+    if (h) set.add(h)
+  }
+  return set
+}
 export const canDeleteActivity = (a) => !isGuest() && (isAdmin() || norm(a.owner || '') === norm(myEmail()))
 export const createActivity = (fields) => insert('aktivitaeten', fields)
 export async function completeActivity(a) {
@@ -2921,6 +2945,21 @@ export async function refreshCardActivities(cardId) {
   if (!rows) return
   state.db = { ...state.db, aktivitaeten: [...allActivities().filter((a) => a.card_id !== cardId), ...rows] }
   emit()
+}
+
+// Notizen eines Deals neu laden (die Datenbank schreibt Meeting-Notizen selbst, 84_meeting_notiz.sql).
+// withCard: auch den Deal, weil eine neue Notiz „zuletzt geändert“ setzt.
+const MEETING_NOTE_FIELDS = ['summary', 'action_items', 'title', 'held_at', 'duration_min', 'teilnehmer_team', 'extra_names']
+export async function refreshCardNotes(cardId, withCard = false) {
+  if (!cardId) return
+  const rows = await api.fetchCardNotes(cardId).catch(() => null)
+  if (!rows) return
+  state.db = { ...state.db, notes: [...state.db.notes.filter((n) => n.card_id !== cardId), ...rows] }
+  emit()
+  if (withCard) refreshCard(cardId)
+}
+export function refreshMeetingNotes(meetingId) {
+  for (const r of meetingDealRows(meetingId)) refreshCardNotes(r.card_id)
 }
 
 // Doppelte Deals (Wunsch vom 30.11.2026, Regel in lib/dupes.js): ähnliche sichtbare Deals zu

@@ -609,6 +609,14 @@ export async function createSupabaseApi(config) {
         return null
       }
     },
+    // Notizen einer Aufgabe (die Datenbank schreibt die Zusammenfassung eines Meetings, 84_meeting_notiz.sql)
+    async fetchCardNotes(cardId) {
+      try {
+        return check(await client.from('notes').select('*').eq('card_id', cardId))
+      } catch {
+        return null
+      }
+    },
     // Verlauf einer Karte, neueste oben
     async cardEvents(cardId) {
       return check(await client.from('card_events').select('*').eq('card_id', cardId).order('at', { ascending: false }).limit(200))

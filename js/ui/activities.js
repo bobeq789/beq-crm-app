@@ -24,6 +24,9 @@ import {
   getOrg,
   activeMembers,
   memberName,
+  memberShort,
+  activityHolder,
+  activityPeople,
   myEmail,
   isGuest,
   activityAreaFor,
@@ -188,10 +191,18 @@ function CalendarMark({ a }) {
   return html`<span class="muted small act-source" title=${t('Aus dem Kalender übernommen. Verschiebt oder storniert der Kontakt, ändert sich das hier mit.')}><${Icon} name="calendar" size=${12} />${t('Kalender')}</span>`
 }
 
-function ActivityItem({ a, here, onEdit, onDone }) {
+// Kürzel der zuständigen Person, nur wenn mehrere mitarbeiten (Wunsch vom 15.12.2026: „(SR)“)
+function HolderTag({ a }) {
+  const h = activityHolder(a)
+  if (!h) return null
+  const name = memberName(h)
+  return html`<span class="muted small act-holder-tag" title=${t('Zuständig: {name}', { name })} aria-label=${t('Zuständig: {name}', { name })}>(${memberShort(h)})</span>`
+}
+
+function ActivityItem({ a, here, onEdit, onDone, several }) {
   const kind = activityKind(a.art)
   const when = activityWhen(a)
-  const other = a.zustaendig && norm(a.zustaendig) !== norm(myEmail())
+  const other = !several && a.zustaendig && norm(a.zustaendig) !== norm(myEmail())
   // Termin oder Anruf ist dran oder vorbei: Ergebnis gleich hier setzen
   const askResult = (a.art === 'termin' || a.art === 'anruf') && a.faellig <= todayStr()
   return html`<li class=${'act-item' + (askResult ? ' act-termin' : '')}>
@@ -202,6 +213,7 @@ function ActivityItem({ a, here, onEdit, onDone }) {
       <button type="button" class="act-main" title=${t('Ändern')} onClick=${() => onEdit(a)}>
         <${Icon} name=${kind.icon} size=${16} />
         <span class="act-title">${activityText(a)}</span>
+        ${several && html`<${HolderTag} a=${a} />`}
       </button>
       <${ActivityContext} a=${a} here=${here} />
       <${CallDetails} a=${a} />
@@ -213,7 +225,7 @@ function ActivityItem({ a, here, onEdit, onDone }) {
   </li>`
 }
 
-function DoneItem({ a, here }) {
+function DoneItem({ a, here, several }) {
   const kind = activityKind(a.art)
   const result = activityResult(a)
   // Termin oder Anruf ohne Ergebnis nur abgehakt: Ergebnis nachtragen
@@ -223,7 +235,7 @@ function DoneItem({ a, here }) {
   return html`<li class=${'act-item act-done' + (askResult || changing ? ' act-termin' : '')}>
     <span class="check checked" aria-hidden="true"><${Icon} name="check" size=${16} /></span>
     <div class="act-body">
-      <span class="act-main"><${Icon} name=${kind.icon} size=${16} /><span class="act-title">${activityText(a)}</span></span>
+      <span class="act-main"><${Icon} name=${kind.icon} size=${16} /><span class="act-title">${activityText(a)}</span>${several && html`<${HolderTag} a=${a} />`}</span>
       <${ActivityContext} a=${a} here=${here} />
       <${CallDetails} a=${a} />
     </div>
@@ -254,6 +266,7 @@ export function ActivitySection({ list, here, target, card }) {
   const [showDone, setShowDone] = useState(false)
   const open = list.filter((a) => !a.erledigt_at).sort(activitySort)
   const done = list.filter((a) => a.erledigt_at).sort((a, b) => String(b.erledigt_at).localeCompare(String(a.erledigt_at)))
+  const several = activityPeople(list, card).size > 1
 
   // Ändern oder neu anlegen. Neu hängt am Ort des Bereichs, beim „Nächsten Schritt“ am Ort
   // der erledigten Aktivität.
@@ -296,7 +309,7 @@ export function ActivitySection({ list, here, target, card }) {
       onDelete=${form.a && canDeleteActivity(form.a) ? remove : null}
     />`}
     ${open.length
-      ? html`<ul class="act-list">${open.map((a) => html`<${ActivityItem} key=${a.id} a=${a} here=${here} onEdit=${(x) => { setNextFor(null); setForm({ a: x }) }} onDone=${onDone} />`)}</ul>`
+      ? html`<ul class="act-list">${open.map((a) => html`<${ActivityItem} key=${a.id} a=${a} here=${here} several=${several} onEdit=${(x) => { setNextFor(null); setForm({ a: x }) }} onDone=${onDone} />`)}</ul>`
       : !form && html`<p class="empty">${t('Keine geplant.')}</p>`}
     ${card &&
     html`<div class="act-followup">
@@ -310,7 +323,7 @@ export function ActivitySection({ list, here, target, card }) {
       <button type="button" class="history-toggle" aria-expanded=${showDone} onClick=${() => setShowDone(!showDone)}>
         <${Icon} name="chevron" size=${16} /> ${t('Erledigt ({n})', { n: done.length })}
       </button>
-      ${showDone && html`<ul class="act-list">${done.map((a) => html`<${DoneItem} key=${a.id} a=${a} here=${here} />`)}</ul>`}
+      ${showDone && html`<ul class="act-list">${done.map((a) => html`<${DoneItem} key=${a.id} a=${a} here=${here} several=${several} />`)}</ul>`}
     </div>`}
   `
 

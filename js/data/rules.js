@@ -1125,3 +1125,72 @@ export function closeCallbacks(db, personId, anruf, agent) {
   })
   return done
 }
+
+// ------------------------------------------------------------
+// Zusammenfassung eines Meetings als Notiz am Deal (wie 84_meeting_notiz.sql)
+// ------------------------------------------------------------
+// Je Meeting und Deal eine Notiz mit external_id 'meeting:<Meeting>:<Deal>'. Neu geschrieben nur,
+// solange niemand sie von Hand geändert hat (updated_at = created_at). Text bleibt deutsch (Daten).
+export const meetingNoteKey = (meetingId, cardId) => `meeting:${meetingId}:${cardId}`
+export function meetingNoteMeetingId(note) {
+  const m = /^meeting:([0-9a-z-]+):/i.exec((note && note.external_id) || '')
+  return m ? m[1] : null
+}
+export function meetingNoteText(db, m) {
+  if (!m || !String(m.summary || '').trim()) return null
+  const name = (e) => {
+    const x = (db.team_members || []).find((t) => String(t.email).toLowerCase() === String(e || '').toLowerCase())
+    return x ? x.role !== 'gast' && (x.name || x.email) : null
+  }
+  let wann = null
+  if (m.held_at) {
+    const start = new Date(m.held_at)
+    const d = start.toLocaleDateString('de-DE', { timeZone: 'Europe/Berlin', day: '2-digit', month: '2-digit', year: 'numeric' })
+    const hm = (x) => x.toLocaleTimeString('de-DE', { timeZone: 'Europe/Berlin', hour: '2-digit', minute: '2-digit' })
+    wann = `${d}, ${hm(start)}`
+    if (m.duration_min > 0) wann += ` bis ${hm(new Date(start.getTime() + m.duration_min * 60000))}`
+    wann += ' Uhr'
+  }
+  const persons = (db.meeting_persons || [])
+    .filter((x) => x.meeting_id === m.id)
+    .map((x) => ((db.persons || []).find((p) => p.id === x.person_id) || {}).name)
+    .filter(Boolean)
+    .sort((a, b) => a.localeCompare(b))
+  const names = []
+  for (const n of [m.created_by && name(m.created_by), ...(m.teilnehmer_team || []).map((e) => name(e) || e), ...persons, ...(m.extra_names || [])]) {
+    const v = String(n || '').trim()
+    if (v && !names.some((y) => y.toLowerCase() === v.toLowerCase())) names.push(v)
+  }
+  let txt = `Meeting „${String(m.title || '').trim() || 'Ohne Titel'}“`
+  if (wann) txt += `\nDatum: ${wann}`
+  if (names.length) txt += `\nTeilnehmer: ${names.join(', ')}`
+  txt += `\n\nZusammenfassung:\n${String(m.summary).trim()}`
+  if (String(m.action_items || '').trim()) txt += `\n\nNächste Schritte:\n${String(m.action_items).trim()}`
+  return txt
+}
+// Legt die Notiz an oder frischt sie auf. Gibt die neue Notiz zurück (sonst null).
+export function syncMeetingNote(db, meetingId, cardId, actor) {
+  const m = (db.meetings || []).find((x) => x.id === meetingId)
+  const txt = meetingNoteText(db, m)
+  if (!txt) return null
+  const key = meetingNoteKey(meetingId, cardId)
+  const old = (db.notes || []).find((n) => n.external_id === key)
+  if (old) {
+    if (old.updated_at === old.created_at && old.content !== txt) db.notes = db.notes.map((n) => (n.id === old.id ? { ...n, content: txt } : n))
+    return null
+  }
+  const now = nowIso()
+  const note = { id: uid(), content: txt, card_id: cardId, person_id: null, org_id: null, meeting_id: null, author: actor || m.created_by || null, external_id: key, created_at: now, updated_at: now, internal: false, mentions: [], via: null }
+  db.notes = [...(db.notes || []), note]
+  afterInsert(db, 'notes', note)
+  db.card_events.push(...noteEventsFor(note, actor || null))
+  return note
+}
+export function syncMeetingNotes(db, meetingId, actor) {
+  for (const md of (db.meeting_deals || []).filter((x) => x.meeting_id === meetingId)) syncMeetingNote(db, meetingId, md.card_id, actor)
+}
+// Zuordnung gelöst: unveränderte Notiz wieder weg
+export function dropMeetingNote(db, meetingId, cardId) {
+  const key = meetingNoteKey(meetingId, cardId)
+  db.notes = (db.notes || []).filter((n) => !(n.external_id === key && n.updated_at === n.created_at))
+}

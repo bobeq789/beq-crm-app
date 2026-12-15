@@ -58,6 +58,9 @@ import {
   callActivityRow,
   closeCallbacks,
   hiddenForMe,
+  syncMeetingNote,
+  syncMeetingNotes,
+  dropMeetingNote,
 } from './rules.js'
 import * as chat from './chat_rules.js'
 import { limitProblem, catalogPrice, aktienPlan, itemBonusSonder } from '../lib/catalog.js'
@@ -133,6 +136,12 @@ export function createDemoApi({ asGuest = false, asMember = null } = {}) {
   if (!db.werbekosten_demo) {
     seedWerbekosten(db)
     db.werbekosten_demo = true
+    local.set(KEY, db)
+  }
+  // Meeting-Zusammenfassung als Notiz am Deal (84_meeting_notiz.sql) für ältere Demo-Stände
+  if (!db.meeting_notiz_demo) {
+    for (const md of db.meeting_deals || []) syncMeetingNote(db, md.meeting_id, md.card_id, null)
+    db.meeting_notiz_demo = true
     local.set(KEY, db)
   }
   // Zeiterfassung (71_zeiten.sql) für ältere Demo-Stände
@@ -738,6 +747,9 @@ export function createDemoApi({ asGuest = false, asMember = null } = {}) {
       if (table === 'angebote') db.card_events.push(offerEvent(r, true))
       if (table === 'deal_items') recalcDeal(db, r.deal_id)
       afterInsert(db, table, r)
+      // Meeting-Zusammenfassung als Notiz am Deal (84_meeting_notiz.sql)
+      if (table === 'meeting_deals') syncMeetingNote(db, r.meeting_id, r.card_id, me)
+      if (table === 'meeting_persons') syncMeetingNotes(db, r.meeting_id, null)
       // Verlauf wie die Trigger in der Datenbank
       if (table === 'cards') db.card_events.push(...cardEventsFor(db, 'insert', null, r, me), ...cardMailBackfill(db, null, r))
       if (table === 'aktivitaeten') db.card_events.push(...activityEventsFor(r, me))
@@ -822,6 +834,7 @@ export function createDemoApi({ asGuest = false, asMember = null } = {}) {
       if (table === 'cards') waitingFollowUp(old, r)
       if (table === 'cards') resultForStage(old, r)
       if (table === 'deals') moveClosedDeal(old, r)
+      if (table === 'meetings') syncMeetingNotes(db, r.id, null)
       const share = table === 'cards' && !asGuest && autoShareFor(db, old, r)
       if (share) db.card_shares.push(share)
       save()
@@ -863,6 +876,8 @@ export function createDemoApi({ asGuest = false, asMember = null } = {}) {
       db[table] = db[table].filter((x) => x.id !== id)
       cascadeDelete(db, table, id)
       if (table === 'deal_items' && old) recalcDeal(db, old.deal_id)
+      if (table === 'meeting_deals' && old) dropMeetingNote(db, old.meeting_id, old.card_id)
+      if (table === 'meeting_persons' && old) syncMeetingNotes(db, old.meeting_id, null)
       save()
     },
 
@@ -952,6 +967,11 @@ export function createDemoApi({ asGuest = false, asMember = null } = {}) {
     async fetchActivities(cardId) {
       if (asGuest && !sharedWithMe(cardId)) return []
       return clone(db.aktivitaeten.filter((a) => a.card_id === cardId))
+    },
+
+    async fetchCardNotes(cardId) {
+      if (asGuest && !sharedWithMe(cardId)) return []
+      return clone(db.notes.filter((n) => n.card_id === cardId && !(asGuest && n.internal)))
     },
 
     // Verlauf einer Karte, neueste oben (Gäste nur bei geteilten Karten)

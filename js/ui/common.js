@@ -38,6 +38,7 @@ import {
   projectSharesOf,
   activeGuests,
   beginCall,
+  getMeeting,
 } from '../store.js'
 import { mentionPeople, parseMentions, NoteText } from './mentions.js'
 import { LinkPart } from './applink.js'
@@ -750,6 +751,14 @@ export function guestsCanSee(field, id) {
   if (field === 'meeting_id') return false
   return activeGuests().length > 0
 }
+// Notiz aus einem Meeting (84_meeting_notiz.sql, external_id 'meeting:<Meeting>:<Deal>'): Link zum
+// Meeting, solange es sichtbar ist
+function NoteMeetingSource({ note }) {
+  const m = /^meeting:([0-9a-f-]{36}):/i.exec(note.external_id || '')
+  const meeting = m ? getMeeting(m[1]) : null
+  if (!meeting) return null
+  return html`<div class="note-source muted small"><${Icon} name="meetings" size=${14} /> ${t('Aus dem Meeting')} <a href=${'#/meetings/' + meeting.id}>${t('Meeting öffnen')}</a></div>`
+}
 function NoteItem({ note, guestRelevant }) {
   const [editing, setEditing] = useState(false)
   const [text, setText] = useState(note.content)
@@ -781,6 +790,7 @@ function NoteItem({ note, guestRelevant }) {
             <button type="button" class="btn btn-primary" disabled=${!text.trim()} onClick=${save}>${t('Speichern')}</button>
           </div>`
       : html`<div class="note-content"><${NoteText} text=${note.content} mentions=${note.mentions} /></div>`}
+    <${NoteMeetingSource} note=${note} />
     <div class="note-meta">
       <span>
         ${note.internal && guestRelevant && html`<span class="note-lock" title=${t('Nur für das Team, Gäste sehen diese Notiz nicht')}><${Icon} name="lock" size=${14} /> ${t('Nur Team')} · </span>`}

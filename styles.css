@@ -1285,6 +1285,8 @@ button.att-btn:disabled { cursor: progress; }
 .act-main { display: inline-flex; align-items: center; gap: 8px; min-height: 36px; padding: 0; border: 0; background: none; color: var(--text); font: inherit; text-align: left; }
 button.act-main:hover .act-title { color: var(--accent-text); }
 .act-title { overflow-wrap: anywhere; }
+.note-source { display: flex; align-items: center; gap: 6px; margin-top: 6px; }
+.act-holder-tag { flex: none; white-space: nowrap; }
 .act-context { font-size: 13px; color: var(--accent-text); padding: 0; min-height: 0; text-align: left; }
 .act-done .act-title, .act-done .act-main { color: var(--muted); }
 .act-done .check { pointer-events: none; }

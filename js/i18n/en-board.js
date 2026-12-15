@@ -431,6 +431,7 @@ export const EN_BOARD = {
   'Zuständig': 'Owner',
   'Zuständig wie beim Deal': 'Owner same as deal',
   'Zuständig: wer sie anlegt': 'Owner: whoever creates it',
+  'Zuständig: {name}': 'Owner: {name}',
   '{name} anrufen': 'Call {name}',
   '{name} sieht dann alle Deals darin, auch neue, und kann dort selbst Deals anlegen.': '{name} will then see all deals in it, including new ones, and can create deals there.',
   '{name} sieht dann nur noch Deals aus „{project}“, die einzeln mit {first} geteilt sind.': '{name} will then only see deals from “{project}” that are shared individually with {first}.',
