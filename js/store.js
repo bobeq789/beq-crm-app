@@ -1798,14 +1798,20 @@ export async function importFirefliesMeeting(mail, opts = {}) {
   const existing = (state.db.meetings || []).find((m) => m.external_id === data.external_id)
   if (existing) return fillMeeting(existing, data, 'fireflies')
   const self = norm(myEmail())
-  const people = [...new Set((data.teilnehmer || []).map(norm).filter(Boolean))]
+  // Ohne Fireflies-Schlüssel kommen keine Teilnehmer mit, dann wie bei Gemini aus dem Kalendertermin
+  // mit gleichem Titel (sonst sähen Kollegen aus dem Meeting es nicht und legten es auch nicht an,
+  // weil die external_id schon vergeben ist, Befund vom 16.12.2026)
+  const title = data.titel || firefliesTitle(mail.subject, firefliesId(mail.body).title)
+  const ev = (data.teilnehmer || []).length ? null : geminiEventFor(mail, title)
+  const people = [...new Set((ev ? ev.attendees || [] : data.teilnehmer || []).map(norm).filter(Boolean))]
   const persons = [...new Set(people.map((a) => personByEmail(a)).filter(Boolean).map((p) => p.id))]
   const team = people.filter((a) => a !== self && member(a) && member(a).role !== 'gast')
   const extra = people.filter((a) => !personByEmail(a) && !member(a))
+  const evMinutes = ev && ev.end_at && !ev.all_day ? Math.round((Date.parse(ev.end_at) - Date.parse(ev.start_at)) / 60000) : null
   const meeting = await insert('meetings', {
-    title: data.titel || t('Meeting'),
-    held_at: data.datum || mail.sent_at || new Date().toISOString(),
-    duration_min: data.dauer_min || null,
+    title: title || t('Meeting'),
+    held_at: data.datum || (ev && ev.start_at) || mail.sent_at || new Date().toISOString(),
+    duration_min: data.dauer_min || (evMinutes > 0 ? evMinutes : null),
     summary: data.zusammenfassung || null,
     action_items: data.action_items || null,
     extra_names: extra,

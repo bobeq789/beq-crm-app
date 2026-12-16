@@ -3,7 +3,8 @@
 // Gemini schickt nach einem Meeting eine Mail von gemini-notes@google.com, Betreff
 // „Notizen: „Titel“ 24. Nov. 2026“ oder „Notes: “Title” Nov 24, 2026“. Im Text stehen nacheinander
 // „Zusammenfassung“ (Summary), „Empfohlene nächste Schritte“ (Suggested next steps), manchmal
-// „Details“, danach Googles Fußzeile. Diese Datei zerlegt das, ohne etwas zu laden oder zu speichern.
+// „Details“, danach Googles Fußzeile. Seit etwa 10.12.2026 heißt der erste Abschnitt bei vielen
+// Mails „Schnellhinweise“ (darunter Themen als Zwischenüberschriften), er zählt wie die Zusammenfassung. Diese Datei zerlegt das, ohne etwas zu laden oder zu speichern.
 // Was daraus ein Meeting macht, steht in importGeminiMeeting() in store.js.
 
 export const GEMINI_SENDER = 'gemini-notes@google.com'
@@ -11,7 +12,7 @@ export const GEMINI_SENDER = 'gemini-notes@google.com'
 export const isGeminiMail = (mail) => !!mail && String(mail.from_email || '').toLowerCase() === GEMINI_SENDER
 
 const HEADINGS = [
-  ['summary', /^(zusammenfassung|summary)$/i],
+  ['summary', /^(zusammenfassung|summary|schnellhinweise|quick notes|quick recap|key takeaways)$/i],
   ['next', /^(empfohlene nächste schritte|vorgeschlagene nächste schritte|nächste schritte|suggested next steps|next steps|action items)$/i],
   ['details', /^details$/i],
 ]
