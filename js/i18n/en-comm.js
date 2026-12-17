@@ -579,4 +579,13 @@ export const EN_COMM = {
   'Vorschau': 'Preview',
   'Antworten: {subject}': 'Reply: {subject}',
   'Mail löschen: {subject}': 'Delete email: {subject}',
+  // Gelesen und ungelesen wie in Gmail (16.12.2026, 87_mail_gelesen.sql)
+  'Ungelesen': 'Unread',
+  'Ungelesen:': 'Unread:',
+  'Als gelesen markieren': 'Mark as read',
+  'Als ungelesen markieren': 'Mark as unread',
+  'Als gelesen markiert.': 'Marked as read.',
+  'Als ungelesen markiert.': 'Marked as unread.',
+  'Diese Mail gibt es nicht mehr.': 'This email no longer exists.',
+  'Das geht nur in deinen eigenen Postfächern.': 'This only works in your own inboxes.',
 }

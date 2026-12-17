@@ -1208,6 +1208,46 @@ button.att-btn:disabled { cursor: progress; }
 .pf-new .pf-wide-subject { font-weight: 700; color: var(--text); }
 .pf-row-wide .pf-row-actions { top: 50%; transform: translateY(-50%); }
 .pf-row-wide .spur-badges { flex: none; }
+/* Wie in Gmail (16.12.2026, 87_mail_gelesen.sql): ungelesen fett auf heller Fläche, gelesen normal.
+   Die Liste liegt auf --surface, ungelesene Zeilen bekommen --raised (hell Weiß, dunkel Navy). */
+.pf-unread .pf-item { background: var(--raised); }
+.pf-unread .pf-item:hover { background: var(--raised); box-shadow: inset 0 0 0 1px var(--border); }
+/* Deckende Farbe beim Darüberfahren, damit die Knöpfe rechts denselben Grund haben wie die Zeile */
+:root { --pf-hover-bg: color-mix(in srgb, var(--navy) 5%, var(--card)); }
+@media (prefers-color-scheme: dark) { :root:not([data-theme='light']) { --pf-hover-bg: color-mix(in srgb, #ffffff 6%, var(--navy-2)); } }
+:root[data-theme='dark'] { --pf-hover-bg: color-mix(in srgb, #ffffff 6%, var(--navy-2)); }
+.pf-row-wide:not(.pf-unread) .pf-item:hover { background: var(--pf-hover-bg); }
+.pf-row-wide:not(.pf-unread) .pf-row-actions { background: var(--pf-hover-bg); }
+.pf-unread .pf-item.active, .pf-read .pf-item.active { background: var(--chip-active-bg); filter: none; }
+.pf-unread .pf-who, .pf-unread .pf-subject, .pf-unread .pf-wide-subject, .pf-unread .pf-time { font-weight: 700; color: var(--text); }
+.pf-read .pf-who { font-weight: 400; }
+.pf-read .pf-subject, .pf-read .pf-wide-subject { font-weight: 400; }
+.pf-row-wide .pf-item { grid-template-columns: minmax(140px, 200px) minmax(0, 1fr) 76px; border-radius: 0; }
+.pf-items .pf-row-wide:first-child .pf-item { border-top-left-radius: var(--radius-sm); border-top-right-radius: var(--radius-sm); }
+.pf-items .pf-row-wide:last-child .pf-item { border-bottom-left-radius: var(--radius-sm); border-bottom-right-radius: var(--radius-sm); }
+.pf-row-wide .pf-time { text-align: right; }
+.pf-wide-col { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.pf-wide-snippet::before { content: '- '; }
+.pf-chips { display: flex; flex-wrap: nowrap; gap: 6px; overflow: hidden; }
+.pf-chip {
+  display: inline-flex; align-items: center; gap: 5px; max-width: 200px; flex: none;
+  padding: 3px 10px 3px 8px; border-radius: 999px; box-shadow: inset 0 0 0 1px var(--border);
+  font-size: 13px; font-weight: 500; color: var(--text); background: transparent;
+}
+.pf-chip svg { flex: none; color: var(--muted); }
+.pf-chip-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pf-chip-more { color: var(--muted); }
+/* Beim Darüberfahren stehen die Knöpfe an Stelle der Zeit */
+@media (hover: hover) {
+  .pf-row-wide:hover .pf-time, .pf-row-wide:focus-within .pf-time { visibility: hidden; }
+}
+.pf-unread .pf-row-actions { background: var(--raised); }
+/* Fünf Ordner passen am Handy nicht nebeneinander: waagerecht wischen statt Seite verbreitern */
+.pf-toolbar .segmented { max-width: 100%; overflow-x: auto; scrollbar-width: none; }
+.pf-toolbar .segmented::-webkit-scrollbar { display: none; }
+.pf-toolbar .segmented button { white-space: nowrap; flex: none; }
+.seg-count { display: inline-block; min-width: 20px; padding: 0 6px; margin-left: 2px; border-radius: 999px; font-size: 12px; font-weight: 700; line-height: 20px; text-align: center; background: var(--green); color: var(--navy); }
+.segmented button.active .seg-count { background: var(--navy); color: var(--white); }
 .pf-reader-full { max-width: 980px; }
 .pf-reader-wrap { position: sticky; top: calc(var(--topbar-h) + 16px); }
 .pf-empty-reader { background: var(--surface); border-radius: var(--radius); padding: 48px 20px; text-align: center; color: var(--muted); }
@@ -2577,4 +2617,23 @@ body.side-slim .side-me { flex: none; }
 @media (max-width: 600px) {
   .cm-row { flex-wrap: wrap; }
   .cm-when { width: 100%; padding-left: 24px; }
+}
+
+/* Tätigkeitsbericht: Deals, bei denen die Person mit zuständig ist (Wunsch vom 17.12.2026) */
+.rp-co { margin: 20px 0 8px; }
+.rp-co-intro { margin: 0 0 6px; }
+.rp-co-item { display: grid; grid-template-columns: 118px 1fr; gap: 10px; align-items: start; padding: 7px 0; border-bottom: 1px solid var(--border); font-size: 14px; break-inside: avoid; }
+.rp-co-item:last-child { border-bottom: 0; }
+.rp-co-badge { justify-self: start; white-space: nowrap; margin-top: 1px; }
+.badge.rp-co-quiet { background: transparent; box-shadow: inset 0 0 0 1.5px var(--text); color: var(--text); font-weight: 600; }
+.rp-co-short { color: var(--muted); }
+.rp-co-erledigt .rp-what strong { font-weight: 500; }
+@media (max-width: 760px) {
+  .rp-co-item { grid-template-columns: 1fr; gap: 4px; }
+}
+@media print {
+  body.print-report .rp-co-item { grid-template-columns: 112px 1fr; }
+  body.print-report .rp-co-badge { font-size: 11px; }
+  body.print-report .badge.due-overdue { color: #C2513F; background: #F6E3DF; }
+  body.print-report .badge.termin-won { color: #27836B; background: #BFEADF; }
 }

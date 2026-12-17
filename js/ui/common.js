@@ -229,7 +229,7 @@ export function Segmented({ options, value, onChange, label }) {
   return html`<div class="segmented" role="group" aria-label=${t(label)}>
     ${options.map(
       (o) => html`<button type="button" class=${value === o.value ? 'active' : ''} aria-pressed=${value === o.value} onClick=${() => onChange(o.value)}>
-        ${t(o.label)}
+        ${t(o.label)}${o.count ? html` <span class="seg-count">${o.count}</span>` : ''}
       </button>`
     )}
   </div>`

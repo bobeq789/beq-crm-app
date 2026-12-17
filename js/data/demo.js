@@ -1,7 +1,7 @@
 // Demo-Modus: Daten liegen nur in diesem Browser (localStorage). Gleiche Schnittstelle wie supabase.js.
 // Mit ?demo&gast sieht man die App so, wie ein Gast sie sieht.
 import { local, matches, uid, todayStr, fmtEuro } from '../lib/util.js'
-import { buildSeed, seedPins, seedIntern, seedTemplates, seedTermine, seedAnrufe, seedKalender, seedCloudTalk, seedWerbekosten, demoAdCostRows, seedAnzeigen, demoAdRows, seedZeiten, seedAngebote, seedSonderkonditionen, seedMeetingVisibility, seedTranscripts, DEMO_FIREFLIES, DEMO_DOCS, DEMO_ME, DEMO_GUEST, DEMO_TEAM } from './seed.js'
+import { buildSeed, seedPins, seedIntern, seedTemplates, seedTermine, seedAnrufe, seedKalender, seedCloudTalk, seedWerbekosten, demoAdCostRows, seedAnzeigen, demoAdRows, seedZeiten, seedAngebote, seedSonderkonditionen, seedUngelesen, seedMitZustaendig, seedMeetingVisibility, seedTranscripts, DEMO_FIREFLIES, DEMO_DOCS, DEMO_ME, DEMO_GUEST, DEMO_TEAM } from './seed.js'
 import { firefliesId, parseFirefliesMail, formatSentences } from '../lib/fireflies.js'
 import {
   prepareInsert,
@@ -166,6 +166,18 @@ export function createDemoApi({ asGuest = false, asMember = null } = {}) {
   if (!db.anzeigen_demo) {
     seedAnzeigen(db)
     db.anzeigen_demo = true
+    local.set(KEY, db)
+  }
+  // Gelesen und ungelesen (87_mail_gelesen.sql) für ältere Demo-Stände
+  if (!db.ungelesen_demo) {
+    seedUngelesen(db)
+    db.ungelesen_demo = true
+    local.set(KEY, db)
+  }
+  // Mit zuständig im Tätigkeitsbericht (Wunsch vom 17.12.2026) für ältere Demo-Stände
+  if (!db.mitzustaendig_demo) {
+    seedMitZustaendig(db)
+    db.mitzustaendig_demo = true
     local.set(KEY, db)
   }
   // Mail-Vorlagen (59_mail_vorlagen.sql) gab es in älteren Demo-Ständen noch nicht
@@ -1250,7 +1262,7 @@ export function createDemoApi({ asGuest = false, asMember = null } = {}) {
           direction: 'out', from_email: box.address, from_name: self ? self.name : box.address, to_emails: to,
           cc_emails: [].concat(payload.cc || []).map((a) => String(a).trim().toLowerCase()).filter(Boolean),
           subject: payload.betreff || '', sent_at: now, body, attachments: files.map((f) => f.name),
-          attachment_list: files, snippet: body.slice(0, 140), labels: ['SENT'], mailboxes: [box.address], created_at: now,
+          attachment_list: files, snippet: body.slice(0, 140), labels: ['SENT'], mailboxes: [box.address], ungelesen: [], created_at: now,
         })
         const sent = db.emails[db.emails.length - 1]
         for (const addr of [...to, ...sent.cc_emails]) {
@@ -1268,6 +1280,21 @@ export function createDemoApi({ asGuest = false, asMember = null } = {}) {
         }
         save()
         return { ok: true, id, ...(payload.verfolgen === true ? { verfolgt: true } : {}) }
+      }
+      // Gelesen oder ungelesen wie google-mail: in jedem Postfach der Mail, das ich nutze
+      if (action === 'gelesen') {
+        const mail = db.emails.find((m) => m.id === payload.email_id)
+        if (!mail) throw dbError('meldung', tr('Diese Mail gibt es nicht mehr.'))
+        const usable = (b) => {
+          const x = db.mailboxes.find((y) => y.address === b && y.status === 'aktiv')
+          return !!x && (x.owner === me || (x.zugriff || []).includes(me))
+        }
+        const boxes = [...new Set([mail.mailbox, ...(mail.mailboxes || [])])].filter(usable)
+        if (!boxes.length) throw dbError('meldung', tr('Das geht nur in deinen eigenen Postfächern.'))
+        const before = mail.ungelesen || []
+        mail.ungelesen = payload.gelesen === false ? [...new Set([...before, ...boxes])] : before.filter((b) => !boxes.includes(b))
+        save()
+        return { ok: true, ungelesen: mail.ungelesen }
       }
       if (action === 'loeschen') {
         const mail = db.emails.find((m) => m.id === payload.email_id)

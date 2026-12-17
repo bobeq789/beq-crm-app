@@ -19,6 +19,9 @@
 //   Zeit, Dauer, Antwort und Zahl der Gäste, nie Beschreibung, Ort oder Namen der Gäste. Sichtbar wie
 //   jeder Kalender (can_see_calendar(): die Person selbst, ihr Teamlead, der Super-Admin), das prüft
 //   ui/report.js mit canSeeCalendarsOf().
+// - Deals, bei denen die Person mit zuständig ist (cards.mitzustaendig, Wunsch vom 17.12.2026,
+//   coResponsible()): je Deal der Stand im Zeitraum, damit eine Führungskraft sieht, ob die Deals
+//   der anderen vorankommen. Rechnet mit dem, was die App ohnehin geladen hat.
 // Nie: Mails (auch nicht als Anzahl, harte Regel), Notizen an Meetings, Transkripte, Chat.
 
 export const DEAL_KINDS = ['angelegt', 'spalte', 'projekt', 'zustaendig', 'mitzustaendig_dazu', 'mitzustaendig_weg', 'dringlichkeit', 'faelligkeit', 'titel', 'archiv', 'datei']
@@ -252,6 +255,91 @@ export function reportStats(items, me) {
     terminMinutes: of('termin').reduce((sum, i) => sum + i.minuten, 0),
     termineAllDay: of('termin').filter((i) => i.ganztaegig).length,
   }
+}
+
+// Deals, bei denen die Person mit zuständig ist (cards.mitzustaendig, nicht selbst zuständig), mit
+// ihrem Stand im Zeitraum (Wunsch vom 17.12.2026). Maßgeblich ist, wer heute mit zuständig ist.
+// Stand je Deal, in dieser Reihenfolge geprüft:
+// - erledigt: Spalte der Art „done“, dorthin gewechselt ab Beginn des Zeitraums (früher erledigte fehlen)
+// - ueberfaellig: offene Aktivität oder Fälligkeit des Deals vor dem Stichtag (heute, bei vergangenen
+//   Zeiträumen dessen letzter Tag)
+// - bewegt: im Zeitraum Aktivität angelegt oder erledigt, Notiz, Zeit, Spaltenwechsel oder Änderung
+// - ruhig: nichts davon
+// Archivierte Deals und Deals in archivierten Pipelines zählen nicht.
+export const CO_ORDER = ['ueberfaellig', 'ruhig', 'bewegt', 'erledigt']
+export function coResponsible({ email, from, to, cards = [], stages = [], projects = [], activities = [], notes = [], zeiten = [], now = Date.now() }) {
+  const me = low(email)
+  const b = periodBounds(from, to)
+  const stageById = new Map(stages.map((s) => [s.id, s]))
+  const projectById = new Map(projects.map((p) => [p.id, p]))
+  const today = localDay(new Date(now).toISOString())
+  const lastDay = localDay(new Date(b.end - 1).toISOString())
+  const cutoff = lastDay < today ? lastDay : today
+  // Nachschlagen je Deal
+  const byCard = (rows) => {
+    const m = new Map()
+    for (const r of rows) {
+      if (!r || !r.card_id) continue
+      if (!m.has(r.card_id)) m.set(r.card_id, [])
+      m.get(r.card_id).push(r)
+    }
+    return m
+  }
+  const actsOf = byCard(activities)
+  const notesOf = byCard(notes)
+  const timesOf = byCard(zeiten)
+  const rows = []
+  for (const c of cards) {
+    if (!c || c.archived || low(c.assignee) === me) continue
+    if (!(c.mitzustaendig || []).some((x) => low(x) === me)) continue
+    const project = projectById.get(c.project_id)
+    if (!project || project.archived) continue
+    const stage = stageById.get(c.stage_id) || {}
+    const acts = actsOf.get(c.id) || []
+    // Letzte Bewegung insgesamt und ob es eine im Zeitraum gab
+    const times = [c.updated_at, c.stage_changed_at, c.created_at]
+    for (const a of acts) times.push(a.created_at, a.erledigt_at)
+    for (const n of notesOf.get(c.id) || []) times.push(n.created_at)
+    for (const z of timesOf.get(c.id) || []) times.push(z.ende_at || z.start_at)
+    const stamps = times.map(ms).filter((x) => Number.isFinite(x) && x < b.end)
+    const lastAt = stamps.length ? new Date(Math.max(...stamps)).toISOString() : null
+    const moved = stamps.some((x) => x >= b.start)
+    const open = acts.filter((a) => !a.erledigt_at).sort((x, y) => String(x.faellig || '9').localeCompare(String(y.faellig || '9')))
+    const overdue = open.filter((a) => a.faellig && String(a.faellig).slice(0, 10) < cutoff)
+    const dueOver = !!(c.due_date && String(c.due_date).slice(0, 10) < cutoff)
+    const base = {
+      card_id: c.id,
+      titel: c.title || '',
+      zustaendig: low(c.assignee) || null,
+      pipeline: project.name || '',
+      spalte: stage.name || '',
+      lastAt,
+      naechste: open.find((a) => !a.faellig || String(a.faellig).slice(0, 10) >= cutoff) || null,
+    }
+    if (stage.kind === 'done') {
+      const doneAt = ms(c.stage_changed_at)
+      if (!Number.isFinite(doneAt) || doneAt < b.start) continue
+      if (doneAt < b.end) {
+        rows.push({ ...base, status: 'erledigt', doneAt: c.stage_changed_at })
+        continue
+      }
+    }
+    if (overdue.length || dueOver) {
+      const first = overdue[0] || null
+      rows.push({ ...base, status: 'ueberfaellig', ueberfaellig: first, ueberfaelligSeit: first ? first.faellig : c.due_date, dealFaellig: dueOver ? c.due_date : null, weitere: Math.max(0, overdue.length - 1) })
+    } else rows.push({ ...base, status: moved ? 'bewegt' : 'ruhig' })
+  }
+  const key = (r) => (r.status === 'ueberfaellig' ? String(r.ueberfaelligSeit || '') : r.status === 'ruhig' ? String(r.lastAt || '') : '')
+  rows.sort((x, y) => {
+    const o = CO_ORDER.indexOf(x.status) - CO_ORDER.indexOf(y.status)
+    if (o) return o
+    if (x.status === 'ueberfaellig' || x.status === 'ruhig') return key(x).localeCompare(key(y)) || x.titel.localeCompare(y.titel, 'de')
+    const a = x.status === 'erledigt' ? x.doneAt : x.lastAt
+    const c = y.status === 'erledigt' ? y.doneAt : y.lastAt
+    return String(c || '').localeCompare(String(a || '')) || x.titel.localeCompare(y.titel, 'de')
+  })
+  const count = (st) => rows.filter((r) => r.status === st).length
+  return { rows, total: rows.length, ueberfaellig: count('ueberfaellig'), ruhig: count('ruhig'), bewegt: count('bewegt'), erledigt: count('erledigt') }
 }
 
 // Montag der Woche (JJJJ-MM-TT, Ortszeit)

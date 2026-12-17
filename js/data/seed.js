@@ -1678,3 +1678,51 @@ export function seedSonderkonditionen(db) {
   db.angebote.push(offer)
   db.card_events.push({ id: uid(), card_id: card.id, at, actor: J, kind: 'angebot', detail: JSON.stringify({ angebot_id: offer.id, nummer, version: 1, status: 'entwurf', betrag_cents: preis, neu: true }) })
 }
+
+// Gelesen und ungelesen (87_mail_gelesen.sql): eingegangene Mails der letzten drei Tage sind
+// ungelesen, wie sie bei Gmail ankämen
+export function seedUngelesen(db) {
+  const since = Date.now() - 3 * 86400000
+  for (const m of db.emails || []) {
+    m.ungelesen = m.direction !== 'out' && new Date(m.sent_at).getTime() > since ? [...new Set([m.mailbox, ...(m.mailboxes || [])])] : []
+  }
+}
+
+// Mit zuständig im Tätigkeitsbericht (Wunsch vom 17.12.2026): Anna ist bei allen Deals von Jonas in
+// „Intern Jonas“ weitere zuständige Person, mit jedem Stand einmal (überfällig, ohne Bewegung, in
+// Bewegung, erledigt). Alles erfunden.
+export function seedMitZustaendig(db) {
+  const board = db.projects.find((p) => p.name === 'Intern Jonas' && !p.archived)
+  if (!board) return
+  const stage = (kind) => (db.stages.find((s) => s.project_id === board.id && s.kind === kind) || {}).id
+  const today = todayStr()
+  const card = (title, kind, created, changed, updated) => {
+    const c = {
+      id: uid(), project_id: board.id, stage_id: stage(kind), title, description: null, person_id: null, org_id: null,
+      assignee: J, mitzustaendig: [], priority: null, due_date: null, labels: [], archived: false,
+      created_by: J, created_at: created, updated_at: updated || changed, stage_changed_at: changed,
+    }
+    db.cards.push(c)
+    return c
+  }
+  const act = (c, art, titel, inDays, doneAgo = null) =>
+    db.aktivitaeten.push({
+      id: uid(), owner: J, card_id: c.id, person_id: null, org_id: null, art, titel, faellig: addDays(today, inDays), uhrzeit: null,
+      zustaendig: J, erledigt_at: doneAgo === null ? null : daysAgo(doneAgo, 15), erledigt_von: doneAgo === null ? null : J,
+      created_by: J, created_at: daysAgo(Math.max(doneAgo || 0, 9), 9), updated_at: daysAgo(Math.max(doneAgo || 0, 9), 9),
+    })
+  const rights = card('Zugriffsrechte für Gäste prüfen', 'todo', daysAgo(30), daysAgo(30), daysAgo(9))
+  act(rights, 'aufgabe', 'Liste der geteilten Deals durchgehen', -6)
+  act(rights, 'wiedervorlage', 'Ergebnis mit Anna besprechen', -2)
+  card('Handbuch für Installationspartner aktualisieren', 'later', daysAgo(60), daysAgo(45), daysAgo(40))
+  const backup = card('Rücksicherung der Daten testen', 'done', daysAgo(25), daysAgo(1, 16), daysAgo(1, 16))
+  act(backup, 'aufgabe', 'Testlauf mit Sicherung vom Vortag', -1, 1)
+  const exp = db.cards.find((c) => c.project_id === board.id && c.title === 'Export der Sales-Zahlen')
+  if (exp) act(exp, 'wiedervorlage', 'Spalten mit dem Vertrieb abstimmen', -3)
+  const login = db.cards.find((c) => c.project_id === board.id && c.title === 'Anmeldung mit Google überarbeiten')
+  if (login) act(login, 'termin', 'Abnahme mit Anna', 2)
+  for (const c of db.cards) {
+    if (c.project_id !== board.id || c.archived || c.assignee !== J) continue
+    c.mitzustaendig = [...new Set([...(c.mitzustaendig || []), A])]
+  }
+}

@@ -538,6 +538,54 @@ export function isNewMail(m) {
   const t = new Date(prev).getTime()
   return new Date(m.created_at).getTime() > t && new Date(m.sent_at).getTime() > t - 864e5
 }
+// Gelesen und ungelesen wie in Gmail (87_mail_gelesen.sql): emails.ungelesen nennt die Postfächer,
+// in denen die Mail ungelesen ist. Für mich zählt nur, was in einem Postfach liegt, das ich nutze
+// (mit Auswahl eines Postfachs nur dieses).
+export const isUnreadMail = (m, box = '') => (m.ungelesen || []).some((b) => (box ? b === box : isOwnMailbox(b)))
+export function unreadCount(list, box = '') {
+  let n = 0
+  for (const m of list) if (m.direction !== 'out' && isUnreadMail(m, box)) n++
+  return n
+}
+function patchEmail(id, patch) {
+  state.db = { ...state.db, emails: state.db.emails.map((m) => (m.id === id ? { ...m, ...patch } : m)) }
+  emit()
+}
+// In Gmail und im CRM als gelesen (read true) oder ungelesen markieren. Sofort sichtbar, bei einem
+// Fehler zurück. quiet: beim Öffnen einer Mail ohne Meldung.
+export async function setMailRead(mail, read, { quiet = false } = {}) {
+  if (!mail || isGuest()) return false
+  const current = state.db.emails.find((m) => m.id === mail.id) || mail
+  const before = current.ungelesen || []
+  const mine = new Set(myActiveMailboxes().map((b) => b.address))
+  const boxes = [current.mailbox, ...(current.mailboxes || [])].filter((b) => mine.has(b))
+  if (!boxes.length) return false
+  const next = read ? before.filter((b) => !mine.has(b)) : [...new Set([...before, ...boxes])]
+  if (next.length === before.length && next.every((b) => before.includes(b))) return true
+  patchEmail(mail.id, { ungelesen: next })
+  writeStart()
+  try {
+    const r = await api.mailAction('gelesen', { email_id: mail.id, gelesen: read })
+    if (r && Array.isArray(r.ungelesen)) patchEmail(mail.id, { ungelesen: r.ungelesen })
+    if (!quiet) toast(read ? t('Als gelesen markiert.') : t('Als ungelesen markiert.'))
+    return true
+  } catch (err) {
+    patchEmail(mail.id, { ungelesen: before })
+    if (!quiet) toast(errorText(err), { error: true })
+    return false
+  } finally {
+    writeEnd()
+  }
+}
+// Geöffnet heißt gelesen (wie in Gmail), einmal je Mail und Sitzung
+const autoRead = new Set()
+export function markOpenedRead(mail) {
+  if (!mail || !isUnreadMail(mail) || autoRead.has(mail.id)) return
+  autoRead.add(mail.id)
+  setMailRead(mail, true, { quiet: true }).then((done) => {
+    if (!done) autoRead.delete(mail.id)
+  })
+}
 // „Antwort da“ einer Aufgabe. Ist die Aufgabe lokal schon neuer als die Antwort (Notiz, Spalte,
 // Wiedervorlage verschoben), ist der Hinweis sofort weg, ohne auf die Datenbank zu warten.
 export function answerFor(cardId) {

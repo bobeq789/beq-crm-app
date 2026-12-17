@@ -64,6 +64,9 @@ const PATHS = {
   forward: 'M15 15l5-5-5-5M20 10H10a6 6 0 0 0-6 6v3',
   send: 'M4 12 20 4l-6 16-3-7-7-1zM11 13l9-9',
   inbox: 'M4 13h4l2 3h4l2-3h4M4 13l2.5-8h11l2.5 8v6H4z',
+  // Gelesen und ungelesen (87_mail_gelesen.sql): offener Umschlag, Umschlag mit Punkt
+  mailOpen: 'M4 10l8-5 8 5v9H4zM4 10l8 5 8-5',
+  mailUnread: 'M14 6H4v12h16v-8M4 7l8 6 4.5-3.4M22 5.5a2.5 2.5 0 1 1-5 0 2.5 2.5 0 0 1 5 0z',
   more: 'M5 12h.01M12 12h.01M19 12h.01',
   // Gesicht: Reaktion im Chat
   smile: 'M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18zM8.5 14a4.5 4.5 0 0 0 7 0M9 9.5h.01M15 9.5h.01',

@@ -27,7 +27,10 @@ import {
   toast,
   openedPostfach,
   closedPostfach,
-  isNewMail,
+  isUnreadMail,
+  unreadCount,
+  setMailRead,
+  markOpenedRead,
   loadNoReply,
   dismissNoReply,
   terminLinkFor,
@@ -56,7 +59,8 @@ const fromName = (m) => m.from_name || nameFor(m.from_email)
 
 function shortTime(iso) {
   if (!iso) return ''
-  return iso.slice(0, 10) === todayStr() || new Date(iso).toDateString() === new Date().toDateString() ? fmtTime(iso) : fmtDate(iso)
+  // Wie in Gmail: heute die Uhrzeit, sonst Tag und Monat ohne Wochentag („15. Dez.“)
+  return iso.slice(0, 10) === todayStr() || new Date(iso).toDateString() === new Date().toDateString() ? fmtTime(iso) : fmtDate(iso).replace(/^[^,]+, /, '')
 }
 
 function mailboxesOf(m) {
@@ -78,33 +82,47 @@ async function confirmDeleteMail(mail) {
   return ok && (await deleteMail(mail))
 }
 
-// Neu seit dem letzten Blick: fett mit gefülltem Pfeil, wie ungelesen (Gmail bleibt unberührt).
-// Zwei Formen (Wunsch vom 13.12.2026): schmal neben der Vorschau (drei Zeilen) und breit als
-// eine Zeile (Absender, Betreff mit Anfang des Textes, Zeit). Beim Darüberfahren erscheinen
+// Zeile wie in Gmail (Wunsch vom 16.12.2026): ungelesen fett auf heller Fläche, gelesen normal
+// (87_mail_gelesen.sql, Stand aus Gmail). Zwei Formen (Wunsch vom 13.12.2026): schmal neben der
+// Vorschau (drei Zeilen) und breit als eine Zeile (Absender, Betreff mit Anfang des Textes, Anhänge
+// als Chips darunter, Zeit). Beim Darüberfahren stehen an Stelle der Zeit „Gelesen/Ungelesen“,
 // „Antworten“ und, im eigenen Postfach, „Löschen“.
-function MailItem({ mail, active, onOpen, wide }) {
+function FileChips({ files }) {
+  if (!files.length) return null
+  const shown = files.slice(0, 3)
+  return html`<span class="pf-chips">
+    ${shown.map((f, i) => html`<span class="pf-chip" key=${i}><${Icon} name="paperclip" size=${12} /><span class="pf-chip-name">${f.name}</span></span>`)}
+    ${files.length > shown.length && html`<span class="pf-chip pf-chip-more">+${files.length - shown.length}</span>`}
+  </span>`
+}
+
+function MailItem({ mail, active, onOpen, wide, box }) {
   const out = mail.direction === 'out'
   const who = out ? t('An {who}', { who: (mail.to_emails || []).map(nameFor).join(', ') }) : fromName(mail)
   const files = attachmentsOf(mail)
-  const fresh = isNewMail(mail)
+  const unread = !out && isUnreadMail(mail, box)
   const owned = isOwnedMailbox(mail.mailbox)
   const subject = mail.subject || t('(ohne Betreff)')
   const remove = async () => {
     if ((await confirmDeleteMail(mail)) && active) setParam('mail', null, true)
   }
-  return html`<li class=${'pf-row' + (wide ? ' pf-row-wide' : '')}>
-    <button type="button" class=${'pf-item' + (active ? ' active' : '') + (fresh ? ' pf-new' : '')} aria-current=${active ? 'true' : undefined} onClick=${() => onOpen(mail.id)}>
+  const toggle = () => setMailRead(mail, unread)
+  return html`<li class=${'pf-row' + (wide ? ' pf-row-wide' : '') + (unread ? ' pf-unread' : out ? '' : ' pf-read')}>
+    <button type="button" class=${'pf-item' + (active ? ' active' : '')} aria-current=${active ? 'true' : undefined} onClick=${() => onOpen(mail.id)}>
+      ${unread && html`<span class="sr-only">${t('Ungelesen:')} </span>`}
       ${wide
-        ? html`<span class="pf-who">${fresh && html`<span class="pf-new-mark" aria-label=${t('Neu')}></span>`}${who || t('(unbekannt)')}</span>
-            <span class="pf-wide-main">
-              ${files.length > 0 && html`<${Icon} name="paperclip" size=${14} cls="pf-clip" />`}
-              <span class="pf-wide-subject">${subject}</span>
-              ${mail.snippet && html`<span class="pf-wide-snippet">${mail.snippet}</span>`}
-              <${SpurBadges} mail=${mail} />
+        ? html`<span class="pf-who">${who || t('(unbekannt)')}</span>
+            <span class="pf-wide-col">
+              <span class="pf-wide-main">
+                <span class="pf-wide-subject">${subject}</span>
+                ${mail.snippet && html`<span class="pf-wide-snippet">${mail.snippet}</span>`}
+                <${SpurBadges} mail=${mail} />
+              </span>
+              <${FileChips} files=${files} />
             </span>
             <span class="pf-time">${shortTime(mail.sent_at)}</span>`
         : html`<span class="pf-line1">
-              <span class="pf-who">${fresh && html`<span class="pf-new-mark" aria-label=${t('Neu')}></span>`}${who || t('(unbekannt)')}</span>
+              <span class="pf-who">${who || t('(unbekannt)')}</span>
               <span class="pf-time">${shortTime(mail.sent_at)}</span>
             </span>
             <span class="pf-subject">
@@ -115,6 +133,10 @@ function MailItem({ mail, active, onOpen, wide }) {
             <${SpurBadges} mail=${mail} />`}
     </button>
     <span class="pf-row-actions">
+      ${!out &&
+      html`<button type="button" class="icon-btn" title=${unread ? t('Als gelesen markieren') : t('Als ungelesen markieren')} aria-label=${(unread ? t('Als gelesen markieren') : t('Als ungelesen markieren')) + ': ' + subject} onClick=${toggle}>
+        <${Icon} name=${unread ? 'mailOpen' : 'mailUnread'} size=${17} />
+      </button>`}
       <button type="button" class="icon-btn" title=${t('Antworten')} aria-label=${t('Antworten: {subject}', { subject })} onClick=${() => openCompose({ mode: 'antworten', mail })}><${Icon} name="reply" size=${17} /></button>
       ${owned && html`<button type="button" class="icon-btn pf-row-delete" title=${t('Löschen')} aria-label=${t('Mail löschen: {subject}', { subject })} onClick=${remove}><${Icon} name="trash" size=${17} /></button>`}
     </span>
@@ -129,6 +151,8 @@ function MailReader({ mail, onBack }) {
   useEffect(() => {
     ensureFull('emails', mail.id)
     setShowQuoted(false)
+    // Geöffnet heißt gelesen, auch in Gmail (87_mail_gelesen.sql)
+    markOpenedRead(mail)
   }, [mail.id])
   const loaded = state.full.emails.has(mail.id)
   const parts = loaded ? splitQuoted(htmlToText(mail.body)) : null
@@ -140,6 +164,10 @@ function MailReader({ mail, onBack }) {
   const reply = (mode) => openCompose({ mode, mail })
   const remove = async () => {
     if (await confirmDeleteMail(mail)) (onBack || (() => setParam('mail', null, true)))()
+  }
+  // Wie in Gmail: ungelesen markieren und zurück zur Liste
+  const markUnread = async () => {
+    if (await setMailRead(mail, false)) (onBack || (() => setParam('mail', null, true)))()
   }
   return html`<article class="pf-reader">
     ${onBack && html`<button type="button" class="link-btn pf-back" onClick=${onBack}><${Icon} name="back" size=${16} /> ${t('Zurück zur Liste')}</button>`}
@@ -154,6 +182,8 @@ function MailReader({ mail, onBack }) {
       <button type="button" class="btn btn-small" onClick=${() => reply('antworten')}><${Icon} name="reply" size=${16} /> ${t('Antworten')}</button>
       <button type="button" class="btn btn-small" onClick=${() => reply('allen')}><${Icon} name="replyAll" size=${16} /> ${t('Allen antworten')}</button>
       <button type="button" class="btn btn-small" onClick=${() => reply('weiter')}><${Icon} name="forward" size=${16} /> ${t('Weiterleiten')}</button>
+      ${mail.direction !== 'out' &&
+      html`<button type="button" class="btn btn-small" onClick=${markUnread}><${Icon} name="mailUnread" size=${16} /> ${t('Als ungelesen markieren')}</button>`}
       ${owned && html`<button type="button" class="btn btn-small btn-danger-text" onClick=${remove}><${Icon} name="trash" size=${16} /> ${t('Löschen')}</button>`}
       ${!isDemo &&
       own &&
@@ -239,8 +269,9 @@ export function PostfachPage() {
   const [limit, setLimit] = useState(PAGE)
   const [syncing, setSyncing] = useState(false)
   // Ansicht am Rechner (Wunsch vom 13.12.2026): „Vorschau“ (Liste links, Mail rechts) oder „Liste“
-  // (ganze Breite, die Mail öffnet sich an ihrer Stelle). Je Gerät gemerkt, am Handy immer Liste.
-  const [view, setView] = useState(() => (local.get('beqcrm-postfach-ansicht', 'vorschau') === 'liste' ? 'liste' : 'vorschau'))
+  // (ganze Breite wie in Gmail, die Mail öffnet sich an ihrer Stelle). Je Gerät gemerkt, am Handy
+  // immer Liste. Seit 16.12.2026 ist „Liste“ der Standard (Wunsch: aussehen wie Gmail).
+  const [view, setView] = useState(() => (local.get('beqcrm-postfach-ansicht', 'liste') === 'vorschau' ? 'vorschau' : 'liste'))
   const changeView = (v) => {
     setView(v)
     local.set('beqcrm-postfach-ansicht', v)
@@ -259,8 +290,11 @@ export function PostfachPage() {
   const boxes = myActiveMailboxes()
   const mine = myActiveMailboxes()
 
+  // Ungelesene je Ordner, wie die Zahl an „Posteingang“ in Gmail
+  const inBox = state.db.emails.filter((m) => !box || mailboxesOf(m).includes(box))
+  const unreadIn = unreadCount(inBox, box)
   const list = state.db.emails
-    .filter((m) => (folder === 'eingang' ? m.direction !== 'out' : folder === 'gesendet' ? m.direction === 'out' : true))
+    .filter((m) => (folder === 'eingang' ? m.direction !== 'out' : folder === 'gesendet' ? m.direction === 'out' : folder === 'ungelesen' ? m.direction !== 'out' && isUnreadMail(m, box) : true))
     .filter((m) => !box || mailboxesOf(m).includes(box))
     .filter((m) => !query || matches(query, m.subject, m.from_name, m.from_email, (m.to_emails || []).join(' '), m.snippet))
     .sort((a, b) => String(b.sent_at).localeCompare(String(a.sent_at)))
@@ -292,7 +326,7 @@ export function PostfachPage() {
     : html`<section class="pf-list" aria-label=${t('Mails')}>
     ${list.length === 0
       ? html`<${Empty}>${state.db.emails.length ? t('Keine Mails für diese Auswahl.') : boxes.length ? t('Noch keine Mails. Der erste Abgleich läuft in den nächsten Minuten.') : t('Noch kein Postfach verbunden. Unter Einstellungen, „Postfächer und Kalender“ verbindest du deins.')}<//>`
-      : html`<ul class="pf-items">${list.slice(0, limit).map((m) => html`<${MailItem} key=${m.id} mail=${m} active=${m.id === selectedId} onOpen=${open} wide=${wide} />`)}</ul>
+      : html`<ul class="pf-items">${list.slice(0, limit).map((m) => html`<${MailItem} key=${m.id} mail=${m} active=${m.id === selectedId} onOpen=${open} wide=${wide} box=${box} />`)}</ul>
           ${list.length > limit && html`<button type="button" class="link-btn pf-more" onClick=${() => setLimit(limit + PAGE)}>${t('Ältere anzeigen ({n})', { n: list.length - limit })}</button>`}`}
   </section>`
 
@@ -313,9 +347,10 @@ export function PostfachPage() {
           setLimit(PAGE)
         }}
         options=${[
-          { value: 'eingang', label: t('Eingang') },
+          { value: 'eingang', label: t('Eingang'), count: unreadIn },
           { value: 'gesendet', label: t('Gesendet') },
           { value: 'alle', label: t('Alle') },
+          { value: 'ungelesen', label: t('Ungelesen') },
           { value: 'ohne', label: t('Ohne Antwort') },
         ]}
       />

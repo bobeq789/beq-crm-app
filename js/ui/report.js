@@ -10,9 +10,9 @@
 import { html, render, useState, useEffect } from '../lib/preact.js'
 import { Icon } from '../lib/icons.js'
 import { fmtDate, fmtEuro, fmtTime, todayStr, addDays, norm, local } from '../lib/util.js'
-import { buildReport, periodBounds, timeSummary } from '../lib/report.js'
+import { buildReport, periodBounds, timeSummary, coResponsible } from '../lib/report.js'
 import { hm } from '../lib/zeiten.js'
-import { state, isAdmin, myEmail, memberName, getCard, getPerson, getOrg, activityKind, resultsFor, fetchReportEvents, fetchReportMeetings, fetchReportCalendar, canSeeCalendarsOf, calendarScopeOf } from '../store.js'
+import { state, isAdmin, myEmail, memberName, memberShort, getCard, getPerson, getOrg, activityKind, resultsFor, fetchReportEvents, fetchReportMeetings, fetchReportCalendar, canSeeCalendarsOf, calendarScopeOf } from '../store.js'
 import { openCard, openEvent, navigate } from '../router.js'
 import { Tile, Empty, Field, Segmented, Avatar } from './common.js'
 import { fmtSeconds } from './calls.js'
@@ -205,9 +205,57 @@ function TimeSummary({ report, links }) {
   </section>`
 }
 
+// Deals, bei denen die Person mit zuständig ist (Wunsch vom 17.12.2026, coResponsible() in
+// lib/report.js): Stand je Deal im Zeitraum, Überfälliges und Deals ohne Bewegung zuerst
+const CO_LABEL = { ueberfaellig: 'Überfällig', ruhig: 'Ohne Bewegung', bewegt: 'In Bewegung', erledigt: 'Erledigt' }
+function coStateText(r) {
+  if (r.status === 'erledigt') return t('Erledigt am {date}', { date: fmtDate(r.doneAt) })
+  if (r.status === 'ueberfaellig') {
+    const a = r.ueberfaellig
+    const main = a
+      ? t('{kind} {q} seit {date} überfällig', { kind: activityKind(a.art).label, q: quote(a.titel || activityKind(a.art).label), date: fmtDate(a.faellig) })
+      : t('Deal seit {date} fällig', { date: fmtDate(r.dealFaellig) })
+    const more = r.weitere === 1 ? t('1 weitere überfällige Aktivität') : r.weitere > 1 ? t('{n} weitere überfällige Aktivitäten', { n: r.weitere }) : ''
+    return [main, more].filter(Boolean).join(' · ')
+  }
+  const last = r.lastAt ? t('zuletzt am {date}', { date: fmtDate(r.lastAt) }) : ''
+  if (r.status === 'ruhig') return [t('Im Zeitraum nichts passiert'), last].filter(Boolean).join(', ')
+  const next = r.naechste ? t('Nächster Schritt: {kind} {date}', { kind: activityKind(r.naechste.art).label, date: r.naechste.faellig ? t('am {date}', { date: fmtDate(r.naechste.faellig) }) : t('ohne Datum') }) : t('Kein nächster Schritt geplant')
+  return [last ? t('Zuletzt bewegt am {date}', { date: fmtDate(r.lastAt) }) : '', next].filter(Boolean).join(' · ')
+}
+
+function CoResponsible({ co, links, name }) {
+  if (!co || !co.total) return ''
+  const parts = [
+    co.ueberfaellig ? t('{n} überfällig', { n: co.ueberfaellig }) : '',
+    co.ruhig ? t('{n} ohne Bewegung', { n: co.ruhig }) : '',
+    co.bewegt ? t('{n} in Bewegung', { n: co.bewegt }) : '',
+    co.erledigt ? t('{n} erledigt', { n: co.erledigt }) : '',
+  ].filter(Boolean)
+  return html`<section class="rp-co" aria-label=${t('Mit zuständig')}>
+    <h3 class="rp-day-head rp-sum-head">${t('Mit zuständig')} <span class="muted">${co.total === 1 ? t('1 Deal') : t('{n} Deals', { n: co.total })} · ${parts.join(', ')}</span></h3>
+    <p class="muted small rp-co-intro">${t('Deals, bei denen {name} als weitere zuständige Person eingetragen ist, mit ihrem Stand im Zeitraum.', { name })}</p>
+    <ul class="rp-list">
+      ${co.rows.map((r) => {
+        const card = getCard(r.card_id)
+        const title = links && card ? html`<button type="button" class="rp-target ct-link" onClick=${() => openCard(card.id)}>${r.titel}</button>` : r.titel
+        const holder = r.zustaendig ? memberName(r.zustaendig) || r.zustaendig : t('niemand')
+        return html`<li class=${'rp-co-item rp-co-' + r.status} key=${r.card_id}>
+          <span class=${'badge rp-co-badge' + (r.status === 'ueberfaellig' ? ' due-overdue' : r.status === 'erledigt' ? ' termin-won' : r.status === 'ruhig' ? ' rp-co-quiet' : '')}>${t(CO_LABEL[r.status])}</span>
+          <span class="rp-what">
+            <strong>${title}</strong>
+            <span class="rp-for muted"> · ${t('zuständig {person}', { person: holder })}${r.zustaendig ? html` <span class="rp-co-short">(${memberShort(r.zustaendig)})</span>` : ''} · ${r.pipeline} / ${stageLabel(r.spalte)}</span>
+            <span class="rp-detail">${coStateText(r)}</span>
+          </span>
+        </li>`
+      })}
+    </ul>
+  </section>`
+}
+
 // Der Bericht selbst, auf der Seite (mit Links) und im Druck (ohne)
 // calendar: true, wenn die Termine der Person drin sind, false, wenn ich ihre Kalender nicht sehen darf
-export function ReportDoc({ report, email, from, to, links = true, calendar = false, createdAt = new Date().toISOString() }) {
+export function ReportDoc({ report, co = null, email, from, to, links = true, calendar = false, createdAt = new Date().toISOString() }) {
   const s = report.stats
   const name = memberName(email) || email
   return html`<article class="rp-doc">
@@ -234,8 +282,11 @@ export function ReportDoc({ report, email, from, to, links = true, calendar = fa
       <${Stat} label=${t('Meetings')} value=${s.meetings} sub=${s.meetingMinutes ? t('{n} Minuten', { n: s.meetingMinutes }) : ''} />
       ${calendar && html`<${Stat} label=${t('Termine im Kalender')} value=${s.termine} sub=${[s.terminMinutes ? t('{d} Std.', { d: hm(s.terminMinutes) }) : '', s.termineAllDay ? (s.termineAllDay === 1 ? t('1 ganztägig') : t('{n} ganztägig', { n: s.termineAllDay })) : ''].filter(Boolean).join(', ')} />`}
       ${s.timeMinutes > 0 && html`<${Stat} label=${t('Erfasste Zeit')} value=${t('{d} Std.', { d: hm(s.timeMinutes) })} sub=${s.timeEntries === 1 ? t('1 Eintrag') : t('{n} Einträge', { n: s.timeEntries })} />`}
+      ${co && co.total > 0 && html`<${Stat} label=${t('Mit zuständig')} value=${co.total} sub=${[co.ueberfaellig ? t('{n} überfällig', { n: co.ueberfaellig }) : '', co.ruhig ? t('{n} ohne Bewegung', { n: co.ruhig }) : ''].filter(Boolean).join(', ')} />`}
       <${Stat} label=${t('Tage mit Tätigkeiten')} value=${s.activeDays} />
     </section>
+
+    <${CoResponsible} co=${co} links=${links} name=${name} />
 
     ${s.timeMinutes > 0 && html`<${TimeSummary} report=${report} links=${links} />`}
 
@@ -261,7 +312,7 @@ export function ReportDoc({ report, email, from, to, links = true, calendar = fa
             </ul>
           </section>`
         )}
-    <p class="rp-foot muted small">${t('Enthält Deals, Aktivitäten, Notizen, Anrufe, erfasste Zeiten und Meetings (gekürzte Zusammenfassung) aus dem CRM. Mails, Transkripte und Chat sind nicht enthalten. Private Meetings stehen nur drin, wenn du sie selbst sehen darfst.')}</p>
+    <p class="rp-foot muted small">${t('Enthält Deals, Aktivitäten, Notizen, Anrufe, erfasste Zeiten und Meetings (gekürzte Zusammenfassung) aus dem CRM. „Mit zuständig“ zeigt den heutigen Stand der Zuständigkeit. Mails, Transkripte und Chat sind nicht enthalten. Private Meetings stehen nur drin, wenn du sie selbst sehen darfst.')}</p>
     <p class="rp-foot rp-cal-foot muted small">
       ${calendar
         ? t('Termine: aus den im CRM verbundenen Kalendern, die schon begonnen haben. Aus dem eigenen Kalender alle außer abgesagten, aus anderen Kalendern nur mit Einladung. Nur Titel, Zeit und Zahl der Gäste. Ob jemand wirklich teilgenommen hat, weiß der Kalender nicht.')
@@ -346,6 +397,10 @@ export function ActivityReport({ initialEmail = '' }) {
       ? buildReport({ email, from: range.from, to: range.to, events, activities: state.db.aktivitaeten || [], notes: state.db.notes || [], deals: state.db.deals || [], meetings, zeiten: state.db.zeiten || [], termine })
       : null
 
+  const co = valid
+    ? coResponsible({ email, from: range.from, to: range.to, cards: state.db.cards || [], stages: state.db.stages || [], projects: state.db.projects || [], activities: state.db.aktivitaeten || [], notes: state.db.notes || [], zeiten: state.db.zeiten || [] })
+    : null
+
   return html`<div class="rp">
     <${Tile} title="Tätigkeitsbericht" cls="rp-controls">
       <div class="rp-form">
@@ -366,7 +421,7 @@ export function ActivityReport({ initialEmail = '' }) {
         </div>
       </div>
       <div class="rp-actions">
-        <button type="button" class="btn btn-primary" disabled=${!report} onClick=${() => printReport({ report, email, from: range.from, to: range.to, calendar })}>
+        <button type="button" class="btn btn-primary" disabled=${!report} onClick=${() => printReport({ report, co, email, from: range.from, to: range.to, calendar })}>
           <${Icon} name="file" size=${16} /> ${t('Als PDF')}
         </button>
         <span class="muted small">${t('Öffnet den Druckdialog. Dort „Als PDF sichern“ wählen.')}</span>
@@ -379,6 +434,6 @@ export function ActivityReport({ initialEmail = '' }) {
         ? html`<p class="form-error">${t('Der Bericht lässt sich gerade nicht laden. Bitte gleich noch einmal versuchen.')}</p>`
         : !report
           ? html`<p class="muted">${t('Wird geladen …')}</p>`
-          : html`<div class="rp-preview"><${ReportDoc} report=${report} email=${email} from=${range.from} to=${range.to} calendar=${calendar} /></div>`}
+          : html`<div class="rp-preview"><${ReportDoc} report=${report} co=${co} email=${email} from=${range.from} to=${range.to} calendar=${calendar} /></div>`}
   </div>`
 }
