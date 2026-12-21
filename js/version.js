@@ -4,4 +4,4 @@
 // update.js las die geladene Version früher beim Start aus sw.js im Netz. Kam die App selbst aus dem
 // Zwischenspeicher (kurz kein Netz, Handy aufgeweckt), sw.js aber schon neu vom Server, hielt sich die
 // alte Fassung für aktuell und lud nie neu. Jetzt weiß der Code selbst, welche Fassung er ist.
-export const APP_VERSION = 'beqcrm-v106'
+export const APP_VERSION = 'beqcrm-v107'

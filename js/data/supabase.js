@@ -76,13 +76,34 @@ export async function createSupabaseApi(config) {
     return data
   }
 
+  // Vorübergehende Fehler beim Laden (Befund vom 21.12.2026): Während des Google-Abgleichs bricht die
+  // Datenbank einzelne Abfragen nach 8 Sekunden ab (57014, Antwort 500), dazu Netzfehler und 502 bis 504.
+  // Weil der Start alle Tabellen braucht, sah das wie eine gescheiterte Anmeldung aus. Solche Fehler
+  // versucht die App bis zu dreimal nach kurzer Pause erneut. Fehlende Rechte und Anmeldung nie.
+  function isTransientError(res) {
+    const e = res.error
+    if (!e) return false
+    if (e.code === '57014') return true
+    if (res.status >= 500 || res.status === 0) return true
+    return /failed to fetch|network|timeout|load failed/i.test(e.message || '')
+  }
+  const RETRY_WAIT_MS = [1500, 4000, 8000]
+  async function withRetry(run) {
+    for (let attempt = 0; ; attempt++) {
+      const res = await run()
+      if (!isTransientError(res) || attempt >= RETRY_WAIT_MS.length) return res
+      await new Promise((resolve) => setTimeout(resolve, RETRY_WAIT_MS[attempt]))
+    }
+  }
+
   // Supabase liefert höchstens 1000 Zeilen auf einmal, deshalb seitenweise laden
   async function fetchAll(table) {
     const pageSize = 1000
     let from = 0
     let rows = []
     for (;;) {
-      const data = check(await client.from(table).select(LIST_COLUMNS[table] || '*').range(from, from + pageSize - 1))
+      const page = from
+      const data = check(await withRetry(() => client.from(table).select(LIST_COLUMNS[table] || '*').range(page, page + pageSize - 1)))
       rows = rows.concat(data)
       if (data.length < pageSize) return rows
       from += pageSize
