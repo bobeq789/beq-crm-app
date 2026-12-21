@@ -1246,7 +1246,7 @@ export async function saveInternEntry(entry, { file = null, image = null, remove
     titel: entry.titel,
     beschreibung: entry.beschreibung || null,
     art: entry.art,
-    url: entry.art === 'link' ? entry.url : null,
+    url: entry.url || null,
     bereich: entry.bereich || null,
     stichworte: entry.stichworte || [],
     sort: entry.sort === '' || entry.sort == null ? null : Number(entry.sort),

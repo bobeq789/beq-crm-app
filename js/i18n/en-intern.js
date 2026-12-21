@@ -58,4 +58,13 @@ export const EN_INTERN = {
   "Ein Eintrag ist ein Link oder eine Datei.": "An entry is either a link or a file.",
   "Die Datei fehlt oder liegt nicht beim Eintrag. Bitte noch einmal hochladen.": "The file is missing or does not belong to the entry. Please upload it again.",
   "Das Vorschaubild liegt nicht beim Eintrag. Bitte noch einmal hochladen.": "The preview image does not belong to the entry. Please upload it again.",
+  "Online ansehen": "View online",
+  "Datei und Online-Ansicht": "File and online view",
+  "PDF öffnen": "Open PDF",
+  "Öffnen": "Open",
+  "Schließen": "Close",
+  "Online ansehen öffnet {domain} in einem neuen Tab.": "View online opens {domain} in a new tab.",
+  "Zusätzlicher Link (optional)": "Additional link (optional)",
+  "Zum Beispiel die öffentliche Ansicht der Präsentation. Steht als „Online ansehen“ im Fenster der Kachel.": "For example the public view of the presentation. Shows as “View online” in the tile window.",
+  "Bitte den zusätzlichen Link mit https:// eintragen.": "Please enter the additional link starting with https://.",
 }

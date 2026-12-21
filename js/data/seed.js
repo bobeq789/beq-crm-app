@@ -1024,7 +1024,7 @@ export function seedIntern() {
       titel: fields.titel,
       beschreibung: fields.beschreibung || null,
       art: file ? 'datei' : 'link',
-      url: file ? null : fields.url,
+      url: fields.url || null,
       datei_pfad: null,
       datei_name: null,
       datei_groesse: null,
@@ -1064,7 +1064,7 @@ export function seedIntern() {
     { file: { name: 'Gespraechsleitfaden_Erstkontakt.pdf', size: 248 * 1024, type: 'application/pdf' } }
   )
   add(
-    { titel: 'Präsentationsvorlage', beschreibung: 'Folienmaster mit Logo, Farben und Schrift.', bereich: 'Vorlagen', stichworte: ['folien', 'präsentation', 'master'], tage: 12 },
+    { titel: 'Präsentationsvorlage', beschreibung: 'Folienmaster mit Logo, Farben und Schrift.', url: 'https://praesentation.example.com/vorlage', bereich: 'Vorlagen', stichworte: ['folien', 'präsentation', 'master'], tage: 12 },
     { image: ['#27836B', '#FFFFFF', 'P'], file: { name: 'Praesentationsvorlage.pptx', size: Math.round(3.4 * 1024 * 1024), type: 'application/vnd.openxmlformats-officedocument.presentationml.presentation' } }
   )
   add(

@@ -79,7 +79,7 @@ export function InternPage() {
   const shown = all
     .filter((e) => art === 'alle' || (art === 'links' ? e.art === 'link' : e.art === 'datei'))
     .filter((e) => !area || (e.bereich || NO_AREA) === area)
-    .filter((e) => matches(query, e.titel, e.beschreibung, e.bereich, e.stichworte, e.datei_name, e.art === 'link' ? linkDomain(e.url) : ''))
+    .filter((e) => matches(query, e.titel, e.beschreibung, e.bereich, e.stichworte, e.datei_name, e.url ? linkDomain(e.url) : ''))
   const groups = [...new Set(shown.map((e) => e.bereich || NO_AREA))].sort(areaOrder).map((a) => ({
     area: a,
     items: shown.filter((e) => (e.bereich || NO_AREA) === a).sort(entryOrder),
@@ -146,8 +146,12 @@ export function InternPage() {
 }
 
 function InternTile({ entry, admin, onEdit }) {
+  const [details, setDetails] = useState(false)
   const img = internImageUrl(entry.bild_pfad)
   const isLink = entry.art === 'link'
+  // Datei mit zusätzlichem Link (88_intern_datei_link.sql): eine Kachel, ein Klick öffnet ein
+  // Fenster mit Erklärung, PDF und Link (Wunsch vom 21.12.2026, nicht je Teil eine Kachel)
+  const both = !isLink && !!entry.url
   const inner = html`<div class="intern-thumb">
       ${img ? html`<img src=${img} alt="" loading="lazy" />` : html`<${Icon} name=${isLink ? 'link' : 'file'} size=${36} />`}
     </div>
@@ -157,18 +161,62 @@ function InternTile({ entry, admin, onEdit }) {
       <span class="intern-meta">
         ${isLink
           ? html`<${Icon} name="external" size=${14} /> <span class="intern-meta-text">${linkDomain(entry.url)}</span>`
-          : html`<${Icon} name="file" size=${14} /> <span class="intern-meta-text">${fileMeta(entry)}</span>`}
+          : both
+            ? html`<${Icon} name="file" size=${14} /> <span class="intern-meta-text">${t('Datei und Online-Ansicht')}</span>`
+            : html`<${Icon} name="file" size=${14} /> <span class="intern-meta-text">${fileMeta(entry)}</span>`}
       </span>
     </div>`
   return html`<li class=${admin ? 'intern-tile can-edit' : 'intern-tile'}>
     ${isLink
       ? html`<a class="intern-open" href=${entry.url} target="_blank" rel="noopener noreferrer" title=${t('Öffnet in einem neuen Tab')}>${inner}</a>`
-      : html`<button type="button" class="intern-open" onClick=${() => openInternFile(entry)} title=${t('Datei öffnen')}>${inner}</button>`}
+      : both
+        ? html`<button type="button" class="intern-open" onClick=${() => setDetails(true)} title=${t('Öffnen')}>${inner}</button>`
+        : html`<button type="button" class="intern-open" onClick=${() => openInternFile(entry)} title=${t('Datei öffnen')}>${inner}</button>`}
     ${admin &&
     html`<button type="button" class="icon-btn intern-edit" aria-label=${t('„{name}“ bearbeiten', { name: entry.titel })} title=${t('Bearbeiten')} onClick=${onEdit}>
       <${Icon} name="edit" size=${18} />
     </button>`}
+    ${details &&
+    html`<${InternDetails}
+      entry=${entry}
+      admin=${admin}
+      onClose=${() => setDetails(false)}
+      onEdit=${() => {
+        setDetails(false)
+        onEdit()
+      }}
+    />`}
   </li>`
+}
+
+// Fenster zu einem Eintrag mit Datei und Link: Erklärung, „PDF öffnen“ und „Online ansehen“
+function InternDetails({ entry, admin, onClose, onEdit }) {
+  const img = internImageUrl(entry.bild_pfad)
+  const isPdf = /\.pdf$/i.test(entry.datei_name || '') || entry.datei_typ === 'application/pdf'
+  return html`<${Modal}
+    title=${entry.titel}
+    onClose=${onClose}
+    footer=${html`${admin &&
+      html`<button type="button" class="btn intern-delete" onClick=${onEdit}><${Icon} name="edit" size=${16} /> ${t('Bearbeiten')}</button>`}
+      <button type="button" class="btn" onClick=${onClose}>${t('Schließen')}</button>`}
+  >
+    <div class="intern-details">
+      ${img && html`<img class="intern-details-img" src=${img} alt="" />`}
+      ${entry.beschreibung && html`<p class="intern-details-text">${entry.beschreibung}</p>`}
+      <div class="intern-details-actions">
+        <button type="button" class="btn btn-primary" onClick=${() => openInternFile(entry)}>
+          <${Icon} name="file" size=${16} /> ${isPdf ? t('PDF öffnen') : t('Datei öffnen')}
+        </button>
+        <a class="btn" href=${entry.url} target="_blank" rel="noopener noreferrer">
+          <${Icon} name="external" size=${16} /> ${t('Online ansehen')}
+        </a>
+      </div>
+      <p class="intern-details-meta muted">
+        ${fileMeta(entry)}<br />
+        ${t('Online ansehen öffnet {domain} in einem neuen Tab.', { domain: linkDomain(entry.url) })}
+      </p>
+    </div>
+  <//>`
 }
 
 // Link-Adresse ergänzen: ohne Schema kommt https:// davor, http:// bleibt (die Datenbank lehnt es ab)
@@ -241,6 +289,7 @@ function InternForm({ entry, onClose }) {
     if (!titel.trim()) return setError(t('Bitte einen Titel eintragen.'))
     if (art === 'link' && !/^https:\/\/[^\s/]+\.[^\s]+$/i.test(link)) return setError(t('Bitte eine Link-Adresse mit https:// eintragen.'))
     if (art === 'datei' && !file && !hasStoredFile) return setError(t('Bitte eine Datei auswählen.'))
+    if (art === 'datei' && link && !/^https:\/\/[^\s/]+\.[^\s]+$/i.test(link)) return setError(t('Bitte den zusätzlichen Link mit https:// eintragen.'))
     if (sort !== '' && !/^-?\d{1,6}$/.test(sort.trim())) return setError(t('Reihenfolge bitte als ganze Zahl.'))
     setBusy(true)
     setError('')
@@ -343,6 +392,9 @@ function InternForm({ entry, onClose }) {
               />
             </div>
             ${hasStoredFile && file && html`<p class="field-hint">${t('Beim Speichern ersetzt die neue Fassung die alte. Kachel und Link bleiben gleich.')}</p>`}
+          <//>
+          <${Field} label=${t('Zusätzlicher Link (optional)')} htmlFor="intern-url" hint=${t('Zum Beispiel die öffentliche Ansicht der Präsentation. Steht als „Online ansehen“ im Fenster der Kachel.')}>
+            <input id="intern-url" type="url" inputmode="url" placeholder="https://" value=${url} onInput=${(e) => setUrl(e.target.value)} />
           <//>`}
       <div class="field-grid">
         <${Field} label=${t('Bereich')} htmlFor="intern-bereich">

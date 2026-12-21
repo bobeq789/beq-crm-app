@@ -948,7 +948,9 @@ export function internEntryCheck(row, old, me) {
     if (!/^https:\/\/[^\s/]+\.[^\s]+$/i.test(r.url)) throw dbError('demo', 'Bitte eine Link-Adresse mit https:// eintragen.')
     r.datei_pfad = r.datei_name = r.datei_groesse = r.datei_typ = null
   } else {
-    r.url = null
+    // seit 88_intern_datei_link.sql: Datei darf zusätzlich einen https-Link haben
+    r.url = String(r.url || '').trim() || null
+    if (r.url && !/^https:\/\/[^\s/]+\.[^\s]+$/i.test(r.url)) throw dbError('demo', 'Bitte den zusätzlichen Link mit https:// eintragen.')
     if (!new RegExp('^' + r.id + '/[0-9]{1,20}-[^/]+$').test(r.datei_pfad || '')) throw dbError('demo', 'Die Datei fehlt oder liegt nicht beim Eintrag. Bitte noch einmal hochladen.')
     r.datei_name = String(r.datei_name || '').trim() || r.datei_pfad.replace(/^[^/]+\/[0-9]+-/, '')
   }
