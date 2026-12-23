@@ -1726,3 +1726,54 @@ export function seedMitZustaendig(db) {
     c.mitzustaendig = [...new Set([...(c.mitzustaendig || []), A])]
   }
 }
+
+// Website-Zahlen (92_website.sql): erfundene Tage für Wix, Search Console und Suchbegriffe bis gestern.
+// Messlücke und Umstellung wie im echten Sheet (01.12. bis 22.12.2026 ohne Besuche, ab 23.12.2026 weniger).
+export function seedWebsite(db, today = todayStr()) {
+  const wave = (d, k) => {
+    let h = 0
+    for (const c of d + k) h = (h * 31 + c.charCodeAt(0)) % 1000
+    return h / 1000
+  }
+  const end = addDays(today, -1)
+  const wix = []
+  const tage = []
+  const such = []
+  const terms = ['beq hub', 'wlan sensing', 'netzwerkplatz', 'smart building sensor', 'präsenzerkennung wlan', 'beq erfahrungen', 'gebäude sensorik', 'mqube']
+  const pages = ['https://www.example.com/', 'https://www.example.com/technik', 'https://www.example.com/partner', 'https://www.example.com/kontakt']
+  for (let i = 119; i >= 0; i--) {
+    const d = addDays(end, -i)
+    const weekend = [0, 6].includes(new Date(d + 'T12:00:00').getDay())
+    const gap = d >= '2026-12-01' && d <= '2026-12-22'
+    const factor = d >= '2026-12-23' ? 0.45 : 1
+    const visits = Math.round((weekend ? 20 : 36) * factor * (0.7 + wave(d, 'v') * 0.6))
+    wix.push({
+      datum: d,
+      besuche: gap ? null : visits,
+      besucher: gap ? null : Math.round(visits * 0.88),
+      formulare: wave(d, 'f') > 0.82 ? 1 : 0,
+      kontaktklicks: wave(d, 'k') > 0.7 ? 1 + Math.round(wave(d, 'k2')) : 0,
+    })
+    if (i < 90) {
+      const imp = Math.round(140 + wave(d, 'i') * 120 + (90 - i))
+      const clicks = Math.round(imp * (0.02 + wave(d, 'c') * 0.03))
+      tage.push({ datum: d, klicks: clicks, impressionen: imp, ctr: imp ? clicks / imp : 0, position: Math.round((6 + wave(d, 'p') * 8) * 10) / 10 })
+      terms.forEach((term, j) => {
+        const ti = Math.round((imp / (j + 2)) * (0.4 + wave(d, term) * 0.5))
+        if (ti < 3) return
+        const tc = Math.round(ti * (0.04 - j * 0.004) * (0.5 + wave(d, term + 'c')))
+        such.push({ datum: d, seite: pages[j % pages.length], suchbegriff: term, klicks: Math.max(0, tc), impressionen: ti, ctr: ti ? Math.max(0, tc) / ti : 0, position: Math.round((2 + j * 1.3 + wave(d, term + 'p') * 3) * 10) / 10 })
+      })
+    }
+  }
+  db.website_wix = wix
+  db.website_tage = tage
+  db.website_suchbegriffe = such
+  const now = new Date().toISOString()
+  db.website_stand = [
+    { quelle: 'CRM-Abruf', status: `ok, ${wix.length} Tage Wix, ${tage.length} Tage Search Console, ${such.length} Suchbegriffe`, fehler: false, aktualisiert_at: now },
+    { quelle: 'Letzter Abruf', status: end + ' 06:12', fehler: false, aktualisiert_at: now },
+    { quelle: 'Search Console', status: 'ok, Daten bis ' + addDays(end, -2), fehler: false, aktualisiert_at: now },
+    { quelle: 'Wix', status: 'ok, Daten bis ' + end, fehler: false, aktualisiert_at: now },
+  ]
+}

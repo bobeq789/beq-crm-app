@@ -1,7 +1,7 @@
 // Demo-Modus: Daten liegen nur in diesem Browser (localStorage). Gleiche Schnittstelle wie supabase.js.
 // Mit ?demo&gast sieht man die App so, wie ein Gast sie sieht.
 import { local, matches, uid, todayStr, fmtEuro } from '../lib/util.js'
-import { buildSeed, seedPins, seedIntern, seedTemplates, seedTermine, seedAnrufe, seedKalender, seedCloudTalk, seedWerbekosten, demoAdCostRows, seedAnzeigen, demoAdRows, seedZeiten, seedAngebote, seedSonderkonditionen, seedUngelesen, seedMitZustaendig, seedMeetingVisibility, seedTranscripts, DEMO_FIREFLIES, DEMO_DOCS, DEMO_ME, DEMO_GUEST, DEMO_TEAM } from './seed.js'
+import { buildSeed, seedPins, seedIntern, seedTemplates, seedTermine, seedAnrufe, seedKalender, seedCloudTalk, seedWerbekosten, demoAdCostRows, seedWebsite, seedAnzeigen, demoAdRows, seedZeiten, seedAngebote, seedSonderkonditionen, seedUngelesen, seedMitZustaendig, seedMeetingVisibility, seedTranscripts, DEMO_FIREFLIES, DEMO_DOCS, DEMO_ME, DEMO_GUEST, DEMO_TEAM } from './seed.js'
 import { firefliesId, parseFirefliesMail, formatSentences } from '../lib/fireflies.js'
 import {
   prepareInsert,
@@ -136,6 +136,12 @@ export function createDemoApi({ asGuest = false, asMember = null } = {}) {
   if (!db.werbekosten_demo) {
     seedWerbekosten(db)
     db.werbekosten_demo = true
+    local.set(KEY, db)
+  }
+  // Website-Zahlen (92_website.sql) für ältere Demo-Stände
+  if (!db.website_demo) {
+    seedWebsite(db)
+    db.website_demo = true
     local.set(KEY, db)
   }
   // Meeting-Zusammenfassung als Notiz am Deal (84_meeting_notiz.sql) für ältere Demo-Stände
@@ -1385,6 +1391,19 @@ export function createDemoApi({ asGuest = false, asMember = null } = {}) {
       db.meta_abruf = { zuletzt_at: new Date().toISOString(), ok: true, fehler: null, von, bis: todayStr(), zeilen: rows.length }
       save()
       return { ok: true, zeilen: rows.length, von, bis: todayStr() }
+    },
+    // Website-Zahlen wie 92_website.sql: alle im Team, Gäste nichts. Mit ?webfehler meldet „Info“ einen Fehler.
+    async websiteData() {
+      if (asGuest) return null
+      const stand = clone(db.website_stand || [])
+      if (new URLSearchParams(location.search).has('webfehler')) stand.push({ quelle: 'Search Console', status: 'FEHLER: Zugriff verweigert (Probe)', fehler: true, aktualisiert_at: new Date().toISOString() })
+      return clone({ stand, wix: db.website_wix || [], tage: db.website_tage || [], suchbegriffe: db.website_suchbegriffe || [] })
+    },
+    async fetchWebsite() {
+      if (asGuest || !isAdmin()) throw dbError('42501', tr('Website-Zahlen abrufen dürfen nur Admins.'))
+      seedWebsite(db)
+      save()
+      return { ok: true, wix: (db.website_wix || []).length, tage: (db.website_tage || []).length }
     },
     async unknownCalls() {
       if (asGuest) return []

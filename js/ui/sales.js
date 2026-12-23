@@ -3,12 +3,13 @@
 // eigenen, Teamleads die ihres Sales-Teams, Admins alle. Die Seite rechnet nur.
 import { html, useState } from '../lib/preact.js'
 import { local, todayStr, fmtEuro, fmtDate, norm, addDays } from '../lib/util.js'
-import { state, myEmail, memberName, activeProjects, getCard, getStage, getOrg, getPerson, salesPeople, isAdmin, hasSalesInsight } from '../store.js'
+import { state, myEmail, memberName, activeProjects, getCard, getStage, getOrg, getPerson, salesPeople, isAdmin, hasSalesInsight, isGuest } from '../store.js'
 import { Icon } from '../lib/icons.js'
 import { openCard } from '../router.js'
 import { PageHead, Tile, Empty, Field, useIsMobile, Segmented } from './common.js'
 import { TerminStats, terminLabels } from './termine.js'
 import { LeadCosts } from './leadkosten.js'
+import { WebsiteStats } from './website.js'
 import { t, getLang } from '../i18n.js'
 
 const MONTHS = ['Jan.', 'Feb.', 'März', 'Apr.', 'Mai', 'Juni', 'Juli', 'Aug.', 'Sept.', 'Okt.', 'Nov.', 'Dez.']
@@ -317,7 +318,8 @@ export function SalesPage() {
   // „Meta-Werbekampagnen“ (67_werbekosten.sql, 68_meta_anzeigen.sql, bis 07.12.2026 „Kosten pro Lead“) nur für
   // Admins und wer Sales-Einblick hat (72_sales_einblick.sql)
   const [savedTab, setTab] = useState(local.get('beqcrm-sales-tab', 'umsatz'))
-  const tab = savedTab === 'kosten' && !hasSalesInsight() ? 'umsatz' : savedTab
+  // „Website“ (92_website.sql) für alle im Team außer Gästen
+  const tab = (savedTab === 'kosten' && !hasSalesInsight()) || (savedTab === 'website' && isGuest()) ? 'umsatz' : savedTab
   const [label, setLabel] = useState('')
   const people = salesPeople()
   const me = state.db.team_members.find((m) => norm(m.email) === norm(myEmail()))
@@ -350,6 +352,7 @@ export function SalesPage() {
           { value: 'umsatz', label: 'Umsatz' },
           { value: 'termine', label: getLang() === 'en' ? 'Meetings and calls' : 'Termine und Anrufe' },
           ...(hasSalesInsight() ? [{ value: 'kosten', label: 'Meta-Werbekampagnen' }] : []),
+          ...(isGuest() ? [] : [{ value: 'website', label: 'Website' }]),
         ]}
         value=${tab}
         onChange=${(v) => {
@@ -358,7 +361,8 @@ export function SalesPage() {
         }}
       />
     </div>
-    <p class="muted">
+    ${tab === 'website' && html`<p class="muted">${t('Für das ganze Team. Besuche und Formulare aus Wix, Suchen aus der Google Search Console.')}</p><${WebsiteStats} />`}
+    ${tab !== 'website' && html`<p class="muted">
       ${tab === 'kosten'
         ? isAdmin()
           ? t('Nur für Admins. Werbekosten aus Meta, Leads von der Landingpage.')
@@ -397,7 +401,7 @@ export function SalesPage() {
         </select>
       <//>`}
     </div>
-    <p class="muted small sales-range">${t('{from} bis {to}', { from: fmtDate(from), to: fmtDate(to) })}</p>
+    <p class="muted small sales-range">${t('{from} bis {to}', { from: fmtDate(from), to: fmtDate(to) })}</p>`}
 
     ${tab === 'kosten' && html`<${LeadCosts} from=${from} to=${to} />`}
     ${tab === 'termine' && html`<${TerminStats} from=${from} to=${to} owner=${owner} projectId=${projectId} label=${label} />`}

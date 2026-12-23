@@ -956,6 +956,24 @@ export async function createSupabaseApi(config) {
       if (!res.ok) throw functionError(res, body)
       return body
     },
+    // Website-Zahlen (92_website.sql): lesen alle im Team. Vor 92 oder ohne Recht: null.
+    async websiteData() {
+      const stand = await client.from('website_stand').select('*')
+      if (stand.error) return null
+      const [wix, tage, suchbegriffe] = await Promise.all([
+        fetchAll('website_wix').catch(() => []),
+        fetchAll('website_tage').catch(() => []),
+        fetchAll('website_suchbegriffe').catch(() => []),
+      ])
+      return { stand: stand.data || [], wix, tage, suchbegriffe }
+    },
+    // Dienst „website-abruf“ sofort starten (nur Admins)
+    async fetchWebsite() {
+      const res = await callFunction('website-abruf', { action: 'abrufen' })
+      const body = await res.json().catch(() => ({}))
+      if (!res.ok) throw functionError(res, body)
+      return body
+    },
     // Anrufe ohne Kontakt: eigene und ohne Person, Admins alle (Regel in 64). Vor 64: leer.
     async unknownCalls() {
       const { data, error } = await client.from('anrufe_ohne_kontakt').select('*').eq('status', 'offen').order('start_at', { ascending: false }).limit(200)
