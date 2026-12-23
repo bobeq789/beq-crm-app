@@ -33,12 +33,14 @@ import { ClaudeConsent } from './ui/claude.js'
 import { t } from './i18n.js'
 import { startUpdateCheck, reloadNow, busyEditing, updateStatus } from './update.js'
 import { startAutoRefresh } from './autorefresh.js'
+import { startErrorLog } from './errorlog.js'
+import { OutboxBar } from './ui/systemwache.js'
 
 const NAV_TEAM = [
   { key: '', label: 'Übersicht', icon: 'home' },
   { key: 'board', label: 'Board', icon: 'board' },
   { key: 'chat', label: 'Chat', icon: 'chat' },
-  { key: 'sales', label: 'Sales', icon: 'sales' },
+  { key: 'sales', label: 'Statistiken', icon: 'sales' },
   { key: 'kalender', label: 'Kalender', icon: 'calendar' },
   { key: 'postfach', label: 'Postfach', icon: 'mail' },
   { key: 'meetings', label: 'Meetings', icon: 'meetings' },
@@ -263,6 +265,7 @@ function Shell({ route }) {
     </header>`}
     <main class=${'content' + (section === 'board' ? ' content-wide' : '')} id="inhalt">
       ${state.updateReady && html`<${UpdateBar} />`}
+      <${OutboxBar} />
       ${!guest && html`<${TimerBar} />`}
       <${Page} route=${route} />
     </main>
@@ -322,6 +325,8 @@ window.addEventListener('hashchange', () => {
   lastPath = path
 })
 
+// Fehler und Hänger melden (91_systemwache.sql), so früh wie möglich
+startErrorLog()
 render(html`<${App} />`, document.getElementById('app'))
 boot()
 

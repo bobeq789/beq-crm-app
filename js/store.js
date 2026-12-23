@@ -57,6 +57,8 @@ export const state = {
   // Posteingang, „Ohne Antwort“ (erst beim Öffnen des Reiters geladen), letzter Blick ins
   // Postfach vor diesem Öffnen (zum Hervorheben neuer Mails), Postfach gerade offen
   followUp: { answers: [], newMail: [], noReply: null, postfachPrev: null, postfachOpen: false },
+  // Offene Meldungen der Systemwache (91_systemwache.sql), nur für Admins
+  systemNotices: [],
   // Mail-Verfolgung (27_mail_spur.sql): je eigener verfolgter Mail die Zahlen, Schlüssel Postfach|Gmail-Kennung
   spuren: new Map(),
   // Persönliche Einstellungen auf allen Geräten (21_nutzer_einstellungen.sql): terminlink,
@@ -391,6 +393,7 @@ function startVersionReport() {
 }
 
 async function enterApp() {
+  restoreOutbox()
   await reload(true)
   const email = norm(state.sessionEmail)
   state.me = state.db.team_members.find((t) => norm(t.email) === email) || { email: state.sessionEmail, name: state.sessionEmail, role: state.role }
@@ -402,6 +405,9 @@ async function enterApp() {
   loadAvatarUrls()
   startFollowUp()
   startVersionReport()
+  loadSystemNotices()
+  import('./errorlog.js').then((m) => m.flushErrors()).catch(() => {})
+  if (outbox.length) flushOutbox()
   import('./chat.js').then((m) => m.startChat()).catch(() => {})
   await autoConnectMailbox()
 }
@@ -693,14 +699,145 @@ const writeEnd = () => {
   writesPending = Math.max(0, writesPending - 1)
   writeSeq++
 }
-export const hasPendingWrites = () => writesPending > 0
+export const hasPendingWrites = () => writesPending > 0 || outbox.length > 0
+
+// ------------------------------------------------------------
+// Ausgang (Wunsch vom 23.12.2026, „wie bei einer normalen App“): Bricht beim Speichern das Netz weg,
+// bleibt die Änderung sichtbar und wartet hier, auch über einen Neustart (localStorage, nur für
+// dieselbe Person). Sobald das Netz wieder da ist (online, alle 20 Sekunden über autorefresh.js,
+// beim Start), geht sie in derselben Reihenfolge raus. Doppelt wird nichts: neue Zeilen tragen ihre
+// Kennung aus der App (zweites Anlegen gibt 23505 und gilt als gespeichert), Ändern und Entfernen
+// sind wiederholbar. Lehnt die Datenbank etwas ab, fällt es weg, mit Meldung und Neuladen.
+// ------------------------------------------------------------
+// Systemwache (91_systemwache.sql): offene Meldungen für Admins, höchstens alle 2 Minuten neu
+let noticesAt = 0
+export async function loadSystemNotices(force = false) {
+  if (!isAdmin() || !api.systemNotices) return
+  if (!force && Date.now() - noticesAt < 2 * 60 * 1000) return
+  noticesAt = Date.now()
+  try {
+    const list = await api.systemNotices()
+    state.systemNotices = list || []
+    emit()
+  } catch {
+    // still
+  }
+}
+
+const OUTBOX_KEY = 'beqcrm-ausgang'
+// Im Demo-Modus nur für Tests (?ausgangtest), sonst gibt es dort kein Netz, das wegbrechen kann
+const OUTBOX_TEST = typeof location !== 'undefined' && /[?&]ausgangtest\b/.test(location.search)
+const OUTBOX_MAX = 200
+let outbox = []
+let flushing = null
+export const outboxCount = () => outbox.length
+export function isNetworkError(err) {
+  if (!err) return false
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) return true
+  const msg = String(err.message || err)
+  return /failed to fetch|networkerror|network request failed|load failed|internet connection|err_internet|fetch failed/i.test(msg)
+}
+function saveOutbox() {
+  try {
+    if (outbox.length) localStorage.setItem(OUTBOX_KEY, JSON.stringify({ email: norm(myEmail()), list: outbox }))
+    else localStorage.removeItem(OUTBOX_KEY)
+  } catch {
+    // Speicher voll oder gesperrt: dann nur in dieser Sitzung
+  }
+}
+function queueWrite(entry) {
+  if (outbox.length >= OUTBOX_MAX) return false
+  const first = outbox.length === 0
+  outbox = [...outbox, { ...entry, at: Date.now() }]
+  saveOutbox()
+  emit()
+  if (first) toast(t('Keine Verbindung. Deine Änderung ist gemerkt und wird gespeichert, sobald das Netz wieder da ist.'))
+  import('./errorlog.js').then((m) => m.reportProblem('verbindung', 'Speichern ohne Netz, im Ausgang gemerkt', { quelle: entry.table + '.' + entry.op })).catch(() => {})
+  return true
+}
+// Gemerkte Änderungen auf einen frisch geladenen Stand legen, damit sie sichtbar bleiben
+function applyOutbox(db) {
+  for (const e of outbox) {
+    const list = db[e.table]
+    if (!list) continue
+    if (e.op === 'insert' && !list.some((x) => x.id === e.row.id)) db[e.table] = [...list, e.row]
+    else if (e.op === 'update') db[e.table] = list.map((x) => (x.id === e.id ? { ...x, ...e.patch } : x))
+    else if (e.op === 'remove') db[e.table] = list.filter((x) => x.id !== e.id)
+  }
+}
+function restoreOutbox() {
+  try {
+    const saved = JSON.parse(localStorage.getItem(OUTBOX_KEY) || 'null')
+    if (saved && saved.email === norm(myEmail()) && Array.isArray(saved.list)) outbox = saved.list.slice(0, OUTBOX_MAX)
+    else if (saved) localStorage.removeItem(OUTBOX_KEY)
+  } catch {
+    outbox = []
+  }
+}
+export function flushOutbox() {
+  if (!outbox.length || state.auth !== 'ready') return Promise.resolve(true)
+  if (flushing) return flushing
+  flushing = (async () => {
+    let sent = 0
+    while (outbox.length) {
+      const e = outbox[0]
+      try {
+        writeStart()
+        if (e.op === 'insert') {
+          try {
+            const saved = await api.insert(e.table, e.row)
+            replaceRow(e.table, saved)
+          } catch (err) {
+            if (err && err.code === '23505') {
+              // Schon angekommen (Antwort ging unterwegs verloren)
+            } else throw err
+          }
+        } else if (e.op === 'update') {
+          const saved = await api.update(e.table, e.id, e.patch)
+          replaceRow(e.table, saved)
+        } else if (e.op === 'remove') {
+          await api.remove(e.table, e.id)
+        }
+        sent++
+      } catch (err) {
+        if (isNetworkError(err) || Number(err && err.status) >= 500) {
+          writeEnd()
+          break
+        }
+        // Abgelehnt: diese Änderung fällt weg, der Rest geht weiter
+        toast(t('Eine gemerkte Änderung ließ sich nicht speichern: {err}', { err: errorText(err) }), { error: true })
+        import('./errorlog.js').then((m) => m.reportProblem('speichern', 'Gemerkte Änderung abgelehnt: ' + String((err && (err.code || err.message)) || err), { quelle: e.table + '.' + e.op })).catch(() => {})
+        outbox = outbox.slice(1)
+        saveOutbox()
+        writeEnd()
+        await reload()
+        continue
+      }
+      writeEnd()
+      outbox = outbox.slice(1)
+      saveOutbox()
+    }
+    if (sent) {
+      state.db = { ...state.db }
+      emit()
+      if (!outbox.length) toast(t('Wieder verbunden. Alle Änderungen sind gespeichert.'))
+    }
+    return outbox.length === 0
+  })().finally(() => {
+    flushing = null
+  })
+  return flushing
+}
+if (typeof window !== 'undefined') window.addEventListener('online', () => flushOutbox())
 
 // opts.ifIdle: nur übernehmen, wenn während des Ladens nichts geschrieben wurde (gibt dann false zurück)
 export async function reload(throwErrors = false, opts = {}) {
   try {
     const seq = writeSeq
+    if (outbox.length) await flushOutbox()
     const db = await api.loadAll(state.role)
-    if (opts.ifIdle && (writesPending > 0 || seq !== writeSeq)) return false
+    if (opts.ifIdle && (writesPending > 0 || seq !== writeSeq || outbox.length)) return false
+    applyOutbox(db)
     state.db = db
     await loadFlags()
     await loadPins()
@@ -713,6 +850,7 @@ export async function reload(throwErrors = false, opts = {}) {
       state.db.emails.forEach((m) => state.full.emails.add(m.id))
     }
     state.loadedAt = Date.now()
+    if (state.auth === 'ready') loadSystemNotices()
     // Neues Profilfoto bei jemandem im Team: Links nachladen (38_profilfotos.sql)
     if (state.auth === 'ready' && state.db.team_members.some((t) => t.foto && !t.foto.startsWith('data:') && !state.avatarUrls[t.foto])) loadAvatarUrls()
     emit()
@@ -2226,6 +2364,7 @@ export async function insert(table, row, opts = {}) {
     if (table === 'meeting_persons') refreshMeetingNotes(saved.meeting_id)
     return saved
   } catch (err) {
+    if (isNetworkError(err) && (!isDemo || OUTBOX_TEST) && queueWrite({ op: 'insert', table, row: r })) return r
     if (opts.quiet) await reload()
     else await failed(err)
     return null
@@ -2254,6 +2393,7 @@ export async function update(table, id, patch, opts = {}) {
     if (table === 'meetings' && MEETING_NOTE_FIELDS.some((k) => k in patch)) refreshMeetingNotes(id)
     return saved
   } catch (err) {
+    if (isNetworkError(err) && (!isDemo || OUTBOX_TEST) && queueWrite({ op: 'update', table, id, patch })) return state.db[table].find((x) => x.id === id) || null
     if (opts.quiet) await reload()
     else await failed(err)
     return null
@@ -2277,6 +2417,7 @@ export async function remove(table, id) {
     if (table === 'meeting_persons' && old) refreshMeetingNotes(old.meeting_id)
     return true
   } catch (err) {
+    if (isNetworkError(err) && (!isDemo || OUTBOX_TEST) && queueWrite({ op: 'remove', table, id })) return true
     await failed(err)
     return false
   }

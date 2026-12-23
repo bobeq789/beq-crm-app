@@ -2645,3 +2645,20 @@ body.side-slim .side-me { flex: none; }
   body.print-report .badge.due-overdue { color: #C2513F; background: #F6E3DF; }
   body.print-report .badge.termin-won { color: #27836B; background: #BFEADF; }
 }
+/* Systemwache und App-Fehler (91_systemwache.sql), Ausgang ohne Netz (store.js) */
+.sys-box { background: var(--surface); border-radius: var(--radius); border-left: 4px solid var(--red); padding: 12px 14px; margin: 0 0 16px; }
+.sys-box-head { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.sys-box-head > svg { color: var(--red); flex: none; }
+.sys-box-head > strong { flex: 1; min-width: 160px; }
+.sys-list { margin: 8px 0 0; padding-left: 20px; line-height: 1.45; }
+.sys-list li { margin: 2px 0; overflow-wrap: anywhere; }
+.sys-list-full { list-style: none; padding: 0; }
+.sys-list-full li { display: flex; gap: 8px; flex-wrap: wrap; align-items: baseline; padding: 6px 0; border-bottom: 1px solid var(--line); }
+.sys-list-full li:last-child { border-bottom: 0; }
+.sys-list-full li > span:nth-child(2) { flex: 1; min-width: 200px; }
+.sys-ok { display: flex; align-items: center; gap: 6px; color: var(--accent-text); margin: 6px 0 0; }
+.app-errors .app-err-msg { min-width: 220px; max-width: 460px; overflow-wrap: anywhere; }
+.outbox-bar { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; background: var(--toast-bg); color: #FFFFFF; border-radius: var(--radius); padding: 10px 12px 10px 14px; margin: 0 0 16px; position: sticky; top: calc(var(--topbar-h) + var(--safe-top) + 8px); z-index: 27; }
+.outbox-bar > svg { flex: none; }
+.outbox-bar > span { flex: 1; min-width: 180px; font-weight: 500; }
+.outbox-bar .btn { background: #FFFFFF; color: var(--navy); }

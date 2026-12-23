@@ -342,7 +342,7 @@ export function SalesPage() {
   const maxPerson = Math.max(0, ...r.people.map((p) => p.won))
 
   return html`<div class="page">
-    <${PageHead} kicker="Sales" title="Sales" />
+    <${PageHead} kicker="Zahlen" title="Statistiken" />
     <div class="sales-tabs">
       <${Segmented}
         label="Ansicht"

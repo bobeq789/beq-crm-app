@@ -12,6 +12,7 @@ import { state, activeMembers, activeProjects, cardKind, isCardOf, activityHolde
 import { navigate } from '../router.js'
 import { PageHead, Tile, Empty, Dot, Avatar, Segmented } from './common.js'
 import { ActivityReport } from './report.js'
+import { SystemNoticesTile, AppErrorsTile } from './systemwache.js'
 import { t } from '../i18n.js'
 import { versionNumber, latestVersion } from '../update.js'
 
@@ -127,6 +128,8 @@ function TeamOverview({ tabs }) {
       </div>
     <//>
 
+    <${SystemNoticesTile} />
+    <${AppErrorsTile} />
     <${AppVersions} />
 
     <${Tile} title="Je Pipeline">

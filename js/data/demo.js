@@ -446,6 +446,28 @@ export function createDemoApi({ asGuest = false, asMember = null } = {}) {
       save()
       return clone(row)
     },
+    // Fehler und Hänger aus dem Browser (91_systemwache.sql): im Demo-Modus in db.app_fehler
+    async reportErrors(rows) {
+      db.app_fehler = db.app_fehler || []
+      const at = new Date().toISOString()
+      rows.forEach((r) => db.app_fehler.unshift({ ...r, id: uid(), email: me, created_at: at, meldung: String(r.meldung).replace(/[^\s<>"'@]+@[^\s<>"'@]+/g, '[E-Mail]') }))
+      db.app_fehler = db.app_fehler.slice(0, 500)
+      save()
+    },
+    async appErrors(days = 7) {
+      if (!isAdmin()) return []
+      const since = Date.now() - days * 86400000
+      return clone((db.app_fehler || []).filter((r) => Date.parse(r.created_at) >= since))
+    },
+    // Systemwache: im Demo-Modus eine erfundene offene Meldung für Admins
+    async systemNotices() {
+      if (!isAdmin()) return []
+      if (!db.system_meldungen) {
+        db.system_meldungen = [{ schluessel: 'postfach:jonas.keller@example.com', art: 'postfach', text: 'Postfach jonas.keller@example.com: Mails zuletzt abgeglichen gestern, 18:40 Uhr.', seit: new Date(Date.now() - 20 * 3600000).toISOString(), erledigt_at: null }]
+        save()
+      }
+      return clone(db.system_meldungen.filter((m) => !m.erledigt_at))
+    },
     // App-Version melden (86_app_version.sql): im Demo-Modus direkt am eigenen Teammitglied
     async reportAppVersion(version) {
       if (asGuest || !/^beqcrm-v\d{1,6}$/.test(String(version || ''))) return

@@ -4,7 +4,7 @@
 // Anfragen an Supabase (andere Adresse) laufen nie über den Cache.
 // Zeigt Mitteilungen aus dem Chat an (34_chat_push.sql, Edge Function „chat-push“) und öffnet beim
 // Antippen die App an der richtigen Stelle.
-const VERSION = 'beqcrm-v109'
+const VERSION = 'beqcrm-v110'
 const FILES = [
   './',
   'index.html',
@@ -148,6 +148,23 @@ self.addEventListener('fetch', (event) => {
 // Mitteilungen aufs Handy (Web Push). Der Inhalt kommt verschlüsselt, der Browser entschlüsselt
 // ihn selbst: { title, body, url, tag }. url ist ein Pfad in der App (#/chat/<Raum>).
 // ------------------------------------------------------------
+// Der Browser hat die Anmeldung beim Push-Dienst erneuert oder verworfen (Wunsch vom 23.12.2026):
+// neu anmelden, wenn möglich, und offene Fenster bitten, den Eintrag im CRM aufzufrischen (push.js)
+self.addEventListener('pushsubscriptionchange', (event) => {
+  event.waitUntil(
+    (async () => {
+      try {
+        const opts = event.oldSubscription && event.oldSubscription.options
+        if (opts && opts.applicationServerKey) await self.registration.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: opts.applicationServerKey })
+      } catch (e) {
+        // Ohne Schlüssel meldet sich die App beim nächsten Start selbst neu an
+      }
+      const list = await self.clients.matchAll({ type: 'window', includeUncontrolled: true })
+      list.forEach((c) => c.postMessage({ type: 'push-neu' }))
+    })()
+  )
+})
+
 self.addEventListener('push', (event) => {
   let data = {}
   try {

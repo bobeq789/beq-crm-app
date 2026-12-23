@@ -154,7 +154,7 @@ const COMMANDS = [
   { id: 'chat', label: 'Chat', icon: 'chat', path: '/chat', words: 'nachrichten messages' },
   { id: 'kalender', label: 'Kalender', icon: 'calendar', path: '/kalender', words: 'termine calendar events' },
   { id: 'meetings', label: 'Meetings', icon: 'meetings', path: '/meetings', words: 'transkript protokoll' },
-  { id: 'sales', label: 'Sales', icon: 'sales', path: '/sales', words: 'umsatz zahlen kennzahlen leads kosten' },
+  { id: 'sales', label: 'Statistiken', icon: 'sales', path: '/sales', words: 'sales statistik umsatz zahlen kennzahlen leads kosten termine anrufe meta' },
   { id: 'kontakte', label: 'Kontakte', icon: 'contacts', path: '/kontakte', words: 'personen contacts people' },
   { id: 'firmen', label: 'Firmen', icon: 'orgs', path: '/firmen', words: 'companies organisationen' },
   { id: 'intern', label: 'beQ intern', icon: 'book', path: '/intern', words: 'links dateien intranet' },

@@ -468,6 +468,20 @@ export async function createSupabaseApi(config) {
       if (anhaenge && anhaenge.length) row.anhaenge = anhaenge
       return check(await client.from('chat_nachrichten').insert(row).select().single())
     },
+    // Fehler und Hänger aus dem Browser (91_systemwache.sql). Person setzt die Datenbank.
+    async reportErrors(rows) {
+      check(await client.from('app_fehler').insert(rows.map((r) => ({ art: r.art, meldung: r.meldung, quelle: r.quelle, seite: r.seite, version: r.version, geraet: r.geraet, dauer_ms: r.dauer_ms, anzahl: r.anzahl, zuerst_at: r.zuerst_at }))))
+    },
+    // Nur Admins: App-Fehler der letzten Tage (Team-Seite) und offene Meldungen der Systemwache
+    async appErrors(days = 7) {
+      const since = new Date(Date.now() - days * 86400000).toISOString()
+      return check(await client.from('app_fehler').select('*').gte('created_at', since).order('created_at', { ascending: false }).limit(500))
+    },
+    async systemNotices() {
+      const { data, error } = await client.from('system_meldungen').select('*').is('erledigt_at', null).order('seit', { ascending: false })
+      if (error) return []
+      return data || []
+    },
     // App-Version melden (86_app_version.sql): je Person zuletzt gestartete Fassung für die Team-Seite
     async reportAppVersion(version) {
       check(await client.rpc('app_version_melden', { p_version: version }))

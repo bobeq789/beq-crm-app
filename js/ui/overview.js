@@ -6,6 +6,7 @@
 // overviewPlan() verteilt alles einmal, die Kacheln zeigen nur, was ihnen zugeteilt ist.
 import { html, useState } from '../lib/preact.js'
 import { Icon } from '../lib/icons.js'
+import { SystemNoticesBox } from './systemwache.js'
 import { fmtEuro, todayStr, endOfWeekStr, addDays, fmtDateLong, fmtDateTime, fmtTimeRange, fmtRelative, firstName, sinceLabel, local, ymd, norm } from '../lib/util.js'
 import {
   state,
@@ -664,6 +665,7 @@ export function Overview() {
       </div>`}
     />
     <${InstallHint} />
+    ${!arranging && html`<${SystemNoticesBox} />`}
     ${!arranging && html`<${OverviewStats} plan=${plan} scope=${scope} />`}
     ${arranging
       ? html`<${ArrangeView}

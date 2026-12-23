@@ -60,7 +60,7 @@ const NAV = [
   { key: 'chat', label: 'Chat', icon: 'chat' },
   { key: 'kalender', label: 'Kalender', icon: 'calendar' },
   { key: 'meetings', label: 'Meetings', icon: 'meetings' },
-  { key: 'sales', label: 'Sales', icon: 'sales' },
+  { key: 'sales', label: 'Statistiken', icon: 'sales' },
   { key: 'team', label: 'Team', icon: 'users', admin: true },
 ]
 const DATA = [

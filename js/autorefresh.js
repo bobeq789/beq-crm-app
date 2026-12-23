@@ -9,14 +9,21 @@
 //   - kein Schreibvorgang unterwegs, sonst verwirft reload(…, { ifIdle }) sein Ergebnis
 // Fehler (zum Beispiel kein Netz) bleiben still, der nächste Versuch kommt von selbst.
 // Der Chat hat seinen eigenen Weg (Realtime und chat.js).
-import { state, reload, hasPendingWrites, isDemo } from './store.js'
-import { busyEditing } from './update.js'
+// Seit App Version 110 (Wunsch vom 23.12.2026, „wie bei einer normalen App“) dazu:
+//   - Ausgang: gemerkte Änderungen ohne Netz gehen bei jedem Takt raus (flushOutbox() in store.js)
+//   - Aufwachen: Kommt der Takt mehr als 90 Sekunden zu spät, war der Rechner im Ruhezustand oder
+//     zugeklappt. Dann wird die Anmeldung erneuert, der Ausgang geleert, die Daten, der Chat und die
+//     Version sofort geprüft, nicht erst beim nächsten Takt (onWake()).
+import { state, reload, hasPendingWrites, isDemo, flushOutbox, outboxCount, getApi } from './store.js'
+import { busyEditing, checkForUpdate } from './update.js'
 
 export const REFRESH_MS = 2 * 60 * 1000
 const TICK_MS = 20 * 1000
 let every = REFRESH_MS
 let timer = null
 let running = false
+let lastTick = Date.now()
+export const WAKE_GAP_MS = 90 * 1000
 
 // Darf jetzt nachgeladen werden?
 export function refreshDue(now = Date.now()) {
@@ -27,7 +34,36 @@ export function refreshDue(now = Date.now()) {
   return true
 }
 
+// Nach dem Aufwachen alles auf einmal auffrischen
+export async function onWake() {
+  if (state.auth !== 'ready') return
+  try {
+    await getApi().getSession()
+  } catch {
+    // Noch kein Netz: der nächste Takt versucht es wieder
+  }
+  await flushOutbox().catch(() => {})
+  import('./chat.js').then((m) => m.catchUp()).catch(() => {})
+  checkForUpdate().catch(() => {})
+  import('./push.js').then((m) => m.syncPush()).catch(() => {})
+  if (!running && !busyEditing() && !document.hidden) {
+    running = true
+    try {
+      await reload(true, { ifIdle: true })
+    } catch {
+      // still
+    } finally {
+      running = false
+    }
+  }
+}
+
 async function tick() {
+  const now = Date.now()
+  const gap = now - lastTick
+  lastTick = now
+  if (gap > WAKE_GAP_MS) return onWake()
+  if (outboxCount() > 0) await flushOutbox().catch(() => {})
   if (!refreshDue()) return
   running = true
   try {

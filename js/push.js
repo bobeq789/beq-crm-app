@@ -105,6 +105,7 @@ export async function enablePush() {
     }
     if (!sub) sub = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: keyBytes(key) })
     await saveSubscription(sub)
+    setDeviceWanted(true)
     await refreshPushState()
     toast(t('Mitteilungen sind auf diesem Gerät an.'))
   } catch (err) {
@@ -119,6 +120,7 @@ export async function disablePush() {
       await api().pushRemove(sub.endpoint)
       await sub.unsubscribe().catch(() => {})
     }
+    setDeviceWanted(false)
     await refreshPushState()
     toast(t('Mitteilungen sind auf diesem Gerät aus.'))
   } catch (err) {
@@ -136,11 +138,84 @@ export async function sendTestPush() {
   }
 }
 
-// Beim Start: Ist dieses Gerät angemeldet, Eintrag auffrischen (zum Beispiel nach neuer Anmeldung)
+// Wollte die Person auf diesem Gerät Mitteilungen? (gemerkt beim Ein- und Ausschalten, seit App Version 110)
+const WANT_KEY = 'beqcrm-push-gewollt'
+const HINT_KEY = 'beqcrm-push-hinweis'
+function deviceWanted() {
+  try {
+    const v = localStorage.getItem(WANT_KEY)
+    return v === null ? null : v === '1'
+  } catch {
+    return null
+  }
+}
+function setDeviceWanted(on) {
+  try {
+    localStorage.setItem(WANT_KEY, on ? '1' : '0')
+  } catch {
+    // egal
+  }
+}
+
+// Beim Start, nach dem Aufwachen und wenn der Browser die Anmeldung beim Push-Dienst erneuert hat
+// (sw.js „pushsubscriptionchange“): Mitteilungen von selbst heil halten (Wunsch vom 23.12.2026).
+//   - angemeldet: Eintrag auffrischen, bei neuem Schlüssel neu anmelden
+//   - Anmeldung beim Push-Dienst verloren, Erlaubnis aber da: still neu anmelden, wenn die Person sie
+//     auf diesem Gerät wollte (gemerkt, bei älteren Fassungen: Gerät dieser Art noch in der Liste)
+//   - Erlaubnis im Browser weg: einmal am Tag ein Hinweis, wo man sie wieder einschaltet
 export async function syncPush() {
-  if (isDemo || !pushSupported() || Notification.permission !== 'granted') return
-  const sub = await currentSubscription()
-  if (sub) await saveSubscription(sub).catch(() => {})
+  if (isDemo || !pushSupported() || isGuest()) return
+  const wanted = deviceWanted()
+  if (Notification.permission !== 'granted') {
+    if (wanted) pushHint()
+    return
+  }
+  try {
+    let sub = await currentSubscription()
+    const key = await api().pushKey()
+    if (!key) return
+    if (sub && sub.options && sub.options.applicationServerKey) {
+      const old = new Uint8Array(sub.options.applicationServerKey)
+      const now = keyBytes(key)
+      if (old.length !== now.length || old.some((b, i) => b !== now[i])) {
+        await sub.unsubscribe().catch(() => {})
+        sub = null
+      }
+    }
+    if (!sub) {
+      let heal = wanted === true
+      if (wanted === null) {
+        const devices = (await api().pushDevices().catch(() => [])) || []
+        heal = devices.some((d) => d.geraet === deviceName())
+      }
+      if (!heal) return
+      const reg = await registration()
+      sub = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: keyBytes(key) })
+      setDeviceWanted(true)
+      import('./errorlog.js').then((m) => m.reportProblem('verbindung', 'Mitteilungen: Anmeldung beim Push-Dienst erneuert')).catch(() => {})
+    }
+    await saveSubscription(sub)
+  } catch {
+    // Kein Netz oder Push-Dienst nicht erreichbar: beim nächsten Start
+  }
+}
+
+function pushHint() {
+  try {
+    const today = new Date().toISOString().slice(0, 10)
+    if (localStorage.getItem(HINT_KEY) === today) return
+    localStorage.setItem(HINT_KEY, today)
+  } catch {
+    return
+  }
+  toast(t('Mitteilungen aufs Handy sind auf diesem Gerät aus, weil der Browser sie nicht mehr erlaubt. Erlaube sie in den Einstellungen des Browsers für diese Seite, dann unter „Mitteilungen aufs Handy“ wieder einschalten.'), { error: true })
+}
+
+// Der Service Worker meldet eine erneuerte Anmeldung beim Push-Dienst
+if (typeof navigator !== 'undefined' && navigator.serviceWorker) {
+  navigator.serviceWorker.addEventListener('message', (e) => {
+    if (e.data && e.data.type === 'push-neu') syncPush()
+  })
 }
 
 // ------------------------------------------------------------

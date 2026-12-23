@@ -19,6 +19,7 @@ const PATHS = {
   check: 'M5 12.5l4.5 4.5L19 7.5',
   // Glocke: Wiedervorlage
   bell: 'M6 16v-5a6 6 0 1 1 12 0v5l2 2H4zM10 20.5a2 2 0 0 0 4 0',
+  alert: 'M12 3.5L2.5 20h19zM12 10v4.5M12 17.2v.3',
   // Griff zum Ziehen: sechs Punkte (runde Linienenden)
   grip: 'M9 6h.01M15 6h.01M9 12h.01M15 12h.01M9 18h.01M15 18h.01',
   x: 'M6 6l12 12M18 6 6 18',
