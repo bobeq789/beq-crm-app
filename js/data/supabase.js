@@ -509,18 +509,47 @@ export async function createSupabaseApi(config) {
     // 37_team_online.sql, nur Teammitglieder). onSync bekommt die Adressen aller Verbundenen.
     // version: geladene App-Version (update.js), seit App Version 87. onSync(emails, versions) mit
     // versions = { email: [Version je offenem Gerät oder Tab, null bei Fassungen vor 87] }
+    // Reißt die Verbindung ab (Ruhezustand, Netzwechsel), baut die Funktion sie selbst neu auf
+    // (2, 5, 15, 30 Sekunden, wie der Chat, Befund vom 23.12.2026).
     presenceJoin(email, onSync, version = null) {
-      const channel = client.channel('crm-online', { config: { private: true, presence: { key: email } } })
-      channel.on('presence', { event: 'sync' }, () => {
-        const st = channel.presenceState()
-        const versions = {}
-        for (const [key, metas] of Object.entries(st)) versions[key] = (metas || []).map((m) => (m && m.version) || null)
-        onSync(Object.keys(st), versions)
-      })
-      channel.subscribe((status) => {
-        if (status === 'SUBSCRIBED') channel.track({ seit: new Date().toISOString(), version }).catch(() => {})
-      })
-      return () => client.removeChannel(channel)
+      let channel = null
+      let stopped = false
+      let retry = null
+      let tries = 0
+      const seit = new Date().toISOString()
+      const join = () => {
+        const ch = client.channel('crm-online', { config: { private: true, presence: { key: email } } })
+        channel = ch
+        ch.on('presence', { event: 'sync' }, () => {
+          const st = ch.presenceState()
+          const versions = {}
+          for (const [key, metas] of Object.entries(st)) versions[key] = (metas || []).map((m) => (m && m.version) || null)
+          onSync(Object.keys(st), versions)
+        })
+        ch.subscribe((status) => {
+          if (stopped || ch !== channel) return
+          if (status === 'SUBSCRIBED') {
+            tries = 0
+            ch.track({ seit, version }).catch(() => {})
+          } else if ((status === 'CHANNEL_ERROR' || status === 'TIMED_OUT' || status === 'CLOSED') && !retry) {
+            const wait = [2000, 5000, 15000, 30000][Math.min(tries++, 3)]
+            retry = setTimeout(() => {
+              retry = null
+              if (stopped) return
+              const old = channel
+              channel = null
+              Promise.resolve(client.removeChannel(old)).catch(() => {})
+              join()
+            }, wait)
+          }
+        })
+      }
+      join()
+      return () => {
+        stopped = true
+        clearTimeout(retry)
+        if (channel) client.removeChannel(channel)
+      }
     },
     // Mitteilungen aufs Handy (34_chat_push.sql)
     async pushKey() {

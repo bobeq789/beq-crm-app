@@ -19,9 +19,11 @@ import { hasUnsavedChanges } from './router.js'
 import { local } from './lib/util.js'
 import { APP_VERSION } from './version.js'
 
-const CHECK_MS = 10 * 60 * 1000
+// Seit App Version 109 (Wunsch vom 23.12.2026: „voll automatisch wie bei einer normalen App“)
+// alle 2 Minuten statt 10, Countdown 30 statt 60 Sekunden, dazu sofort, wenn das Netz wieder da ist
+const CHECK_MS = 2 * 60 * 1000
 const TRIED_KEY = 'beqcrm-update-versucht'
-export const COUNTDOWN_MS = 60 * 1000
+export const COUNTDOWN_MS = 30 * 1000
 export const MAX_WAIT_MS = 30 * 60 * 1000
 // Die Fassung, die gerade läuft, steht im Code selbst (version.js), nie aus dem Netz gelesen
 const loadedVersion = APP_VERSION
@@ -130,4 +132,5 @@ export function startUpdateCheck() {
   window.addEventListener('focus', () => {
     if (Date.now() - lastCheck > 60 * 1000) checkForUpdate()
   })
+  window.addEventListener('online', () => checkForUpdate())
 }
