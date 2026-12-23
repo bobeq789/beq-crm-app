@@ -90,16 +90,28 @@ const DEFAULTS = {
 
 const lower = (x) => String(x || '').trim().toLowerCase()
 
-// Weitere Zuständige und „vergeben von“ wie tg_cards_zustaendige() in 36_meine_pipeline.sql:
+// Weitere Zuständige und „vergeben von“ wie tg_cards_zustaendige() in 90_vergeben_mitzustaendig.sql:
 // klein, ohne Doppelte, ohne die Hauptperson. „Vergeben von“ ist, wer die Hauptperson zuletzt auf
-// jemand anderen gesetzt hat, leer beim selbst Nehmen.
+// jemand anderen gesetzt hat, leer beim selbst Nehmen. Seit 90 bleibt, wer vergibt, als weitere
+// zuständige Person dran (nur Teammitglieder ohne Gäste, höchstens 10 weitere).
+let giverAllowed = () => true
+// Die App sagt hier, ob die angemeldete Person Teammitglied ohne Gast ist (store.js)
+export function setGiverCheck(fn) {
+  giverAllowed = fn
+}
+export const MAX_CO_HOLDERS = 10
 function cardHoldersClean(r, old, me) {
   if (!old || r.assignee !== old.assignee) r.assignee = lower(r.assignee) || null
   const seen = new Set()
   r.mitzustaendig = (r.mitzustaendig || []).map(lower).filter((x) => x && x !== r.assignee && !seen.has(x) && seen.add(x))
   if (!me) return
-  if (!old || r.assignee !== old.assignee) r.vergeben_von = r.assignee && r.assignee !== lower(me) ? lower(me) : null
-  else r.vergeben_von = old.vergeben_von || null
+  if (!old || r.assignee !== old.assignee) {
+    r.vergeben_von = r.assignee && r.assignee !== lower(me) ? lower(me) : null
+    const giver = r.vergeben_von
+    if (giver && !r.mitzustaendig.includes(giver) && r.mitzustaendig.length < MAX_CO_HOLDERS && giverAllowed(giver)) {
+      r.mitzustaendig = [...r.mitzustaendig, giver]
+    }
+  } else r.vergeben_von = old.vergeben_von || null
 }
 
 // Vorschlag für den Bereich einer Aktivität wie aktivitaet_bereich_vorschlag() in 36_meine_pipeline.sql:

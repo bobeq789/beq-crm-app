@@ -77,6 +77,19 @@ export function isMine(card) {
   return isCardOf(card, myEmail())
 }
 
+// Vergeben (Entscheidung vom 23.12.2026, 90_vergeben_mitzustaendig.sql): Wer einen Deal an jemand
+// anderen gibt, bleibt als weitere zuständige Person dran. In der Übersicht steht so ein Deal nur
+// unter „Von dir vergeben“, nicht unter „Zu erledigen“, „Wiedervorlagen“ oder im offenen Wert.
+// Das gilt nur, wenn es die Kachel „Team“ gibt (ab zwei Personen), sonst bliebe er unsichtbar.
+export function handedOffByMe(card, me = norm(myEmail())) {
+  return !!card.assignee && norm(card.assignee) !== me && norm(card.vergeben_von || '') === me
+}
+const teamTileOn = () => activeMembers().length > 1
+// „Meine“ für die Übersicht: isMine() ohne vergebene Deals
+export function isMineInOverview(card, teamOn = teamTileOn()) {
+  return isMine(card) && !(teamOn && handedOffByMe(card))
+}
+
 function TodoTile({ cards, later = [], drag }) {
   const [showAll, setShowAll] = useState(false)
   const [showLater, setShowLater] = useState(false)
@@ -192,6 +205,8 @@ export function overviewCount() {
   if (isGuest()) return 0
   const today = todayStr()
   const ids = new Set()
+  const teamOn = teamTileOn()
+  const mine = (c) => isMineInOverview(c, teamOn)
   state.db.cards.forEach((c) => {
     if (c.archived) return
     const kind = cardKind(c)
@@ -199,10 +214,10 @@ export function overviewCount() {
     const next = nextActivity(c.id)
     if (kind === 'todo' || kind === 'doing') {
       const date = effectiveDate(c)
-      if (isMine(c) && date && date <= today) ids.add(c.id)
+      if (mine(c) && date && date <= today) ids.add(c.id)
       return
     }
-    if (!isMine(c) && !(next && isMyActivity(next))) return
+    if (!mine(c) && !(next && isMyActivity(next))) return
     const date = next ? next.faellig : c.due_date
     if ((date && date <= today) || answerFor(c.id)) ids.add(c.id)
   })
@@ -372,13 +387,14 @@ function TeamTile({ plan, drag }) {
 // festen Platz.
 export function overviewPlan(scope, teamOn = true) {
   const me = norm(myEmail())
-  const visible = state.db.cards.filter((c) => !c.archived && (scope === 'all' || isMine(c)))
+  const mine = (c) => isMineInOverview(c, teamOn)
+  const visible = state.db.cards.filter((c) => !c.archived && (scope === 'all' || mine(c)))
   const todoAll = visible.filter((c) => ['todo', 'doing'].includes(cardKind(c)))
   // Wiedervorlagen: alle übrigen Arten außer „Erledigt“. Bei „Meine“ zählt auch, wenn die
   // nächste Aktivität mir gehört.
   const followCards = state.db.cards.filter((c) => {
     if (c.archived || ['todo', 'doing', 'done'].includes(cardKind(c))) return false
-    if (scope === 'all' || isMine(c)) return true
+    if (scope === 'all' || mine(c)) return true
     const next = nextActivity(c.id)
     return !!next && isMyActivity(next)
   })
@@ -418,11 +434,12 @@ export function overviewPlan(scope, teamOn = true) {
     return !!next && teamActs.has(next.id)
   }
   // Von dir vergeben: jemand anderes ist Hauptperson, ich habe den Deal zuletzt an sie gegeben.
-  // Ohne die, bei denen ich selbst mit zuständig bin (die stehen an ihrem Platz).
+  // Auch wenn ich dabei weitere zuständige Person geblieben bin (90). Ohne die, die schon woanders
+  // stehen (zum Beispiel weil die nächste Aktivität mir gehört).
   // „seit“: letzte Zuweisung an die zuständige Person, sonst das Anlegen.
   const elsewhereAll = teamOn
     ? open
-        .filter((c) => c.assignee && norm(c.assignee) !== me && norm(c.vergeben_von || '') === me && !isMine(c) && !waitsInTeam(c))
+        .filter((c) => handedOffByMe(c, me) && !home(c) && !waitsInTeam(c))
         .map((c) => {
           const h = lastHandover(c.id)
           return { card: c, since: h && norm(h.assignee || '') === norm(c.assignee) ? h.at : c.created_at }
@@ -522,7 +539,7 @@ function OverviewStats({ plan, scope }) {
   const open = (state.db.deals || []).filter((d) => {
     if (d.status !== 'offen') return false
     const card = state.db.cards.find((c) => c.id === d.card_id)
-    return card && !card.archived && (scope !== 'mine' || isMine(card))
+    return card && !card.archived && (scope !== 'mine' || isMineInOverview(card))
   })
   const openValue = open.reduce((sum, d) => sum + Number(d.value_cents || 0), 0)
   const eventsToday = eventsTodayTomorrow(scope === 'mine', isMyEvent).filter((e) => ymd(new Date(e.start_at)) <= today).length

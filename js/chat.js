@@ -28,19 +28,77 @@ function setChat(patch) {
 // ------------------------------------------------------------
 // Start, Abgleich, Realtime
 // ------------------------------------------------------------
+// Befund vom 23.12.2026 (Chat am Laptop „eingefroren“): Neue Nachrichten im offenen Gespräch kamen
+// nur über Realtime. Riss die Verbindung ab (Laptop zugeklappt, Netzwechsel), baute niemand sie neu
+// auf, und der Abgleich frischte nur die Liste der Gespräche auf. Jetzt: Verbindung mit Neuaufbau
+// (RECONNECT_MS), und jeder Abgleich holt auch das offene Gespräch und den offenen Verlauf nach
+// (catchUp(): jede Minute, beim Zurückkommen ins Fenster, bei wieder da seiendem Netz, nach Neuaufbau).
 let unsubscribe = null
 let leavePresence = null
 let timer = null
 let refreshTimer = null
-const onVisible = () => document.visibilityState === 'visible' && refreshChat()
+let reconnectTimer = null
+let reconnectTry = 0
+let lostConnection = false
+export const RECONNECT_MS = [2000, 5000, 15000, 30000]
+// Fenster zurück, Netz wieder da: höchstens alle 5 Sekunden nachladen
+let lastBack = 0
+const onBack = () => {
+  if (document.visibilityState !== 'visible' || Date.now() - lastBack < 5000) return
+  lastBack = Date.now()
+  catchUp()
+}
+const onVisible = onBack
+
+// Liste und offenes Gespräch nachladen. Still, Fehler bleiben ohne Meldung.
+export async function catchUp() {
+  await refreshChat()
+  if (document.visibilityState !== 'visible') return
+  if (state.chat.active && state.chat.messages.has(state.chat.active)) await loadMessages(state.chat.active, true)
+  if (state.chat.thread) await loadThread(state.chat.thread, true)
+}
+
+function subscribe() {
+  let closedByUs = false
+  const off = api().chatSubscribe(onRealtime, (status) => {
+    if (closedByUs) return
+    if (status === 'SUBSCRIBED') {
+      reconnectTry = 0
+      // Was während der Unterbrechung kam, jetzt holen
+      if (lostConnection) catchUp()
+      lostConnection = false
+    } else if (status === 'CHANNEL_ERROR' || status === 'TIMED_OUT' || status === 'CLOSED') {
+      lostConnection = true
+      scheduleReconnect()
+    }
+  })
+  unsubscribe = () => {
+    closedByUs = true
+    off()
+  }
+}
+
+function scheduleReconnect() {
+  if (reconnectTimer || !unsubscribe) return
+  const wait = RECONNECT_MS[Math.min(reconnectTry, RECONNECT_MS.length - 1)]
+  reconnectTry++
+  reconnectTimer = setTimeout(() => {
+    reconnectTimer = null
+    if (!unsubscribe || state.auth !== 'ready') return
+    unsubscribe()
+    subscribe()
+  }, wait)
+}
 
 export async function startChat() {
   await refreshChat()
   if (!state.chat.available) return
-  if (!unsubscribe) unsubscribe = api().chatSubscribe(onRealtime)
+  if (!unsubscribe) subscribe()
   startPresence()
-  if (!timer) timer = setInterval(refreshChat, 60 * 1000)
+  if (!timer) timer = setInterval(catchUp, 60 * 1000)
   document.addEventListener('visibilitychange', onVisible)
+  window.addEventListener('online', onBack)
+  window.addEventListener('focus', onBack)
   // Mitteilungen aufs Handy: angemeldetes Gerät auffrischen (34_chat_push.sql)
   import('./push.js').then((m) => m.syncPush()).catch(() => {})
 }
@@ -48,11 +106,17 @@ export async function startChat() {
 export function stopChat() {
   if (unsubscribe) unsubscribe()
   unsubscribe = null
+  clearTimeout(reconnectTimer)
+  reconnectTimer = null
+  reconnectTry = 0
+  lostConnection = false
   if (leavePresence) leavePresence()
   leavePresence = null
   clearInterval(timer)
   timer = null
   document.removeEventListener('visibilitychange', onVisible)
+  window.removeEventListener('online', onBack)
+  window.removeEventListener('focus', onBack)
 }
 
 // ------------------------------------------------------------

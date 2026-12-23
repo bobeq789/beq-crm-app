@@ -5,7 +5,7 @@ import { useState, useEffect } from './lib/preact.js'
 import { SETTINGS } from './settings.js'
 import { setLang, t } from './i18n.js'
 import { uid, local, todayStr, addDays, fmtDate, firstName, initials, norm, safeFileName } from './lib/util.js'
-import { prepareInsert, prepareUpdate, afterInsert, afterUpdate, cascadeDelete, emptyDb, recalcDeal, isClosedDeal, activityAreaSuggestion, touchCard, callCardFor } from './data/rules.js'
+import { prepareInsert, prepareUpdate, afterInsert, afterUpdate, cascadeDelete, emptyDb, recalcDeal, isClosedDeal, activityAreaSuggestion, touchCard, callCardFor, setGiverCheck } from './data/rules.js'
 import { parseGeminiMail, sameTitle, isGeminiMail } from './lib/gemini.js'
 import { firefliesId, isFirefliesMail, firefliesTitle } from './lib/fireflies.js'
 import { similarDeals } from './lib/dupes.js'
@@ -99,6 +99,8 @@ export const state = {
 }
 
 export const isGuest = () => state.role === 'gast'
+// Wer vergibt, wird weitere zuständige Person (90_vergeben_mitzustaendig.sql), nie Gäste
+setGiverCheck(() => !isGuest())
 export const isAdmin = () => state.role === 'admin'
 // Super-Admin (26_super_admin.sql): als Einziger fremde Kalender und die Liste fremder Postfächer
 export const isSuperAdmin = () => state.role === 'admin' && !!(state.me && state.me.super_admin)

@@ -613,12 +613,14 @@ export async function createSupabaseApi(config) {
     // Sofort sichtbar über Supabase Realtime. Realtime prüft für jede Nachricht und Reaktion
     // dieselben Zugriffsregeln wie die Datenbank, fremde Direktnachrichten kommen also nie an.
     // Neue Räume (zum Beispiel jemand legt eine Gruppe an) holt der minütliche Abgleich.
-    chatSubscribe(onChange) {
+    // onStatus bekommt den Stand der Verbindung (SUBSCRIBED, CHANNEL_ERROR, TIMED_OUT, CLOSED),
+    // chat.js baut sie damit nach Ruhezustand oder Netzwechsel neu auf.
+    chatSubscribe(onChange, onStatus) {
       const channel = client
         .channel('crm-chat')
         .on('postgres_changes', { event: '*', schema: 'public', table: 'chat_nachrichten' }, (p) => onChange({ type: 'message', row: p.new }))
         .on('postgres_changes', { event: '*', schema: 'public', table: 'chat_reaktionen' }, (p) => onChange({ type: 'reaction', row: p.new }))
-        .subscribe()
+        .subscribe((status) => onStatus && onStatus(status))
       return () => client.removeChannel(channel)
     },
     // Mails still nachladen (Postfach offen und Neues da)
