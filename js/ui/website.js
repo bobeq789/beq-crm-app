@@ -1,15 +1,17 @@
 // Ansicht „Website“ unter Statistiken (Wunsch vom 23.12.2026, 92_website.sql, Dienst „website-abruf“):
 // Besuche, Besucher, Formulare und Kontaktklicks aus Wix, Klicks und Impressionen aus der Google
 // Search Console für 7, 28 oder 90 Tage, je mit Verlauf und Vergleich zum Vorzeitraum, dazu
-// Top-Suchbegriffe, Top-Seiten und der Datenstand je Quelle aus dem Blatt „Info“ (Fehler in Rot).
+// Top-Suchbegriffe und Top-Seiten. Meldet eine Quelle im Blatt „Info“ einen Fehler, steht oben ein Hinweis.
+// Seit 29.12.2026 auf Wunsch ohne die Hinweise zu Cookie-Banner und Messlücke, ohne Fußnote und ohne
+// Kachel „Datenstand“ (der tägliche Abruf läuft weiter, Stand über die Systemwache).
 // Sehen alle im Team außer Gästen (die Datenbank gibt Gästen nichts heraus). Rechnung in lib/website.js.
 import { html, useState, useEffect } from '../lib/preact.js'
-import { fmtDate, fmtDateTime, todayStr, local } from '../lib/util.js'
-import { getApi, isAdmin, isGuest, toast, errorText } from '../store.js'
+import { fmtDate, todayStr, local } from '../lib/util.js'
+import { getApi, isGuest } from '../store.js'
 import { Tile, Empty, Segmented } from './common.js'
 import { Icon } from '../lib/icons.js'
 import { t, locale } from '../i18n.js'
-import { PERIODS, CONSENT_DAY, websiteStats, series, topList, baseline, sourceStatus, shortUrl } from '../lib/website.js'
+import { PERIODS, CONSENT_DAY, websiteStats, series, topList, sourceStatus, shortUrl } from '../lib/website.js'
 
 const fmtInt = (n) => (n == null ? '–' : new Intl.NumberFormat(locale(), { maximumFractionDigits: 0 }).format(n))
 const fmtDec = (n, d = 1) => (n == null ? '–' : new Intl.NumberFormat(locale(), { minimumFractionDigits: d, maximumFractionDigits: d }).format(n))
@@ -83,7 +85,6 @@ function TopTable({ rows, first, urls }) {
 export function WebsiteStats() {
   const [data, setData] = useState(undefined)
   const [days, setDays] = useState(Number(local.get('beqcrm-website-tage', 28)) || 28)
-  const [busy, setBusy] = useState(false)
   const load = async () => {
     const api = getApi()
     setData(api && api.websiteData ? await api.websiteData().catch(() => null) : null)
@@ -95,28 +96,14 @@ export function WebsiteStats() {
   if (data === undefined) return html`<p class="muted">${t('Wird geladen …')}</p>`
   if (data === null) return html`<${Empty}>${t('Die Website-Zahlen lassen sich gerade nicht laden. Bitte gleich noch einmal versuchen.')}<//>`
 
-  const refresh = async () => {
-    setBusy(true)
-    try {
-      const r = await getApi().fetchWebsite()
-      toast(t('Website-Zahlen aus dem Sheet geholt ({n} Tage Wix).', { n: r.wix || 0 }))
-    } catch (err) {
-      toast(errorText(err), { error: true })
-    }
-    await load()
-    setBusy(false)
-  }
-
   const s = websiteStats(data, days, todayStr())
   const m = s.metrics
   const status = sourceStatus(data.stand)
   const errors = status.filter((x) => x.fehler)
-  const base = baseline(data.wix || [])
   const visits = series(data.wix || [], 'besuche', s.from, s.to)
   const clicks = series(data.tage || [], 'klicks', s.from, s.to)
   const terms = topList(data.suchbegriffe || [], 'suchbegriff', s.from, s.to)
   const pages = topList(data.suchbegriffe || [], 'seite', s.from, s.to)
-  const gapDays = Math.max(m.besuche.missing, m.besuche.prevMissing)
 
   return html`
     ${errors.length > 0 &&
@@ -137,13 +124,6 @@ export function WebsiteStats() {
       />
       <span class="muted small">${t('{from} bis {to}, verglichen mit {pfrom} bis {pto}', { from: fmtDate(s.from), to: fmtDate(s.to), pfrom: fmtDate(s.prevFrom), pto: fmtDate(s.prevTo) })}</span>
     </div>
-
-    ${html`<p class="web-note">
-      ${t('Seit 23.12.2026 zählt Wix nur Besucher, die im Cookie-Banner der Statistik zustimmen. Die Zahlen ab dann sind deshalb niedriger als vor Dezember.')}
-      ${base && html` ${t('Zum Vergleich: Vom 24.10. bis 30.11.2026 waren es {n} Besuche, im Schnitt {avg} am Tag, und {f} Formulare.', { n: fmtInt(base.besuche), avg: fmtInt(base.avg), f: fmtInt(base.formulare) })}`}
-    </p>`}
-    ${gapDays > 0 &&
-    html`<p class="web-note">${t('Vom 01.12. bis 22.12.2026 hat Wix Besuche und Besucher nicht gezählt. Diese Tage stehen als „keine Daten“, der Vergleich nimmt den Schnitt je Tag mit Daten. Formulare wurden weiter gezählt.')}</p>`}
 
     <h3 class="web-section">Wix</h3>
     ${!s.hasWix
@@ -169,21 +149,6 @@ export function WebsiteStats() {
           <div class="web-tops">
             <${Tile} title=${t('Top-Suchbegriffe')}><${TopTable} rows=${terms} first=${t('Suchbegriff')} /><//>
             <${Tile} title=${t('Top-Seiten')}><${TopTable} rows=${pages} first=${t('Seite')} urls=${true} /><//>
-          </div>
-          <p class="muted small">${t('Seltene Suchbegriffe lässt Google weg. Deshalb sind die Summen der Listen kleiner als die Klicks oben.')}</p>`}
-
-    <${Tile} title=${t('Datenstand')}>
-      ${status.length === 0
-        ? html`<${Empty}>${t('Die Zahlen wurden noch nie aus dem Sheet geholt.')}<//>`
-        : html`<ul class="web-status">${status.map(
-            (x) => html`<li class=${x.fehler ? 'web-status-error' : ''}>
-              <strong>${x.quelle === 'CRM-Abruf' ? t('Abruf durch das CRM') : x.quelle}</strong>
-              <span>${x.status || '–'}</span>
-              <span class="muted small">${t('geprüft {zeit}', { zeit: fmtDateTime(x.aktualisiert_at) })}</span>
-            </li>`
-          )}</ul>`}
-      <p class="muted small">${t('Das CRM holt die Zahlen jeden Morgen um 8:15 Uhr aus dem Google Sheet „2026_12_23_beQ_Website_Suchdaten“.')}</p>
-      ${isAdmin() && html`<button type="button" class="btn btn-small" disabled=${busy} onClick=${refresh}>${busy ? t('Wird abgerufen …') : t('Jetzt abrufen')}</button>`}
-    <//>
+          </div>`}
   `
 }
