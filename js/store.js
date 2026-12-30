@@ -30,6 +30,8 @@ export const getApi = () => api
 export const state = {
   // loading, login, set-password, not-member, mfa-enroll, mfa-verify, claude, ready, error
   auth: 'loading',
+  // Schritt des Starts, solange auth 'loading' ist (sitzung, rolle, faktor, daten), errorlog.js misst
+  bootPhase: 'sitzung',
   // Claude-Zugang (E1): Kennung der Anfrage von Claude, solange die Freigabe-Seite offen ist
   claudeRequest: null,
   authMessage: null,
@@ -346,6 +348,8 @@ function resetSession() {
 export async function afterLogin(email) {
   state.sessionEmail = email
   state.auth = 'loading'
+  // Schritt des Starts für die Messung in errorlog.js (rolle, faktor, daten, fertig)
+  state.bootPhase = 'rolle'
   emit()
   try {
     let role = await api.myRole()
@@ -357,6 +361,7 @@ export async function afterLogin(email) {
       return emit()
     }
     state.role = role
+    state.bootPhase = 'faktor'
     const mfa = await api.mfaStatus()
     if (mfa.level !== 'aal2') {
       if (mfa.factors.length) {
@@ -394,6 +399,7 @@ function startVersionReport() {
 
 async function enterApp() {
   restoreOutbox()
+  state.bootPhase = 'daten'
   await reload(true)
   const email = norm(state.sessionEmail)
   state.me = state.db.team_members.find((t) => norm(t.email) === email) || { email: state.sessionEmail, name: state.sessionEmail, role: state.role }

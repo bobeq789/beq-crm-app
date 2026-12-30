@@ -1,6 +1,7 @@
 // Echte Datenbank: Supabase. Gleiche Schnittstelle wie demo.js.
 // Die Bibliothek wird erst geladen, wenn sie gebraucht wird (im Demo-Modus nie).
 import { TABLES, OPTIONAL_TABLES } from './rules.js'
+import { timedFetch } from '../lib/net.js'
 import { t } from '../i18n.js'
 
 function loadScript(src) {
@@ -54,6 +55,8 @@ export async function createSupabaseApi(config) {
   await loadScript('vendor/@supabase/supabase-js/supabase.js')
   const client = window.supabase.createClient(config.supabaseUrl, config.supabaseKey, {
     auth: { persistSession: true, autoRefreshToken: true, detectSessionInUrl: true, storageKey: 'beqcrm-auth' },
+    // Zeitgrenze für Datenbank und Anmeldung (lib/net.js, App Version 113)
+    global: { fetch: timedFetch() },
   })
 
   // Edge Function mit der Anmeldung der Person aufrufen

@@ -85,8 +85,39 @@ export function busyEditing() {
   return [...document.querySelectorAll('textarea, [contenteditable="true"]')].some((el) => String(el.value ?? el.textContent ?? '').trim() !== '')
 }
 
-export function reloadNow() {
+// Seit App Version 113 kommen die App-Dateien aus dem Speicher des Service Workers. Vor dem Neuladen
+// muss deshalb die neue Fassung dort fertig sein (sw.js installiert sie vollständig und übernimmt
+// dann, „controllerchange“). Höchstens WORKER_WAIT_MS warten, danach trotzdem neu laden.
+export const WORKER_WAIT_MS = 15 * 1000
+let workerSwitched = false
+if (typeof navigator !== 'undefined' && navigator.serviceWorker) {
+  navigator.serviceWorker.addEventListener('controllerchange', () => (workerSwitched = true))
+}
+async function newWorkerReady(maxMs = WORKER_WAIT_MS) {
+  const sw = typeof navigator !== 'undefined' ? navigator.serviceWorker : null
+  if (!sw || !sw.controller || workerSwitched) return
+  const reg = await sw.getRegistration().catch(() => null)
+  if (!reg) return
+  await new Promise((resolve) => {
+    const timer = setTimeout(resolve, maxMs)
+    sw.addEventListener(
+      'controllerchange',
+      () => {
+        clearTimeout(timer)
+        resolve()
+      },
+      { once: true }
+    )
+    reg.update().catch(() => {})
+  })
+}
+
+let reloading = false
+export async function reloadNow() {
+  if (reloading) return
+  reloading = true
   local.set(TRIED_KEY, { v: newVersion, at: Date.now() })
+  await newWorkerReady()
   location.reload()
 }
 

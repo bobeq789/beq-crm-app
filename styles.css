@@ -724,7 +724,9 @@ body.panel-open { overflow: hidden; }
 .auth-info { color: var(--green-light); }
 .auth-card .btn-block { margin-top: 8px; }
 
-.splash { min-height: 100vh; display: flex; align-items: center; justify-content: center; background: var(--navy); }
+.splash { min-height: 100vh; display: flex; flex-direction: column; gap: 28px; align-items: center; justify-content: center; background: var(--navy); padding: 24px; }
+.splash-slow { max-width: 320px; text-align: center; color: #fff; }
+.splash-slow p { margin: 0 0 14px; color: var(--grey); line-height: 1.45; }
 .splash img { height: 38px; width: auto; opacity: 0.9; }
 
 /* ------------------------------------------------------------

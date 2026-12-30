@@ -280,8 +280,24 @@ export function AuthOffline() {
   <//>`
 }
 
+// Startbild. Dauert der Start länger als SLOW_SPLASH_MS (schwaches Netz am Handy), zeigt es einen
+// Hinweis mit „Noch einmal versuchen“, damit niemand vor einem leeren Logo wartet (App Version 113).
+export const SLOW_SPLASH_MS = 15 * 1000
 export function Splash() {
-  return html`<div class="splash" aria-busy="true"><img src="img/logo-dunkel.svg" alt="beQ CRM" width="152" height="38" /></div>`
+  const [slow, setSlow] = useState(false)
+  useEffect(() => {
+    const ms = Number(new URLSearchParams(location.search).get('splashtest')) || SLOW_SPLASH_MS
+    const id = setTimeout(() => setSlow(true), ms)
+    return () => clearTimeout(id)
+  }, [])
+  return html`<div class="splash" aria-busy="true">
+    <img src="img/logo-dunkel.svg" alt="beQ CRM" width="152" height="38" />
+    ${slow &&
+    html`<div class="splash-slow" role="status">
+      <p>${t('Das Laden dauert länger als sonst. Vermutlich ist das Netz gerade schwach.')}</p>
+      <button type="button" class="btn btn-primary" onClick=${() => location.reload()}>${t('Noch einmal versuchen')}</button>
+    </div>`}
+  </div>`
 }
 
 

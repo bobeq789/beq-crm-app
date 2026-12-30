@@ -1,10 +1,19 @@
 // Service Worker des beQ CRM
-// Hält die App-Dateien vor, damit die App schnell startet und auch bei schlechtem Netz aufgeht.
-// Fragt immer zuerst das Netz, damit Updates sofort ankommen.
+// Hält die App-Dateien vor, damit die App sofort startet, auch bei schwachem Netz oder ganz ohne.
+// Seit App Version 113 (Wunsch vom 30.12.2026, Ladeprobleme am Handy): App-Dateien kommen zuerst
+// aus dem Speicher dieser Version. Vorher fragte die App bei jedem Start für rund 100 Dateien erst
+// den Server, und bei schwachem Mobilnetz wartete sie auf jede Antwort.
+// Neue Fassungen: update.js erkennt eine höhere VERSION in sw.js, der Browser installiert diese Datei
+// neu, die Installation lädt alle Dateien der neuen Version vollständig (an GitHub Pages vorbei, mit
+// ?v=<Version>) und prüft, dass js/version.js zur VERSION passt. Erst dann löst sie die alte Fassung
+// ab (skipWaiting, clients.claim) und update.js lädt die Seite neu. Scheitert das, bleibt die alte
+// Fassung ganz, nie eine Mischung.
+// sw.js selbst läuft nie über den Speicher (Versionsprüfung in update.js).
 // Anfragen an Supabase (andere Adresse) laufen nie über den Cache.
 // Zeigt Mitteilungen aus dem Chat an (34_chat_push.sql, Edge Function „chat-push“) und öffnet beim
 // Antippen die App an der richtigen Stelle.
-const VERSION = 'beqcrm-v112'
+const VERSION = 'beqcrm-v113'
+// Alle Dateien, die die App braucht. Neue Datei in app/js: hier eintragen (der Test b120 prüft das).
 const FILES = [
   './',
   'index.html',
@@ -93,6 +102,14 @@ const FILES = [
   'js/i18n/en-board.js',
   'js/i18n/en-comm.js',
   'js/i18n/en-more.js',
+  'js/errorlog.js',
+  'js/lib/net.js',
+  'js/lib/website.js',
+  'js/ui/cardmails.js',
+  'js/ui/systemwache.js',
+  'js/ui/website.js',
+  'js/i18n/en-system.js',
+  'js/i18n/en-website.js',
   'vendor/htm/preact/standalone.module.js',
   'vendor/@supabase/supabase-js/supabase.js',
   'vendor/dompurify/purify.es.mjs',
@@ -110,8 +127,35 @@ const FILES = [
   'icons/badge-96.png',
 ]
 
+// Nicht im Speicher (neue Datei, die in FILES fehlt): höchstens so lange aufs Netz warten
+const NETWORK_TIMEOUT_MS = 8000
+
+// Datei der neuen Version holen: ?v=<Version> geht am Zwischenspeicher von GitHub Pages vorbei,
+// cache: 'reload' am Zwischenspeicher des Browsers. Gespeichert wird unter dem Namen ohne ?v=.
+async function fetchFresh(file) {
+  const res = await fetch(new Request(file + (file.includes('?') ? '&' : '?') + 'v=' + VERSION, { cache: 'reload' }))
+  if (!res.ok) throw new Error('Datei fehlt: ' + file)
+  return res
+}
+
 self.addEventListener('install', (event) => {
-  event.waitUntil(caches.open(VERSION).then((cache) => cache.addAll(FILES)).then(() => self.skipWaiting()))
+  event.waitUntil(
+    (async () => {
+      const cache = await caches.open(VERSION)
+      try {
+        await Promise.all(FILES.map(async (file) => cache.put(file, await fetchFresh(file))))
+        // Passt die geladene Fassung zu dieser sw.js? Sonst lieferte der Server noch alte Dateien.
+        const hit = await cache.match('js/version.js')
+        const text = hit ? await hit.text() : ''
+        if (!text.includes("'" + VERSION + "'")) throw new Error('version.js passt nicht zu ' + VERSION)
+      } catch (err) {
+        // Halbe Fassung nie behalten: die alte bleibt aktiv, der Browser versucht es später neu
+        await caches.delete(VERSION)
+        throw err
+      }
+      await self.skipWaiting()
+    })()
+  )
 })
 
 self.addEventListener('activate', (event) => {
@@ -123,24 +167,41 @@ self.addEventListener('activate', (event) => {
   )
 })
 
+function withTimeout(promise, ms) {
+  return new Promise((resolve, reject) => {
+    const timer = setTimeout(() => reject(new Error('Zeitüberschreitung')), ms)
+    promise.then(
+      (v) => (clearTimeout(timer), resolve(v)),
+      (e) => (clearTimeout(timer), reject(e))
+    )
+  })
+}
+
 self.addEventListener('fetch', (event) => {
   const req = event.request
   const url = new URL(req.url)
   // Nur eigene Dateien, nur GET. Supabase und alles Fremde gehen direkt ins Netz.
   if (req.method !== 'GET' || url.origin !== self.location.origin) return
-  // „no-cache“: immer kurz beim Server nachfragen (ETag, meist nur „304 unverändert“). Sonst hält der
-  // Browser Dateien von GitHub Pages bis zu 10 Minuten (max-age=600) und zeigt nach dem
-  // Veröffentlichen noch die alte Fassung (gefunden am 24.11.2026).
+  // Die Versionsprüfung (update.js) und der Browser brauchen immer die echte sw.js
+  if (url.pathname.endsWith('/sw.js')) return
   event.respondWith(
-    fetch(req, { cache: 'no-cache' })
-      .then((res) => {
-        if (res.ok) {
-          const copy = res.clone()
-          caches.open(VERSION).then((cache) => cache.put(req, copy))
-        }
+    (async () => {
+      const cache = await caches.open(VERSION)
+      // Seitenaufruf (auch mit ?demo, ?authorization_id=…): immer die gespeicherte index.html
+      const navigate = req.mode === 'navigate'
+      const hit = navigate ? (await cache.match(req, { ignoreSearch: true })) || (await cache.match('./')) : await cache.match(req, { ignoreSearch: true })
+      if (hit) return hit
+      try {
+        const res = await withTimeout(fetch(req, { cache: 'no-cache' }), NETWORK_TIMEOUT_MS)
+        if (res.ok) cache.put(req, res.clone())
         return res
-      })
-      .catch(() => caches.match(req, { ignoreSearch: true }).then((hit) => hit || caches.match('index.html')))
+      } catch {
+        const old = await caches.match(req, { ignoreSearch: true })
+        if (old) return old
+        if (navigate) return (await caches.match('./')) || Response.error()
+        return Response.error()
+      }
+    })()
   )
 })
 

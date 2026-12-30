@@ -172,10 +172,100 @@ function onHang(ms, busy) {
   }
 }
 
+// ------------------------------------------------------------
+// Start messen (Wunsch vom 30.12.2026, Ladeprobleme am Handy, App Version 113).
+// Bis dahin kam keine einzige Meldung von Handys, weil gemeldet wird, wenn die App fertig ist, und ein
+// hängender Start nie dahin kommt. Jetzt merkt sich die App die Schritte des Starts (state.auth und
+// state.bootPhase) im Browser. Gemeldet (Art „verbindung“, die Meldung ist fest, Schritte in „quelle“,
+// Dauer in dauer_ms) wird:
+//   - ein Start über SLOW_START_MS bis zur fertigen App oder zur Anmeldeseite,
+//   - „Keine Verbindung“ oder ein Fehler beim Start,
+//   - ein Start, der nach STUCK_START_MS noch läuft,
+//   - ein Start, der nicht fertig wurde, weil die App vorher geschlossen oder neu geladen wurde
+//     (beim nächsten Öffnen aus BOOT_KEY).
+// Gesendet wird wie alles andere nach der nächsten Anmeldung (die Warteschlange bleibt im Browser).
+// ------------------------------------------------------------
+const BOOT_KEY = 'beqcrm-start'
+export const SLOW_START_MS = 10 * 1000
+export const STUCK_START_MS = 45 * 1000
+// Stände, an denen die App auf die Person wartet: der Start ist damit vorbei
+const WAITING = new Set(['ready', 'login', 'mfa-verify', 'mfa-enroll', 'not-member', 'claude', 'set-password'])
+
+// Zeit seit dem Öffnen der Seite (mit dem Laden der Dateien), sonst seit dem Start dieses Moduls
+const sinceOpen = () => Math.round(typeof performance !== 'undefined' && performance.now ? performance.now() : 0)
+
+// Schritte lesbar: „sitzung 1,2 s, daten 12,0 s“
+export function describeSteps(steps) {
+  return (steps || [])
+    .map(([name, ms]) => name + ' ' + (ms / 1000).toFixed(1).replace('.', ',') + ' s')
+    .join(', ')
+    .slice(0, 300)
+}
+
+// Was ist beim Start zu melden? Rein, damit es sich ohne Browser prüfen lässt.
+// auth: Stand jetzt, ms: Dauer seit dem Öffnen, reported: schon Gemeldetes
+export function bootVerdict(auth, ms, reported = {}) {
+  if (auth === 'offline' && !reported.offline) return { art: 'offline', meldung: 'Start: keine Verbindung' }
+  if (auth === 'error' && !reported.error) return { art: 'error', meldung: 'Start: Fehler beim Laden' }
+  if (WAITING.has(auth)) return ms >= SLOW_START_MS ? { art: 'slow', meldung: 'Start dauerte länger als 10 Sekunden', done: true } : { done: true }
+  if (ms >= STUCK_START_MS && !reported.stuck) return { art: 'stuck', meldung: 'Start dauerte länger als 45 Sekunden' }
+  return null
+}
+
+function saveBoot(data) {
+  try {
+    if (data) localStorage.setItem(BOOT_KEY, JSON.stringify(data))
+    else localStorage.removeItem(BOOT_KEY)
+  } catch {
+    // Ohne Speicher keine Meldung über abgebrochene Starts
+  }
+}
+
+function watchBoot() {
+  // Letzter Start nicht fertig geworden (App geschlossen oder neu geladen, während sie noch lud)
+  try {
+    const last = JSON.parse(localStorage.getItem(BOOT_KEY) || 'null')
+    if (last && last.steps && Date.now() - last.at < 3 * 24 * 3600 * 1000) {
+      reportProblem('verbindung', 'Letzter Start wurde nicht fertig', { quelle: describeSteps(last.steps), dauer_ms: last.ms || null })
+    }
+  } catch {
+    // egal
+  }
+  const steps = []
+  const reported = {}
+  let lastKey = ''
+  const boot = { at: Date.now(), steps, ms: 0 }
+  saveBoot(boot)
+  const tick = () => {
+    const ms = sinceOpen()
+    const key = String(state.auth || '') + (state.auth === 'loading' && state.bootPhase ? ':' + state.bootPhase : '')
+    if (key !== lastKey) {
+      lastKey = key
+      steps.push([key.replace('loading:', ''), ms])
+      if (steps.length > 12) steps.splice(1, 1)
+    }
+    boot.ms = ms
+    const v = bootVerdict(state.auth, ms, reported)
+    if (v && v.art) {
+      reported[v.art] = true
+      reportProblem('verbindung', v.meldung, { quelle: describeSteps(steps), dauer_ms: ms })
+    }
+    if (v && v.done) {
+      clearInterval(timer)
+      saveBoot(null)
+      return
+    }
+    saveBoot(boot)
+  }
+  const timer = setInterval(tick, 250)
+  tick()
+}
+
 export function startErrorLog() {
   if (started || typeof window === 'undefined') return
   started = true
   load()
+  if (!isDemo || /[?&]fehlertest\b/.test(location.search)) watchBoot()
   window.addEventListener('error', (e) => {
     // Fehler beim Laden von Bildern und Skripten haben kein message
     if (!e || !e.message) return
