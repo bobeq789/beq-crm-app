@@ -82,10 +82,67 @@ function entity(match, name) {
   const hit = ENTITIES[name] ?? ENTITIES[name.toLowerCase()]
   return hit === undefined ? match : hit
 }
+// Vorstufe in einem Durchlauf (Befund vom 30.12.2026, Sicherheitsprüfung): Die frühere Fassung entfernte
+// Kommentare, <style> und Links mit „faulen“ regulären Ausdrücken. Eine fremde HTML-Mail mit vielen
+// offenen <a>, <style> oder <!-- ohne Ende brauchte damit quadratisch lange (0,3 MB rund 5 Sekunden),
+// der Abgleich brach dann bei jedem Lauf an derselben Mail ab. Jetzt: Kommentare und Blöcke (head, style,
+// script, title) werden mit indexOf übersprungen, jedes „<“ ohne „>“ vor dem nächsten „<“ wird zu
+// „&lt;“. Danach hat jede Marke ihr Ende vor der nächsten, und die übrigen Ausdrücke laufen linear.
+const MAX_HTML = 1000000
+const BLOCK_OPEN = /^<(head|style|script|title)\b/i
+function htmlPrepare(html) {
+  let s = String(html || '')
+  if (s.length > MAX_HTML) s = s.slice(0, MAX_HTML)
+  const low = s.toLowerCase()
+  const noClose = new Set()
+  let out = ''
+  let i = 0
+  let gt = -1
+  while (i < s.length) {
+    const lt = s.indexOf('<', i)
+    if (lt < 0) {
+      out += s.slice(i)
+      break
+    }
+    out += s.slice(i, lt)
+    if (s.startsWith('<!--', lt)) {
+      const end = s.indexOf('-->', lt + 4)
+      // Kommentar ohne Ende: Rest ist Kommentar (wie im Browser)
+      if (end < 0) break
+      i = end + 3
+      continue
+    }
+    const block = BLOCK_OPEN.exec(s.slice(lt, lt + 8))
+    if (block) {
+      const tag = block[1].toLowerCase()
+      const end = noClose.has(tag) ? -1 : low.indexOf('</' + tag, lt + 1)
+      if (end >= 0) {
+        const close = s.indexOf('>', end)
+        i = close < 0 ? s.length : close + 1
+        continue
+      }
+      // Kein Ende: nur die Marke selbst fällt weg (unten), der Text bleibt
+      noClose.add(tag)
+    }
+    // Nächstes „>“ nach lt (gemerkt, weil die Stellen nur wachsen)
+    if (gt !== Infinity && gt <= lt) {
+      gt = s.indexOf('>', lt + 1)
+      if (gt < 0) gt = Infinity
+    }
+    const next = s.indexOf('<', lt + 1)
+    if (gt === Infinity || (next >= 0 && next < gt)) {
+      out += '&lt;'
+      i = lt + 1
+      continue
+    }
+    out += s.slice(lt, gt + 1)
+    i = gt + 1
+  }
+  return out
+}
 export function htmlText(html) {
-  return String(html || '')
-    .replace(/<(style|script|head|title)\b[^>]*>[\s\S]*?<\/\1\s*>/gi, '')
-    .replace(/<!--[\s\S]*?-->/g, '')
+  // Gleich mit htmlPrepare() in supabase/functions/_shared/gmail.js (linear, keine faulen Ausdrücke)
+  return htmlPrepare(html)
     .replace(/<li\b[^>]*>/gi, '\n• ')
     .replace(/<(br|hr)\b[^>]*>/gi, '\n')
     .replace(/<\/(p|div|tr|td|th|li|ul|ol|table|h[1-6]|section|blockquote)\s*>/gi, '\n')

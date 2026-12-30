@@ -7,7 +7,7 @@ import { html, useEffect } from '../lib/preact.js'
 import { Icon } from '../lib/icons.js'
 import { fmtRelative, norm } from '../lib/util.js'
 import { useRoute } from '../router.js'
-import { state, isSuperAdmin, myEmail, memberName, activeMembers, setMailboxAccess, update, toast, confirmDialog, connectMailbox, disconnectMailbox, mailboxDataCounts, syncNow, loadMailboxCalendars, toggleMailboxCalendar, promptDialog, addCalendarSub, changeCalendarSub, removeCalendarSub, loadTranscriptSources } from '../store.js'
+import { state, isSuperAdmin, myEmail, memberName, activeMembers, setMailboxAccess, update, toast, confirmDialog, connectMailbox, confirmMailbox, disconnectMailbox, mailboxDataCounts, syncNow, loadMailboxCalendars, toggleMailboxCalendar, promptDialog, addCalendarSub, changeCalendarSub, removeCalendarSub, loadTranscriptSources } from '../store.js'
 import { GeminiSwitch, FirefliesPanel } from './transcripts.js'
 import { useState } from '../lib/preact.js'
 import { Tile, Field } from './common.js'
@@ -24,6 +24,8 @@ const FAILURES = {
   'keine-rechte': (a) => t('Für {box} wurden weder Mails noch Kalender freigegeben. Bitte noch einmal verbinden und alle Häkchen setzen.', { box: a || t('dieses Postfach') }),
   speichern: () => t('Der Zugang ließ sich nicht speichern. Bitte gleich noch einmal versuchen.'),
   'gemini-abgelehnt': (a) => t('Google hat das Recht für Dokumente bei {box} nicht erteilt. Gemini-Transkripte bleiben aus.', { box: a || t('diesem Postfach') }),
+  'fremdes-postfach': (a) => t('{box} ist schon mit dem CRM verbunden und gehört jemand anderem. Die Person muss es erst trennen.', { box: a || t('Dieses Postfach') }),
+  'andere-person': () => t('Diese Verbindung wurde von einer anderen Person oder in einem anderen Browser gestartet. Es wurde nichts verbunden. Bitte den Link nicht weitergeben.'),
   'anderes-konto': (a) => t('Bei Google war {account} gewählt. Weitere Postfächer verbindest du hier mit „Postfach verbinden“.', { account: a || t('ein anderes Konto') }),
 }
 
@@ -48,6 +50,21 @@ function useConnectResult() {
   const result = route.params.get('postfach')
   useEffect(() => {
     if (!result) return
+    if (result === 'bestaetigen') {
+      // Fremdes Konto: erst bestätigen (95_postfach_bestaetigen.sql), Adresse gleich bereinigen, damit es nur einmal läuft
+      const id = route.params.get('id') || ''
+      const key = route.params.get('k') || ''
+      history.replaceState(null, '', location.pathname + location.search + '#/einstellungen')
+      window.dispatchEvent(new HashChangeEvent('hashchange'))
+      confirmMailbox(id, key).then((r) => {
+        const params = new URLSearchParams(r.ok
+          ? { postfach: 'ok', adresse: r.adresse || '', mail: r.mail ? '1' : '0', kalender: r.kalender ? '1' : '0' }
+          : { postfach: 'fehler', grund: r.grund || 'google', adresse: r.adresse || '' })
+        const { text, error } = r.text && !r.ok ? { text: r.text, error: true } : resultText(params)
+        toast(text, { error, duration: 9000 })
+      })
+      return
+    }
     const { text, error } = resultText(route.params)
     toast(text, { error, duration: 9000 })
     // Neues Recht für Gemini-Transkripte gleich anzeigen (im Demo-Modus lädt die Seite nicht neu)

@@ -410,7 +410,17 @@ export function createDemoApi({ asGuest = false, asMember = null } = {}) {
 
     // Anmeldung und zweiter Faktor gibt es im Demo-Modus nicht
     async getSession() {
+      // Nur für Tests: ?offlinetest spielt „Anmeldung gespeichert, aber kein Netz“ nach
+      if (/[?&]offlinetest\b/.test(location.search)) {
+        const err = new Error('offline')
+        err.offline = true
+        throw err
+      }
       return { email: me }
+    },
+    // Nur mit ?cachetest: Demo-Anmeldung wie eine gespeicherte mit zweitem Faktor (Stand vom Gerät testen)
+    storedSession() {
+      return /[?&]cachetest\b/.test(location.search) ? { email: me, aal: 'aal2' } : null
     },
     onAuthChange() {},
     async signIn() {},
@@ -1213,6 +1223,12 @@ export function createDemoApi({ asGuest = false, asMember = null } = {}) {
 
     // Postfach verbinden: Google gibt es in der Demo nicht. Die Demo legt ein erfundenes
     // Postfach an und springt zurück wie nach der Zustimmung bei Google.
+    // Fremdes Konto bestätigen (95_postfach_bestaetigen.sql). Im Demo: Kennung „demo-ok“ klappt, alles andere
+    // gilt als von einer anderen Person gestartet
+    async confirmMailbox(id) {
+      if (id !== 'demo-ok') return { ok: false, grund: 'andere-person', adresse: 'sekretariat@example.com' }
+      return { ok: true, adresse: 'sekretariat@example.com', mail: true, kalender: true }
+    },
     async connectMailbox(opts = {}) {
       if (asGuest) throw dbError('meldung', tr('Postfächer verbinden dürfen nur Teammitglieder.'))
       // „Gemini-Transkripte lesen“ (50_meeting_transkript.sql): Recht dazu wie nach der Zustimmung bei Google

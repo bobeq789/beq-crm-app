@@ -5,7 +5,7 @@ import { useState, useEffect } from './lib/preact.js'
 import { SETTINGS } from './settings.js'
 import { setLang, t } from './i18n.js'
 import { uid, local, todayStr, addDays, fmtDate, firstName, initials, norm, safeFileName } from './lib/util.js'
-import { prepareInsert, prepareUpdate, afterInsert, afterUpdate, cascadeDelete, emptyDb, recalcDeal, isClosedDeal, activityAreaSuggestion, touchCard, callCardFor, setGiverCheck } from './data/rules.js'
+import { prepareInsert, prepareUpdate, afterInsert, afterUpdate, cascadeDelete, emptyDb, recalcDeal, isClosedDeal, activityAreaSuggestion, touchCard, callCardFor, setGiverCheck, TABLES, OPTIONAL_TABLES } from './data/rules.js'
 import { parseGeminiMail, sameTitle, isGeminiMail } from './lib/gemini.js'
 import { firefliesId, isFirefliesMail, firefliesTitle } from './lib/fireflies.js'
 import { similarDeals } from './lib/dupes.js'
@@ -14,6 +14,7 @@ import { templateValues, sortTemplates } from './lib/templates.js'
 import { createDemoApi } from './data/demo.js'
 import { createSupabaseApi } from './data/supabase.js'
 import { APP_VERSION } from './version.js'
+import { loadCache, saveCache, clearCache, slimDb } from './data/cache.js'
 
 const config = window.CRM_CONFIG || {}
 const params = new URLSearchParams(location.search)
@@ -267,6 +268,7 @@ export async function boot() {
         emit()
       }
       if (event === 'SIGNED_OUT' && state.auth !== 'login') {
+        forgetDevice()
         resetSession()
         state.auth = 'login'
         emit()
@@ -278,13 +280,15 @@ export async function boot() {
       history.replaceState(null, '', location.pathname + '#/')
     }
   }
+  // Stand vom Gerät sofort zeigen (data/cache.js), geprüft wird danach wie immer
+  await startFromDevice()
   let session = null
   // Dauert das Erneuern der gespeicherten Anmeldung länger (schlechtes Netz, supabase-js versucht es
   // bis zu 30 Sekunden), nach 6 Sekunden „Keine Verbindung“ zeigen. Klappt es danach doch, geht es
   // von hier aus normal weiter.
   const startState = state.auth
   const slow = setTimeout(() => {
-    if (state.auth === startState && api.hasStoredSession && api.hasStoredSession()) {
+    if (state.auth === startState && !state.fromDevice && api.hasStoredSession && api.hasStoredSession()) {
       state.auth = 'offline'
       emit()
     }
@@ -294,6 +298,8 @@ export async function boot() {
   } catch (err) {
     clearTimeout(slow)
     if (err && err.offline) {
+      // Mit Stand vom Gerät weiterarbeiten, bei Netz noch einmal prüfen
+      if (state.fromDevice) return retryWhenOnline()
       state.auth = 'offline'
       return emit()
     }
@@ -301,8 +307,18 @@ export async function boot() {
   }
   clearTimeout(slow)
   if (!session) {
+    if (state.fromDevice) {
+      forgetDevice()
+      resetSession()
+    }
     state.auth = 'login'
     return emit()
+  }
+  if (state.fromDevice && norm(session.email) !== norm(state.sessionEmail)) {
+    // Anderes Konto als der gespeicherte Stand: weg damit
+    forgetDevice()
+    resetSession()
+    state.auth = 'loading'
   }
   state.sessionEmail = session.email
   state.sessionGoogle = !!session.google
@@ -347,7 +363,8 @@ function resetSession() {
 // Nach Passwort: freigeschaltet? zweiter Faktor? Dann Daten laden.
 export async function afterLogin(email) {
   state.sessionEmail = email
-  state.auth = 'loading'
+  const shown = state.fromDevice && state.auth === 'ready'
+  if (!shown) state.auth = 'loading'
   // Schritt des Starts für die Messung in errorlog.js (rolle, faktor, daten, fertig)
   state.bootPhase = 'rolle'
   emit()
@@ -356,13 +373,26 @@ export async function afterLogin(email) {
     // beq.com-Adresse noch nicht im Team: jetzt beitreten (11_anmeldung_beq.sql)
     if (!role && /@beq\.com$/i.test(email || '') && api.joinTeam) role = await api.joinTeam()
     if (!role) {
+      forgetDevice()
+      if (shown) resetSession()
       state.adminName = await api.adminName()
       state.auth = 'not-member'
       return emit()
     }
+    if (shown && role !== state.role) {
+      // Rolle hat sich geändert (zum Beispiel Gast): gespeicherter Stand passt nicht mehr
+      forgetDevice()
+      resetSession()
+      state.auth = 'loading'
+      emit()
+    }
     state.role = role
     state.bootPhase = 'faktor'
     const mfa = await api.mfaStatus()
+    if (mfa.level !== 'aal2' && state.auth === 'ready') {
+      forgetDevice()
+      resetSession()
+    }
     if (mfa.level !== 'aal2') {
       if (mfa.factors.length) {
         state.mfaFactorId = mfa.factors[0].id
@@ -379,8 +409,115 @@ export async function afterLogin(email) {
     }
     await enterApp()
   } catch (err) {
+    // Stand vom Gerät zu sehen und nur das Netz fehlt: weiterarbeiten, später noch einmal prüfen
+    if (state.fromDevice && state.auth === 'ready' && isNetworkError(err)) return retryWhenOnline()
     fail(err)
   }
+}
+
+// ------------------------------------------------------------
+// Daten auf dem Gerät (Stufe 2, data/cache.js) und nur Änderungen nachladen (Stufe 3, 94_nachladen.sql)
+// ------------------------------------------------------------
+// Ausgangspunkt fürs Nachladen: { <tabelle>: { max } } und wann zuletzt alles geladen wurde
+let syncCursors = null
+let lastFullAt = 0
+// Einmal am Tag und bei neuer App-Version alles laden (neue Spalten, sicher ist sicher)
+const FULL_EVERY_MS = 24 * 60 * 60 * 1000
+const CACHE_TABLES = [...TABLES, ...OPTIONAL_TABLES]
+const deviceCacheOn = () => !isDemo || /[?&]cachetest\b/.test(location.search)
+
+// Beim Start: gespeicherte Anmeldung mit zweitem Faktor und Stand vom Gerät da, dann sofort zeigen.
+// Rolle, Faktor und Daten prüft danach afterLogin() bei Supabase, ohne den Bildschirm zu wechseln.
+async function startFromDevice() {
+  state.fromDevice = false
+  if (!deviceCacheOn() || state.claudeRequest || api.linkTokens || !api.storedSession) return
+  const stored = api.storedSession()
+  if (!stored || stored.aal !== 'aal2') return
+  const cached = await loadCache(stored.email)
+  if (!cached) return
+  const db = emptyDb()
+  for (const t of CACHE_TABLES) if (Array.isArray(cached.db[t])) db[t] = cached.db[t]
+  state.sessionEmail = stored.email
+  state.role = cached.role
+  state.db = db
+  state.full = { meetings: new Set(), emails: new Set() }
+  syncCursors = cached.version === APP_VERSION ? cached.cursors || null : null
+  lastFullAt = cached.version === APP_VERSION ? cached.fullAt || 0 : 0
+  const email = norm(stored.email)
+  state.me = db.team_members.find((m) => norm(m.email) === email) || { email: stored.email, name: stored.email, role: cached.role }
+  state.fromDevice = true
+  state.deviceSavedAt = cached.savedAt || null
+  state.loadedAt = 0
+  state.auth = 'ready'
+  restoreOutbox()
+  emit()
+}
+
+// Ohne Netz gestartet: sobald es wieder da ist, Anmeldung und Daten prüfen
+let retryTimer = null
+function stopRetry() {
+  clearInterval(retryTimer)
+  retryTimer = null
+  window.removeEventListener('online', retryNow)
+}
+async function retryNow() {
+  if (!retryTimer) return
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) return
+  let session
+  try {
+    session = await api.getSession()
+  } catch {
+    return
+  }
+  stopRetry()
+  state.offlineStart = false
+  if (!session) {
+    forgetDevice()
+    resetSession()
+    state.auth = 'login'
+    return emit()
+  }
+  await afterLogin(session.email)
+}
+// Für die Leiste „Keine Verbindung“ (OutboxBar in ui/systemwache.js)
+export const startedOffline = () => !!state.offlineStart
+export function retryConnection() {
+  if (retryTimer) return retryNow()
+  return reload(false)
+}
+function retryWhenOnline() {
+  state.offlineStart = true
+  emit()
+  if (retryTimer) return
+  retryTimer = setInterval(retryNow, 20000)
+  window.addEventListener('online', retryNow)
+}
+
+let saveTimer = null
+function saveDeviceSoon() {
+  if (!deviceCacheOn() || state.auth !== 'ready' || !state.role) return
+  clearTimeout(saveTimer)
+  saveTimer = setTimeout(() => {
+    saveTimer = null
+    if (state.auth !== 'ready' || !state.sessionEmail) return
+    saveCache(state.sessionEmail, {
+      version: APP_VERSION,
+      role: state.role,
+      db: slimDb(state.db, CACHE_TABLES),
+      cursors: syncCursors,
+      fullAt: lastFullAt,
+    })
+  }, 1500)
+}
+// Gerät vergessen: Abmelden, kein Zugang mehr, anderes Konto
+function forgetDevice() {
+  clearTimeout(saveTimer)
+  saveTimer = null
+  syncCursors = null
+  lastFullAt = 0
+  state.fromDevice = false
+  if (retryTimer) stopRetry()
+  clearCache()
 }
 
 // App-Version melden (86_app_version.sql, Wunsch vom 15.12.2026): beim Start und danach stündlich,
@@ -400,7 +537,13 @@ function startVersionReport() {
 async function enterApp() {
   restoreOutbox()
   state.bootPhase = 'daten'
-  await reload(true)
+  if (state.fromDevice && state.auth === 'ready') {
+    // Stand vom Gerät ist zu sehen: Nachladen darf scheitern (schwaches Netz), die App läuft weiter
+    const ok = await reload(false, { quiet: true })
+    if (!ok) retryWhenOnline()
+  } else {
+    await reload(true)
+  }
   const email = norm(state.sessionEmail)
   state.me = state.db.team_members.find((t) => norm(t.email) === email) || { email: state.sessionEmail, name: state.sessionEmail, role: state.role }
   state.auth = 'ready'
@@ -841,15 +984,33 @@ export async function reload(throwErrors = false, opts = {}) {
   try {
     const seq = writeSeq
     if (outbox.length) await flushOutbox()
-    const db = await api.loadAll(state.role)
+    // Nur Änderungen, wenn es einen Ausgangspunkt gibt, sonst (und einmal am Tag) alles
+    let db = null
+    let cursors = null
+    let changed = null
+    const wantFull = !syncCursors || Date.now() - lastFullAt > FULL_EVERY_MS
+    if (!wantFull && api.loadDelta) {
+      const delta = await api.loadDelta(state.role, state.db, syncCursors)
+      if (delta) ({ db, cursors, changed } = delta)
+    }
+    const full = !db
+    if (full) {
+      cursors = api.syncCursors ? await api.syncCursors(state.role).catch(() => null) : null
+      db = await api.loadAll(state.role)
+    }
     if (opts.ifIdle && (writesPending > 0 || seq !== writeSeq || outbox.length)) return false
     applyOutbox(db)
+    // Schon ganz geladene Mails (mit Text) bleiben ganz, außer sie kamen eben neu
+    const fullEmails = full || !changed || changed.emails === null ? new Set() : new Set([...state.full.emails].filter((id) => !(changed.emails && changed.emails.has(id))))
     state.db = db
+    syncCursors = cursors
+    if (full) lastFullAt = Date.now()
+    state.offlineStart = false
     await loadFlags()
     await loadPins()
     await loadWritableCalendars()
     await loadUnknownCalls()
-    state.full = { meetings: new Set(), emails: new Set() }
+    state.full = { meetings: new Set(), emails: fullEmails }
     if (isDemo) {
       // Im Demo-Modus ist alles schon vollständig
       state.db.meetings.forEach((m) => state.full.meetings.add(m.id))
@@ -861,10 +1022,11 @@ export async function reload(throwErrors = false, opts = {}) {
     if (state.auth === 'ready' && state.db.team_members.some((t) => t.foto && !t.foto.startsWith('data:') && !state.avatarUrls[t.foto])) loadAvatarUrls()
     emit()
     if (state.auth === 'ready') refreshFollowUp()
+    saveDeviceSoon()
     return true
   } catch (err) {
     if (throwErrors) throw err
-    toast(errorText(err), { error: true })
+    if (!opts.quiet) toast(errorText(err), { error: true })
     return false
   }
 }
@@ -1548,6 +1710,19 @@ export async function connectMailbox() {
     location.href = url
   } catch (err) {
     toast(errorText(err), { error: true })
+  }
+}
+
+// Rückkehr von Google mit einem fremden Konto (95_postfach_bestaetigen.sql): bestätigen, nur aus dem
+// Browser, in dem das Verbinden gestartet wurde. Gibt { ok, adresse, mail, kalender, grund } zurück.
+export async function confirmMailbox(id, key) {
+  if (!api.confirmMailbox) return { ok: false, grund: 'google' }
+  try {
+    const r = await api.confirmMailbox(id, key)
+    if (r && r.ok) await reload()
+    return r || { ok: false, grund: 'google' }
+  } catch (err) {
+    return { ok: false, grund: 'speichern', text: errorText(err) }
   }
 }
 
@@ -2311,6 +2486,7 @@ export async function signIn(email, password) {
   await afterLogin(email)
 }
 export async function signOut() {
+  forgetDevice()
   state.auth = 'login'
   import('./chat.js').then((m) => m.stopChat()).catch(() => {})
   resetSession()

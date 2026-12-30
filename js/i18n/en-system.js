@@ -34,4 +34,7 @@ export const EN_SYSTEM = {
   'Mitteilungen aufs Handy sind auf diesem Gerät aus, weil der Browser sie nicht mehr erlaubt. Erlaube sie in den Einstellungen des Browsers für diese Seite, dann unter „Mitteilungen aufs Handy“ wieder einschalten.': 'Phone notifications are off on this device because the browser no longer allows them. Allow them in the browser settings for this site, then switch them on again under “Phone notifications”.',
   // Langsamer Start (App Version 113)
   "Das Laden dauert länger als sonst. Vermutlich ist das Netz gerade schwach.": "Loading is taking longer than usual. The network is probably weak right now.",
+  // Stand vom Gerät (App Version 114)
+  'Keine Verbindung. Du siehst den Stand vom {datum}, {zeit} Uhr.': 'No connection. You are seeing the data from {datum}, {zeit}.',
+  'Keine Verbindung. Du siehst den zuletzt gespeicherten Stand.': 'No connection. You are seeing the last saved data.',
 }

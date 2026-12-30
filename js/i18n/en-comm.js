@@ -588,4 +588,8 @@ export const EN_COMM = {
   'Als ungelesen markiert.': 'Marked as unread.',
   'Diese Mail gibt es nicht mehr.': 'This email no longer exists.',
   'Das geht nur in deinen eigenen Postfächern.': 'This only works in your own inboxes.',
+  // Fremde Postfächer nur mit Bestätigung (95_postfach_bestaetigen.sql, App Version 114)
+  '{box} ist schon mit dem CRM verbunden und gehört jemand anderem. Die Person muss es erst trennen.': '{box} is already connected to the CRM and belongs to someone else. That person has to disconnect it first.',
+  'Dieses Postfach': 'This mailbox',
+  'Diese Verbindung wurde von einer anderen Person oder in einem anderen Browser gestartet. Es wurde nichts verbunden. Bitte den Link nicht weitergeben.': 'This connection was started by someone else or in another browser. Nothing was connected. Please do not pass the link on.',
 }

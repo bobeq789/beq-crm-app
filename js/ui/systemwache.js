@@ -3,8 +3,8 @@
 // AppErrorsTile: Fehler und Hänger aus den Browsern der letzten 7 Tage, zusammengefasst je Meldung.
 // Dazu OutboxBar: Leiste, solange Änderungen ohne Netz im Ausgang warten (store.js, für alle).
 import { html, useState, useEffect } from '../lib/preact.js'
-import { fmtDateTime, norm } from '../lib/util.js'
-import { state, isAdmin, getApi, memberName, outboxCount, flushOutbox, loadSystemNotices } from '../store.js'
+import { fmtDateTime, fmtDate, fmtTime, norm } from '../lib/util.js'
+import { state, isAdmin, getApi, memberName, outboxCount, flushOutbox, loadSystemNotices, startedOffline, retryConnection } from '../store.js'
 import { navigate } from '../router.js'
 import { Tile } from './common.js'
 import { Icon } from '../lib/icons.js'
@@ -115,6 +115,15 @@ export function AppErrorsTile() {
 // Leiste, solange gemerkte Änderungen auf das Netz warten
 export function OutboxBar() {
   const n = outboxCount()
+  if (!n && startedOffline()) {
+    // Ohne Netz gestartet, zu sehen ist der Stand vom Gerät (data/cache.js)
+    const at = state.deviceSavedAt ? new Date(state.deviceSavedAt) : null
+    return html`<div class="outbox-bar" role="status">
+      <${Icon} name="sync" size=${20} />
+      <span>${at ? t('Keine Verbindung. Du siehst den Stand vom {datum}, {zeit} Uhr.', { datum: fmtDate(at), zeit: fmtTime(at) }) : t('Keine Verbindung. Du siehst den zuletzt gespeicherten Stand.')}</span>
+      <button type="button" class="btn btn-small" onClick=${() => retryConnection()}>${t('Jetzt versuchen')}</button>
+    </div>`
+  }
   if (!n) return null
   return html`<div class="outbox-bar" role="status">
     <${Icon} name="sync" size=${20} />

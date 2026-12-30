@@ -2,6 +2,7 @@
 // Die Bibliothek wird erst geladen, wenn sie gebraucht wird (im Demo-Modus nie).
 import { TABLES, OPTIONAL_TABLES } from './rules.js'
 import { timedFetch } from '../lib/net.js'
+import { syncTable } from '../lib/sync.js'
 import { t } from '../i18n.js'
 
 function loadScript(src) {
@@ -38,8 +39,47 @@ const LIST_COLUMNS = {
 // Aufklappen über fetchTranscript(), 50_meeting_transkript.sql)
 const MEETING_FULL = LIST_COLUMNS.meetings + ',summary'
 const rowColumns = (table) => (table === 'meetings' ? MEETING_FULL : '*')
+// Nur Änderungen nachladen (94_nachladen.sql): diese Tabellen haben sync_at, gleich mit sync_tabellen()
+export const SYNC_TABLES = ['cards', 'persons', 'organizations', 'notes', 'events', 'event_persons', 'emails', 'email_persons', 'aktivitaeten', 'deals']
+// Sicherheitsabstand: Zeilen, deren Schreiben beim letzten Mal noch nicht abgeschlossen war
+const SYNC_MARGIN_MS = 5 * 60 * 1000
 // Diese Tabellen sieht ein Gast ohnehin nicht, also gar nicht erst fragen
 const TEAM_ONLY = new Set(['meetings', 'meeting_persons', 'events', 'event_persons', 'emails', 'email_persons'])
+
+// Geheimnisse für „Postfach verbinden“ (95_postfach_bestaetigen.sql): je Start eins, höchstens 5,
+// 20 Minuten gültig, nur in diesem Browser. Gewählt wird über den Anfang des SHA-256.
+const NONCE_KEY = 'beqcrm-postfach-geheimnis'
+const NONCE_MAX_MS = 20 * 60 * 1000
+const b64url = (bytes) => btoa(String.fromCharCode(...new Uint8Array(bytes))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '')
+async function nonceHash(nonce) {
+  return b64url(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(nonce)))
+}
+function readNonces() {
+  try {
+    const list = JSON.parse(localStorage.getItem(NONCE_KEY) || '[]')
+    return Array.isArray(list) ? list.filter((x) => x && x.n && Date.now() - x.at < NONCE_MAX_MS) : []
+  } catch {
+    return []
+  }
+}
+async function rememberMailboxNonce(nonce) {
+  const list = [{ n: nonce, k: (await nonceHash(nonce)).slice(0, 8), at: Date.now() }, ...readNonces()].slice(0, 5)
+  try {
+    localStorage.setItem(NONCE_KEY, JSON.stringify(list))
+  } catch {
+    // ohne Speicher geht nur das eigene Postfach
+  }
+}
+async function takeMailboxNonce(key) {
+  const list = readNonces()
+  const hit = list.find((x) => x.k === key)
+  try {
+    localStorage.setItem(NONCE_KEY, JSON.stringify(list.filter((x) => x !== hit)))
+  } catch {
+    // still
+  }
+  return hit ? hit.n : null
+}
 
 // Meldung eines Dienstes als Fehler für errorText() (schon für Menschen geschrieben)
 function functionError(res, body) {
@@ -113,6 +153,24 @@ export async function createSupabaseApi(config) {
     }
   }
 
+  // Zeilen, die seit `since` angelegt oder geändert wurden (94_nachladen.sql), seitenweise
+  async function fetchSince(table, since) {
+    const pageSize = 1000
+    let from = 0
+    let rows = []
+    for (;;) {
+      const page = from
+      const data = check(
+        await withRetry(() =>
+          client.from(table).select(LIST_COLUMNS[table] || '*').gte('sync_at', since).order('sync_at').order('id').range(page, page + pageSize - 1),
+        ),
+      )
+      rows = rows.concat(data)
+      if (data.length < pageSize) return rows
+      from += pageSize
+    }
+  }
+
   // Leads für Sales-Einblick ohne Admin (72_sales_einblick.sql): Kampagne, Anzeige, Eingang und Trichter,
   // ohne Deal. Gleiche Form wie lead_quellen, der Trichter steht in „trichter“. Vor 72 oder ohne Recht: leer.
   async function leadFunnel() {
@@ -161,6 +219,21 @@ export async function createSupabaseApi(config) {
       const meta = data.session.user.app_metadata || {}
       const providers = meta.providers || (meta.provider ? [meta.provider] : [])
       return { email: data.session.user.email, google: providers.includes('google') }
+    },
+    // Gespeicherte Anmeldung ohne Netz gelesen: { email, aal } oder null. Nur um zu entscheiden, ob die
+    // App sofort den Stand vom Gerät zeigt (data/cache.js). Vertraut wird ihr nicht: Danach prüft
+    // afterLogin() wie immer Rolle und zweiten Faktor bei Supabase.
+    storedSession() {
+      try {
+        const raw = JSON.parse(localStorage.getItem('beqcrm-auth') || 'null')
+        const s = raw && (raw.currentSession || raw)
+        if (!s || !s.access_token || !s.user || !s.user.email) return null
+        const part = s.access_token.split('.')[1] || ''
+        const claims = JSON.parse(atob(part.replace(/-/g, '+').replace(/_/g, '/') + '='.repeat((4 - (part.length % 4)) % 4)))
+        return { email: String(s.user.email).toLowerCase(), aal: claims.aal || null }
+      } catch {
+        return null
+      }
     },
     // Gibt es auf diesem Gerät eine gespeicherte Anmeldung? (für „Keine Verbindung“ statt Anmeldeseite)
     hasStoredSession() {
@@ -297,6 +370,61 @@ export async function createSupabaseApi(config) {
         db.team_members = users.map((u) => ({ id: u.email, email: u.email, name: u.name, role: u.role, active: true }))
       }
       return db
+    },
+    // Nur Änderungen nachladen (94_nachladen.sql, Stufe 3). prev: bisheriger Stand (vom Gerät oder
+    // aus dem Speicher), cursors: { <tabelle>: { max } } vom letzten Mal. Gibt { db, cursors, changed }
+    // zurück (changed: Tabellen, deren Zeilen sich geändert haben, mit den neu geholten Kennungen),
+    // oder null, wenn das so nicht geht (vor 94, Gast, kein Stand): dann lädt die App alles.
+    // Stand je Tabelle als Ausgangspunkt fürs nächste Nachladen, vor einem vollen Laden geholt.
+    // null vor 94_nachladen.sql oder bei Fehlern (dann bleibt es beim vollen Laden).
+    async syncCursors(role) {
+      if (role === 'gast') return null
+      const { data, error } = await client.rpc('sync_stand')
+      if (error || !data) return null
+      return Object.fromEntries(Object.entries(data).map(([t, s]) => [t, { max: (s && s.max) || null }]))
+    },
+    async loadDelta(role, prev, cursors) {
+      if (role === 'gast' || !prev || !cursors) return null
+      const res = await withRetry(() => client.rpc('sync_stand'))
+      if (res.error) {
+        if (['PGRST202', '42883'].includes(res.error.code)) return null
+        check(res)
+      }
+      const stand = res.data || {}
+      const db = Object.fromEntries([...TABLES, ...OPTIONAL_TABLES].map((t) => [t, []]))
+      const next = {}
+      const changed = {}
+      // Kleine Tabellen wie bisher ganz
+      const small = TABLES.filter((t) => !SYNC_TABLES.includes(t))
+      const smallLists = await Promise.all(small.map(fetchAll))
+      small.forEach((t, i) => (db[t] = smallLists[i]))
+      const optSmall = OPTIONAL_TABLES.filter((t) => !SYNC_TABLES.includes(t))
+      const optLists = await Promise.all(optSmall.map((t) => fetchAll(t).catch(() => [])))
+      optSmall.forEach((t, i) => (db[t] = optLists[i]))
+      await Promise.all(
+        SYNC_TABLES.map(async (t) => {
+          const optional = OPTIONAL_TABLES.includes(t)
+          const all = () => (optional ? fetchAll(t).catch(() => []) : fetchAll(t))
+          const s = stand[t]
+          if (!s) {
+            // Tabelle fehlt im Stand (sollte nicht vorkommen): ganz laden
+            db[t] = await all()
+            changed[t] = null
+            return
+          }
+          const io = {
+            all,
+            since: (iso) => fetchSince(t, iso),
+            ids: async () => check(await withRetry(() => client.rpc('sync_ids', { p_tabelle: t }))),
+            byIds: async (list) => check(await withRetry(() => client.from(t).select(LIST_COLUMNS[t] || '*').in('id', list))),
+          }
+          const r = await syncTable(prev[t] || [], cursors[t], s, io, SYNC_MARGIN_MS)
+          db[t] = r.rows
+          next[t] = r.cursor
+          if (r.changed === null || r.changed.size) changed[t] = r.changed
+        }),
+      )
+      return { db, cursors: next, changed }
     },
     // Block aus dem alten CRM (29_altcrm.sql), nur für das Team
     async fetchAltdaten(personId) {
@@ -888,12 +1016,23 @@ export async function createSupabaseApi(config) {
         throw new Error('Failed to fetch')
       }
       const body = await res.json().catch(() => ({}))
+      // Geheimnis für die Bestätigung fremder Konten (95_postfach_bestaetigen.sql) nur in diesem Browser
+      if (res.ok && body.url && body.nonce) await rememberMailboxNonce(body.nonce)
       if (res.ok && body.url) return body.url
       const e = new Error(
         body.error || (res.status === 404 ? t('Die Verbindung zu Google ist noch nicht eingerichtet. Bitte melde dich beim Admin.') : t('Google ist gerade nicht erreichbar. Bitte gleich noch einmal versuchen.'))
       )
       e.code = 'meldung'
       throw e
+    },
+    // Vorläufigen Zugang für ein fremdes Google-Konto bestätigen (95_postfach_bestaetigen.sql).
+    // key: Anfang des SHA-256 aus der Rückkehradresse. Gibt { ok, adresse, mail, kalender, grund } zurück.
+    async confirmMailbox(id, key) {
+      const nonce = await takeMailboxNonce(key)
+      const res = await callFunction('google-verbinden', { action: 'bestaetigen', id, nonce: nonce || '' })
+      const body = await res.json().catch(() => ({}))
+      if (!res.ok) throw functionError(res, body)
+      return body
     },
     // Dienst „google-mail“: senden, löschen (JSON) und Anhänge (Datei)
     async mailAction(action, payload) {
