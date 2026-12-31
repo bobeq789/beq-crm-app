@@ -142,8 +142,14 @@ export function calendarItems(rows, { own = [], main = [] } = {}, b, now = Date.
 // data: { events, activities, notes, deals, meetings, zeiten, termine } (Zeilen aus der Datenbank),
 // termine: { rows, own, main } oder null, wenn ich die Kalender der Person nicht sehen darf
 // Rückgabe: { stats, items (neueste zuerst), days: [{ day, items }] }
-export function buildReport({ email, from, to, events = [], activities = [], notes = [], deals = [], meetings = [], zeiten = [], termine = null, now = Date.now() }) {
+// also: weitere Adressen, deren Aktivitäten (geplant und erledigt) zum Bericht der Person zählen
+// (Wunsch vom 30.12.2026: was über backoffice@beq.com läuft, steht bei Sebastian Ruppert, auch rückwirkend).
+// Solche Einträge tragen ueber = Adresse, damit der Bericht „über …“ dazuschreibt.
+export function buildReport({ email, from, to, events = [], activities = [], notes = [], deals = [], meetings = [], zeiten = [], termine = null, also = [], now = Date.now() }) {
   const me = low(email)
+  const extra = new Set((also || []).map(low).filter((x) => x && x !== me))
+  const byMe = (addr) => low(addr) === me || extra.has(low(addr))
+  const via = (addr) => (extra.has(low(addr)) ? low(addr) : null)
   const b = periodBounds(from, to)
   const items = []
 
@@ -155,13 +161,13 @@ export function buildReport({ email, from, to, events = [], activities = [], not
   for (const a of activities) {
     const created = ms(a.created_at)
     const done = ms(a.erledigt_at)
-    const mineCreated = low(a.created_by) === me && inside(created, b)
-    const mineDone = low(a.erledigt_von) === me && inside(done, b)
+    const mineCreated = byMe(a.created_by) && inside(created, b)
+    const mineDone = byMe(a.erledigt_von) && inside(done, b)
     const group = a.art === 'anruf' ? 'anruf' : 'aktivitaet'
     const base = { art: a.art, titel: a.titel || '', faellig: a.faellig, card_id: a.card_id || null, person_id: a.person_id || null, org_id: a.org_id || null }
     const loggedDone = mineCreated && mineDone && Math.abs(done - created) <= SAME_ACTION_MS
-    if (mineCreated && !loggedDone) items.push({ id: 'ag:' + a.id, at: a.created_at, group, kind: 'geplant', ...base })
-    if (mineDone) items.push({ id: 'ae:' + a.id, at: a.erledigt_at, group, kind: 'erledigt', ergebnis: a.ergebnis || null, anruf: a.anruf || null, ...base })
+    if (mineCreated && !loggedDone) items.push({ id: 'ag:' + a.id, at: a.created_at, group, kind: 'geplant', ueber: via(a.created_by), ...base })
+    if (mineDone) items.push({ id: 'ae:' + a.id, at: a.erledigt_at, group, kind: 'erledigt', ergebnis: a.ergebnis || null, anruf: a.anruf || null, ueber: via(a.erledigt_von), ...base })
   }
 
   for (const n of notes) {

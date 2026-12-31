@@ -20,13 +20,10 @@ import { Modal, Field, dialogKinds } from './common.js'
 import { setUiLang } from '../store.js'
 import { t, getLang } from '../i18n.js'
 
-// Grüne Signal-Bögen aus einer Ecke, nach außen immer transparenter
+// WLAN-Bögen unten rechts, die Grafik aus dem Skill beq-hub-corporate-design v7 (wlan-boegen-unten-rechts.png,
+// nur verkleinert, nie nachzeichnen)
 function SignalArcs() {
-  const arcs = [140, 230, 320, 410, 500, 590, 680]
-  return html`<svg class="signal-arcs" viewBox="0 0 700 700" aria-hidden="true" preserveAspectRatio="xMaxYMax meet">
-    ${arcs.map((r, i) => html`<circle cx="700" cy="700" r=${r} fill="none" stroke="#37BA98" stroke-width=${i < 2 ? 3 : 2} opacity=${(0.85 - i * 0.12).toFixed(2)} />`)}
-    <circle cx="700" cy="700" r="46" fill="#37BA98" opacity="0.9" />
-  </svg>`
+  return html`<img class="signal-arcs" src="img/wlan-boegen.png" alt="" aria-hidden="true" width="720" height="609" />`
 }
 
 export function AuthShell({ children }) {
@@ -34,7 +31,7 @@ export function AuthShell({ children }) {
     <${SignalArcs} />
     <div class="auth-card">
       <div class="auth-brand">
-        <img src="img/logo-dunkel.svg" alt="beQ CRM" width="134" height="34" />
+        <img src="img/logo-dunkel.svg" alt="beQ CRM" width="149" height="34" />
       </div>
       ${children}
     </div>
@@ -291,7 +288,7 @@ export function Splash() {
     return () => clearTimeout(id)
   }, [])
   return html`<div class="splash" aria-busy="true">
-    <img src="img/logo-dunkel.svg" alt="beQ CRM" width="152" height="38" />
+    <img src="img/logo-dunkel.svg" alt="beQ CRM" width="167" height="38" />
     ${slow &&
     html`<div class="splash-slow" role="status">
       <p>${t('Das Laden dauert länger als sonst. Vermutlich ist das Netz gerade schwach.')}</p>

@@ -48,7 +48,7 @@ import {
   getCard,
 } from '../store.js'
 import { closeEvent, openEvent, navigate, openCard } from '../router.js'
-import { PageHead, Empty, Dot, Field, Modal, LinkText, Segmented, useIsMobile, dialogKinds, brandSafe, useOverlay } from './common.js'
+import { PageHead, Empty, Dot, shownColor, Field, Modal, LinkText, Segmented, useIsMobile, dialogKinds, brandSafe, useOverlay } from './common.js'
 import { t, isEnglish } from '../i18n.js'
 
 const HOUR_PX = 48
@@ -58,10 +58,10 @@ const HIDDEN_KEY = 'beqcrm-cal-hidden'
 // Schriftfarbe passend zur Kalenderfarbe (alle Farben aus der Palette)
 function textOn(color) {
   const c = String(color || '').replace('#', '')
-  if (c.length !== 6) return '#0D1822'
+  if (c.length !== 6) return '#0F1223'
   const [r, g, b] = [0, 2, 4].map((i) => parseInt(c.slice(i, i + 2), 16) / 255)
   const lum = 0.2126 * r + 0.7152 * g + 0.0722 * b
-  return lum > 0.45 ? '#0D1822' : '#FFFFFF'
+  return lum > 0.45 ? '#0F1223' : '#FFFFFF'
 }
 
 const visibleEvents = (hidden) => state.db.events.filter((e) => e.status !== 'cancelled' && !hidden.has(e.calendar_id))
@@ -106,7 +106,7 @@ function layoutDay(events) {
 }
 
 function EventChip({ ev, compact }) {
-  const color = ev.calendar_color || '#37BA98'
+  const color = shownColor(ev.calendar_color || '#37BA98')
   return html`<button
     type="button"
     class=${'event-chip' + (compact ? ' compact' : '')}

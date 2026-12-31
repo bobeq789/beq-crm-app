@@ -17,6 +17,7 @@ import { openCard, openEvent, navigate } from '../router.js'
 import { Tile, Empty, Field, Segmented, Avatar } from './common.js'
 import { fmtSeconds } from './calls.js'
 import { t, isEnglish, stageLabel, locale } from '../i18n.js'
+import { SETTINGS } from '../settings.js'
 
 const PRIO = { hoch: 'Hoch', mittel: 'Mittel', niedrig: 'Niedrig' }
 const NOTE_MAX = 600
@@ -302,7 +303,7 @@ export function ReportDoc({ report, co = null, email, from, to, links = true, ca
                 return html`<li class=${'rp-item rp-' + i.group} key=${i.id}>
                   <span class="rp-time">${fmtTime(i.at)}</span>
                   <span class="rp-what">
-                    <strong>${x.what}</strong>${i.via === 'claude' ? html` <span class="via-claude">${t('über Claude')}</span>` : ''}
+                    <strong>${x.what}</strong>${i.via === 'claude' ? html` <span class="via-claude">${t('über Claude')}</span>` : ''}${i.ueber ? html` <span class="via-claude">${t('über {wer}', { wer: memberName(i.ueber) || i.ueber })}</span>` : ''}
                     ${x.meta && html`<span class="rp-for muted"> · ${x.meta}</span>`}
                     ${tg && (links || (tg.type !== 'meeting' && tg.type !== 'event')) && html`<span class="rp-for"> · <${Target} tg=${tg} links=${links} /></span>`}
                     ${x.detail && html`<span class=${'rp-detail' + (x.note ? ' rp-note' : '')}>${x.detail}</span>`}
@@ -394,7 +395,7 @@ export function ActivityReport({ initialEmail = '' }) {
   const termine = calendar ? { rows: calRows, ...calendarScopeOf(email) } : null
   const report =
     events && valid
-      ? buildReport({ email, from: range.from, to: range.to, events, activities: state.db.aktivitaeten || [], notes: state.db.notes || [], deals: state.db.deals || [], meetings, zeiten: state.db.zeiten || [], termine })
+      ? buildReport({ email, from: range.from, to: range.to, events, activities: state.db.aktivitaeten || [], notes: state.db.notes || [], deals: state.db.deals || [], meetings, zeiten: state.db.zeiten || [], termine, also: (SETTINGS.reportAlso || {})[norm(email)] || [] })
       : null
 
   const co = valid

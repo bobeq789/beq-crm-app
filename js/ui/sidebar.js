@@ -125,7 +125,7 @@ export function Sidebar({ section, boardId, counts, countText }) {
   return html`<aside class="sidebar" aria-label=${t('Navigation')}>
     <div class="side-top">
       <a class="side-brand" href="#/" aria-label=${t('beQ CRM, zur Startseite')}>
-        <img src="img/logo-dunkel.svg" alt="beQ CRM" width="104" height="26" />
+        <img src="img/logo-dunkel.svg" alt="beQ CRM" width="114" height="26" />
       </a>
       <button
         type="button"

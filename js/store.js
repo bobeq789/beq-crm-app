@@ -158,7 +158,7 @@ export function applyTheme() {
   else delete document.documentElement.dataset.theme
   // Die Kopfleiste ist in beiden Schemata Navy, die Statusleiste passt dazu
   const meta = document.querySelector('meta[name="theme-color"]')
-  if (meta) meta.setAttribute('content', '#0D1822')
+  if (meta) meta.setAttribute('content', '#0F1223')
 }
 export function setTheme(t) {
   local.set('beqcrm-theme', t)

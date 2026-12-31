@@ -101,4 +101,5 @@ export const EN_REPORT = {
     'Events: from the calendars connected to the CRM, only those that have started. From the own calendar all except declined ones, from other calendars only with an invitation. Only title, time and number of guests. The calendar does not know whether someone actually attended.',
   'Termine aus dem Kalender sind nicht enthalten. Die Kalender von {name} sehen nur die Person selbst, ihr Teamlead und der Super-Admin.':
     'Calendar events are not included. Only the person, their team lead and the super admin can see the calendars of {name}.',
+  'über {wer}': 'via {wer}',
 }

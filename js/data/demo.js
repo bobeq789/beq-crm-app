@@ -1,7 +1,7 @@
 // Demo-Modus: Daten liegen nur in diesem Browser (localStorage). Gleiche Schnittstelle wie supabase.js.
 // Mit ?demo&gast sieht man die App so, wie ein Gast sie sieht.
 import { local, matches, uid, todayStr, fmtEuro } from '../lib/util.js'
-import { buildSeed, seedPins, seedIntern, seedTemplates, seedTermine, seedAnrufe, seedKalender, seedCloudTalk, seedWerbekosten, demoAdCostRows, seedWebsite, seedAnzeigen, demoAdRows, seedZeiten, seedAngebote, seedSonderkonditionen, seedUngelesen, seedMitZustaendig, seedMeetingVisibility, seedTranscripts, DEMO_FIREFLIES, DEMO_DOCS, DEMO_ME, DEMO_GUEST, DEMO_TEAM } from './seed.js'
+import { buildSeed, seedPins, seedIntern, seedTemplates, seedTermine, seedAnrufe, seedKalender, seedCloudTalk, seedWerbekosten, demoAdCostRows, seedWebsite, seedAnzeigen, demoAdRows, seedZeiten, seedAngebote, seedSonderkonditionen, seedUngelesen, seedMitZustaendig, seedBackoffice, seedMeetingVisibility, seedTranscripts, DEMO_FIREFLIES, DEMO_DOCS, DEMO_ME, DEMO_GUEST, DEMO_TEAM } from './seed.js'
 import { firefliesId, parseFirefliesMail, formatSentences } from '../lib/fireflies.js'
 import {
   prepareInsert,
@@ -184,6 +184,12 @@ export function createDemoApi({ asGuest = false, asMember = null } = {}) {
   if (!db.mitzustaendig_demo) {
     seedMitZustaendig(db)
     db.mitzustaendig_demo = true
+    local.set(KEY, db)
+  }
+  // Aktivitäten über das Backoffice-Konto im Bericht von Anna (Wunsch vom 30.12.2026)
+  if (!db.backoffice_demo) {
+    seedBackoffice(db)
+    db.backoffice_demo = true
     local.set(KEY, db)
   }
   // Mail-Vorlagen (59_mail_vorlagen.sql) gab es in älteren Demo-Ständen noch nicht

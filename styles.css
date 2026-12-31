@@ -1,19 +1,23 @@
-/* beQ CRM: Gestaltung nach dem Corporate Design der beQ Hub
+/* beQ CRM: Gestaltung nach dem Corporate Design der beQ hub (Skill beq-hub-corporate-design v7, Stand 30.12.2026)
    Farben nur hier als Variablen. Dunkelmodus folgt der Systemeinstellung. */
 
-@font-face { font-family: 'Jost'; src: url('fonts/Jost-Regular.ttf') format('truetype'); font-weight: 400; font-style: normal; font-display: swap; }
-@font-face { font-family: 'Jost'; src: url('fonts/Jost-Medium.ttf') format('truetype'); font-weight: 500; font-style: normal; font-display: swap; }
-@font-face { font-family: 'Jost'; src: url('fonts/Jost-SemiBold.ttf') format('truetype'); font-weight: 600; font-style: normal; font-display: swap; }
-@font-face { font-family: 'Jost'; src: url('fonts/Jost-Bold.ttf') format('truetype'); font-weight: 700; font-style: normal; font-display: swap; }
+@font-face { font-family: 'Inter'; src: url('fonts/Inter-Regular.woff2') format('woff2'); font-weight: 400; font-style: normal; font-display: swap; }
+@font-face { font-family: 'Inter'; src: url('fonts/Inter-Medium.woff2') format('woff2'); font-weight: 500; font-style: normal; font-display: swap; }
+@font-face { font-family: 'Inter'; src: url('fonts/Inter-SemiBold.woff2') format('woff2'); font-weight: 600; font-style: normal; font-display: swap; }
+@font-face { font-family: 'Inter'; src: url('fonts/Inter-Bold.woff2') format('woff2'); font-weight: 700; font-style: normal; font-display: swap; }
 
 :root {
-  /* Palette beQ Hub */
-  --navy: #0D1822;
-  --green: #37BA98;
-  --green-dark: #27836B;
-  --green-light: #BFEADF;
-  --navy-2: #1B2B37;
-  --navy-3: #34495A;
+  /* Palette beQ hub (v7): Navy, Türkisgrün nur auf Dunkel und für Flächen, Grün dunkel auf Hell,
+     kleine grüne Schrift in Grün Text. Fläche dunkel, Fläche dunkel 2 und Linie dunkel aus Abschnitt 7
+     des Skills (App-Oberfläche). Grün hell ist eine helle Fläche aus Türkisgrün. */
+  --navy: #0F1223;
+  --green: #00D58F;
+  --green-dark: #168A70;
+  --green-text: #12775F;
+  --green-light: #C2F5E4;
+  --navy-dark: #132430;
+  --navy-2: #1A2E3B;
+  --navy-3: #24394A;
   --slate: #5B6B75;
   --grey: #9AA7B0;
   --line: #DCE2E6;
@@ -29,9 +33,9 @@
   --muted: var(--slate);
   --faint: var(--grey);
   --border: var(--line);
-  --accent-text: var(--green-dark);
+  --accent-text: var(--green-text);
   --input-bg: var(--white);
-  --hover: rgba(13, 24, 34, 0.05);
+  --hover: rgba(15, 18, 35, 0.05);
   --today-bg: var(--green-light);
   --today-text: var(--navy);
   --red-bg: rgba(194, 81, 63, 0.12);
@@ -61,20 +65,20 @@
 /* Dunkel: automatisch nach Systemeinstellung, außer jemand hat „Hell“ gewählt, oder ausdrücklich „Dunkel“ */
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme='light']) {
-    --bg: var(--navy);
+    --bg: var(--navy-dark);
     --surface: var(--navy-2);
-    --raised: var(--navy);
+    --raised: var(--navy-dark);
     --text: var(--white);
     --muted: var(--grey);
     --faint: var(--slate);
     --border: var(--navy-3);
     --accent-text: var(--green);
-    --input-bg: var(--navy);
+    --input-bg: var(--navy-dark);
     --hover: rgba(255, 255, 255, 0.06);
-    --today-bg: rgba(55, 186, 152, 0.22);
+    --today-bg: rgba(0, 213, 143, 0.2);
     --today-text: var(--white);
     --red-bg: rgba(194, 81, 63, 0.22);
-    --chip-active-bg: rgba(55, 186, 152, 0.22);
+    --chip-active-bg: rgba(0, 213, 143, 0.2);
     --strong-bg: var(--white);
     --strong-text: var(--navy);
     /* Projektfarben, die auf Navy zu dunkel wären, heller abgestuft */
@@ -91,20 +95,20 @@
   }
 }
 :root[data-theme='dark'] {
-  --bg: var(--navy);
+  --bg: var(--navy-dark);
   --surface: var(--navy-2);
-  --raised: var(--navy);
+  --raised: var(--navy-dark);
   --text: var(--white);
   --muted: var(--grey);
   --faint: var(--slate);
   --border: var(--navy-3);
   --accent-text: var(--green);
-  --input-bg: var(--navy);
+  --input-bg: var(--navy-dark);
   --hover: rgba(255, 255, 255, 0.06);
-  --today-bg: rgba(55, 186, 152, 0.22);
+  --today-bg: rgba(0, 213, 143, 0.2);
   --today-text: var(--white);
   --red-bg: rgba(194, 81, 63, 0.22);
-  --chip-active-bg: rgba(55, 186, 152, 0.22);
+  --chip-active-bg: rgba(0, 213, 143, 0.2);
   --strong-bg: var(--white);
   --strong-text: var(--navy);
   /* Projektfarben, die auf Navy zu dunkel wären, heller abgestuft */
@@ -129,7 +133,7 @@ body {
   margin: 0;
   background: var(--bg);
   color: var(--text);
-  font-family: 'Jost', system-ui, sans-serif;
+  font-family: 'Inter', system-ui, sans-serif;
   font-size: 16px;
   line-height: 1.45;
   -webkit-font-smoothing: antialiased;
@@ -566,7 +570,7 @@ select { appearance: auto; }
    Aufgabe als Fenster rechts, Dialoge
    ------------------------------------------------------------ */
 .backdrop {
-  position: fixed; inset: 0; z-index: 60; background: rgba(13, 24, 34, 0.45);
+  position: fixed; inset: 0; z-index: 60; background: rgba(15, 18, 35, 0.45);
   display: flex; justify-content: flex-end; align-items: stretch;
 }
 .panel {
@@ -962,8 +966,8 @@ button.att-btn:disabled { cursor: progress; }
    Verlauf und Marke „Neu“ (Baustein 7)
    ------------------------------------------------------------ */
 :root { --new-bg: var(--green-light); --new-text: var(--green-dark); }
-@media (prefers-color-scheme: dark) { :root:not([data-theme='light']) { --new-bg: rgba(55, 186, 152, 0.22); --new-text: var(--green); } }
-:root[data-theme='dark'] { --new-bg: rgba(55, 186, 152, 0.22); --new-text: var(--green); }
+@media (prefers-color-scheme: dark) { :root:not([data-theme='light']) { --new-bg: rgba(0, 213, 143, 0.2); --new-text: var(--green); } }
+:root[data-theme='dark'] { --new-bg: rgba(0, 213, 143, 0.2); --new-text: var(--green); }
 .badge.badge-new { background: var(--new-bg); color: var(--new-text); font-weight: 600; }
 .history { margin-top: 20px; }
 .history-toggle { display: inline-flex; align-items: center; gap: 6px; border: 0; background: none; padding: 8px 0; min-height: 40px; font-weight: 700; font-size: 16px; color: var(--text); }
@@ -1423,7 +1427,7 @@ button.act-main:hover .act-title { color: var(--accent-text); }
   .tile-head-drag { cursor: grab; user-select: none; }
   .tile-head-drag button, .tile-head-drag a { cursor: pointer; }
 }
-.tile-slot.tile-dragging { z-index: 40; opacity: 0.88; border-radius: var(--radius); box-shadow: 0 16px 40px rgba(13, 24, 34, 0.28); }
+.tile-slot.tile-dragging { z-index: 40; opacity: 0.88; border-radius: var(--radius); box-shadow: 0 16px 40px rgba(15, 18, 35, 0.28); }
 .tiles-dragging, .tiles-dragging * { cursor: grabbing !important; user-select: none; -webkit-user-select: none; }
 .tile-slot.drop-before::before, .tile-slot.drop-after::after {
   content: ''; position: absolute; left: 0; right: 0; height: 4px; border-radius: 2px; background: var(--green);
@@ -1504,7 +1508,7 @@ button.act-main:hover .act-title { color: var(--accent-text); }
 /* Als Fläche über der Seite (schmale Fenster und Handy) */
 .search-backdrop {
   position: fixed; inset: 0; z-index: 60; display: flex; justify-content: center; align-items: flex-start;
-  padding: calc(var(--safe-top) + 12px) 16px 16px; background: rgba(13, 24, 34, 0.45);
+  padding: calc(var(--safe-top) + 12px) 16px 16px; background: rgba(15, 18, 35, 0.45);
 }
 .search-sheet {
   display: flex; flex-direction: column; width: min(560px, 100%); max-height: calc(100dvh - var(--safe-top) - 28px);
@@ -2574,15 +2578,15 @@ body.side-slim .side-me { flex: none; }
   body.print-report { background: #FFFFFF !important; }
   body.print-report #print-root {
     display: block;
-    --text: #0D1822; --muted: #5B6B75; --border: #DCE2E6; --raised: #F1F4F6; --surface: #FFFFFF; --accent-text: #27836B;
-    color: #0D1822; background: #FFFFFF; font-family: 'Jost', sans-serif;
+    --text: #0F1223; --muted: #5B6B75; --border: #DCE2E6; --raised: #F1F4F6; --surface: #FFFFFF; --accent-text: #12775F;
+    color: #0F1223; background: #FFFFFF; font-family: 'Inter', sans-serif;
   }
   body.print-report .rp-doc { max-width: none; }
   body.print-report .rp-stats { grid-template-columns: repeat(3, 1fr); }
   body.print-report .rp-stat { border: 1px solid #DCE2E6; background: #FFFFFF; }
   body.print-report .rp-note { background: #F1F4F6; }
   body.print-report .rp-day-head { break-after: avoid; }
-  body.print-report .kicker { color: #27836B; }
+  body.print-report .kicker { color: #12775F; }
   @page { margin: 16mm 14mm; }
 }
 
@@ -2600,7 +2604,7 @@ body.side-slim .side-me { flex: none; }
 .app-versions li:first-child { border-top: 0; }
 .app-versions .av-name { font-weight: 500; min-width: 140px; flex: 1 1 140px; }
 .app-versions .av-versions { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; }
-.app-versions .badge-ok { background: var(--green-light, #BFEADF); color: var(--navy, #0D1822); border-color: transparent; }
+.app-versions .badge-ok { background: var(--green-light); color: var(--navy); border-color: transparent; }
 .app-versions .badge-old { border-color: var(--text); font-weight: 600; }
 
 /* Grenzen je Deal (74_produkt_grenzen.sql): Summen je Kategorie und Betragseingabe */
@@ -2645,7 +2649,7 @@ body.side-slim .side-me { flex: none; }
   body.print-report .rp-co-item { grid-template-columns: 112px 1fr; }
   body.print-report .rp-co-badge { font-size: 11px; }
   body.print-report .badge.due-overdue { color: #C2513F; background: #F6E3DF; }
-  body.print-report .badge.termin-won { color: #27836B; background: #BFEADF; }
+  body.print-report .badge.termin-won { color: #12775F; background: #C2F5E4; }
 }
 /* Systemwache und App-Fehler (91_systemwache.sql), Ausgang ohne Netz (store.js) */
 .sys-box { background: var(--surface); border-radius: var(--radius); border-left: 4px solid var(--red); padding: 12px 14px; margin: 0 0 16px; }
@@ -2676,7 +2680,7 @@ body.side-slim .side-me { flex: none; }
 .sales-tabs { max-width: 100%; overflow-x: auto; }
 .sales-tabs .segmented { flex-wrap: nowrap; }
 .sales-tabs .segmented button { white-space: nowrap; }
-.web-bar { fill: var(--green, #37BA98); }
+.web-bar { fill: var(--green); }
 .web-gap { fill: none; stroke: var(--grey, #9AA7B0); stroke-dasharray: 2 2; stroke-width: 1; }
 .web-axis { stroke: var(--line); stroke-width: 1; }
 .web-mark { stroke: var(--text); stroke-width: 1.5; stroke-dasharray: 4 3; }

@@ -1002,7 +1002,7 @@ function seedChat(db) {
 
 // ------------------------------------------------------------
 // Seite „beQ intern“ (48_intern.sql): sechs erfundene Einträge, Links auf example.com.
-// Vorschaubilder als kleine SVG-Grafiken in den Farben der beQ Hub (keine echten Bilder).
+// Vorschaubilder als kleine SVG-Grafiken in den Farben der beQ hub (keine echten Bilder).
 // intern_dateien hält im Demo-Modus nur Größe, Art und bei Bildern den Inhalt (data:-Adresse).
 // ------------------------------------------------------------
 function demoPreview(bg, fg, mark) {
@@ -1725,6 +1725,24 @@ export function seedMitZustaendig(db) {
     if (c.project_id !== board.id || c.archived || c.assignee !== J) continue
     c.mitzustaendig = [...new Set([...(c.mitzustaendig || []), A])]
   }
+}
+
+// Tätigkeitsbericht (Wunsch vom 30.12.2026): Aktivitäten über das gemeinsame Konto backoffice@example.com
+// zählen bei Anna (SETTINGS.reportAlso). Zwei erledigte To-dos und ein geplanter Anruf.
+export function seedBackoffice(db) {
+  const B = 'backoffice@example.com'
+  const card = db.cards.find((c) => !c.archived && c.assignee === A) || db.cards[0]
+  if (!card) return
+  const today = todayStr()
+  const row = (art, titel, inDays, doneAgo) =>
+    db.aktivitaeten.push({
+      id: uid(), owner: B, card_id: card.id, person_id: null, org_id: null, art, titel, faellig: addDays(today, inDays), uhrzeit: null,
+      zustaendig: A, erledigt_at: doneAgo === null ? null : daysAgo(doneAgo, 11), erledigt_von: doneAgo === null ? null : B,
+      created_by: B, created_at: daysAgo(4, 9), updated_at: daysAgo(4, 9),
+    })
+  row('aufgabe', 'Unterlagen an den Partner geschickt', -2, 2)
+  row('aufgabe', 'Vertragsentwurf abgelegt', -1, 1)
+  row('anruf', 'Rückruf zur Rechnung', 3, null)
 }
 
 // Website-Zahlen (92_website.sql): erfundene Tage für Wix, Search Console und Suchbegriffe bis gestern.

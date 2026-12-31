@@ -107,9 +107,24 @@ export function Empty({ children }) {
   return html`<p class="empty">${children}</p>`
 }
 
+// Farben von Pipelines und Kalendern stehen in der Datenbank noch mit den Werten der alten Palette
+// (#37BA98 usw., auch die Vorgaben in den SQL-Dateien). Angezeigt werden sie in den Farben des
+// Corporate Designs v7 (Stand 30.12.2026). Die gespeicherten Werte bleiben, damit nichts umgeschrieben werden muss.
+const SHOWN_COLORS = {
+  '#37BA98': '#00D58F',
+  '#27836B': '#168A70',
+  '#BFEADF': '#C2F5E4',
+  '#0D1822': '#0F1223',
+  '#1B2B37': '#1A2E3B',
+}
+export function shownColor(color) {
+  const c = String(color || '').toUpperCase()
+  return SHOWN_COLORS[c] || color
+}
+
 // Farbiger Punkt für Projekte (Farbe als Attribut, damit der Dunkelmodus aufhellen kann)
 export function Dot({ color }) {
-  return html`<span class="dot" data-c=${(color || '').toUpperCase()} style=${{ background: color }}></span>`
+  return html`<span class="dot" data-c=${(color || '').toUpperCase()} style=${{ background: shownColor(color) }}></span>`
 }
 
 // Rund: Profilfoto, wenn es eins gibt (38_profilfotos.sql), sonst die Initialen
