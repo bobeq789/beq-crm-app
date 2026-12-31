@@ -1743,6 +1743,14 @@ export function seedBackoffice(db) {
   row('aufgabe', 'Unterlagen an den Partner geschickt', -2, 2)
   row('aufgabe', 'Vertragsentwurf abgelegt', -1, 1)
   row('anruf', 'Rückruf zur Rechnung', 3, null)
+  // Aktivität von Jonas, von Anna abgehakt (steht in beiden Berichten, bei Jonas mit „erledigt von Anna“)
+  const jcard = db.cards.find((c) => !c.archived && c.assignee === J)
+  if (jcard) {
+    db.aktivitaeten.push({
+      id: uid(), owner: J, card_id: jcard.id, person_id: null, org_id: null, art: 'aufgabe', titel: 'Angebot nachfassen', faellig: addDays(today, -1), uhrzeit: null,
+      zustaendig: J, erledigt_at: daysAgo(1, 15), erledigt_von: A, created_by: J, created_at: daysAgo(3, 10), updated_at: daysAgo(1, 15),
+    })
+  }
 }
 
 // Website-Zahlen (92_website.sql): erfundene Tage für Wix, Search Console und Suchbegriffe bis gestern.

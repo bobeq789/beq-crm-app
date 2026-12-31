@@ -303,7 +303,7 @@ export function ReportDoc({ report, co = null, email, from, to, links = true, ca
                 return html`<li class=${'rp-item rp-' + i.group} key=${i.id}>
                   <span class="rp-time">${fmtTime(i.at)}</span>
                   <span class="rp-what">
-                    <strong>${x.what}</strong>${i.via === 'claude' ? html` <span class="via-claude">${t('über Claude')}</span>` : ''}${i.ueber ? html` <span class="via-claude">${t('über {wer}', { wer: memberName(i.ueber) || i.ueber })}</span>` : ''}
+                    <strong>${x.what}</strong>${i.via === 'claude' ? html` <span class="via-claude">${t('über Claude')}</span>` : ''}${i.ueber ? html` <span class="via-claude">${t('über {wer}', { wer: memberName(i.ueber) || i.ueber })}</span>` : ''}${i.durch ? html` <span class="via-claude">${t('erledigt von {wer}', { wer: memberName(i.durch) || i.durch })}</span>` : ''}
                     ${x.meta && html`<span class="rp-for muted"> · ${x.meta}</span>`}
                     ${tg && (links || (tg.type !== 'meeting' && tg.type !== 'event')) && html`<span class="rp-for"> · <${Target} tg=${tg} links=${links} /></span>`}
                     ${x.detail && html`<span class=${'rp-detail' + (x.note ? ' rp-note' : '')}>${x.detail}</span>`}
@@ -395,7 +395,7 @@ export function ActivityReport({ initialEmail = '' }) {
   const termine = calendar ? { rows: calRows, ...calendarScopeOf(email) } : null
   const report =
     events && valid
-      ? buildReport({ email, from: range.from, to: range.to, events, activities: state.db.aktivitaeten || [], notes: state.db.notes || [], deals: state.db.deals || [], meetings, zeiten: state.db.zeiten || [], termine, also: (SETTINGS.reportAlso || {})[norm(email)] || [] })
+      ? buildReport({ email, from: range.from, to: range.to, events, cards: state.db.cards || [], activities: state.db.aktivitaeten || [], notes: state.db.notes || [], deals: state.db.deals || [], meetings, zeiten: state.db.zeiten || [], termine, also: (SETTINGS.reportAlso || {})[norm(email)] || [] })
       : null
 
   const co = valid

@@ -102,4 +102,5 @@ export const EN_REPORT = {
   'Termine aus dem Kalender sind nicht enthalten. Die Kalender von {name} sehen nur die Person selbst, ihr Teamlead und der Super-Admin.':
     'Calendar events are not included. Only the person, their team lead and the super admin can see the calendars of {name}.',
   'über {wer}': 'via {wer}',
+  'erledigt von {wer}': 'done by {wer}',
 }

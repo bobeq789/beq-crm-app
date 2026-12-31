@@ -5,7 +5,7 @@
 // Quellen (alles, was Admins ohnehin sehen, keine neue Datenbankregel):
 // - card_events mit actor = Person: Deals angelegt, verschoben, vergeben, archiviert, Datei
 //   (ohne „notiz“ und „aktivitaet…“, die stehen genauer in notes und aktivitaeten)
-// - aktivitaeten: geplant (created_by), erledigt (erledigt_von), mit Ergebnis und CloudTalk-Angaben
+// - aktivitaeten: geplant (created_by), erledigt (Anrufe und Termine bei der Person, die abhakt, sonst bei der zuständigen Person), mit Ergebnis und CloudTalk-Angaben
 // - notes mit author = Person, nur an Deals, Kontakten und Firmen (nie an Meetings, die können privat sein)
 // - deals mit owner = Person und closed_at im Zeitraum: gewonnen oder verloren
 // - meetings, die die Person angelegt hat oder in denen sie Teilnehmerin aus dem Team ist, mit
@@ -145,11 +145,32 @@ export function calendarItems(rows, { own = [], main = [] } = {}, b, now = Date.
 // also: weitere Adressen, deren Aktivitäten (geplant und erledigt) zum Bericht der Person zählen
 // (Wunsch vom 30.12.2026: was über backoffice@beq.com läuft, steht bei Sebastian Ruppert, auch rückwirkend).
 // Solche Einträge tragen ueber = Adresse, damit der Bericht „über …“ dazuschreibt.
-export function buildReport({ email, from, to, events = [], activities = [], notes = [], deals = [], meetings = [], zeiten = [], termine = null, also = [], now = Date.now() }) {
+// cards: Deals, damit Aktivitäten ohne eigene zuständige Person der Person des Deals zugerechnet werden
+// (wie activityHolder() in store.js). Erledigte To-dos und Wiedervorlagen zählen bei der zuständigen Person,
+// Anrufe und Termine bei der Person, die abgehakt hat (doneBy(), Entscheidung vom 31.12.2026: Sebastian hakt
+// oft To-dos für Mikhail und Alex ab, Tamer führt die Termine aus dem Sekretariat, die Sebastian zugeordnet
+// sind). Zählt es bei jemand anderem als der Person, die geklickt hat, trägt der Eintrag durch = Adresse.
+// Geplant zählt weiter bei der Person, die angelegt hat.
+// Arten, die die Person selbst führt (zählen bei der Person, die abhakt)
+const PERSONAL_ARTS = new Set(['anruf', 'termin'])
+
+export function buildReport({ email, from, to, events = [], activities = [], notes = [], deals = [], meetings = [], zeiten = [], termine = null, also = [], cards = [], now = Date.now() }) {
   const me = low(email)
   const extra = new Set((also || []).map(low).filter((x) => x && x !== me))
   const byMe = (addr) => low(addr) === me || extra.has(low(addr))
   const via = (addr) => (extra.has(low(addr)) ? low(addr) : null)
+  const cardById = new Map((cards || []).map((c) => [c.id, c]))
+  const holderOf = (a) => {
+    if (a.zustaendig) return low(a.zustaendig)
+    const c = a.card_id ? cardById.get(a.card_id) : null
+    if (c) return low(c.assignee || c.created_by || '')
+    // Ohne zuständige Person, Deal und Besitzer (kommt in der Datenbank nicht vor): wer erledigt hat
+    return low(a.owner || a.erledigt_von || '')
+  }
+  // Wem eine erledigte Aktivität zählt (Entscheidung vom 31.12.2026): Anrufe und Termine der Person, die
+  // abgehakt hat (wer telefoniert oder den Termin führt, trägt das Ergebnis ein), To-dos, Wiedervorlagen und
+  // Mails der zuständigen Person der Aktivität (leer: zuständige Person des Deals), egal wer abgehakt hat.
+  const doneBy = (a) => (PERSONAL_ARTS.has(a.art) && a.erledigt_von ? low(a.erledigt_von) : holderOf(a))
   const b = periodBounds(from, to)
   const items = []
 
@@ -162,12 +183,16 @@ export function buildReport({ email, from, to, events = [], activities = [], not
     const created = ms(a.created_at)
     const done = ms(a.erledigt_at)
     const mineCreated = byMe(a.created_by) && inside(created, b)
-    const mineDone = byMe(a.erledigt_von) && inside(done, b)
+    const mineDone = !!a.erledigt_at && byMe(doneBy(a)) && inside(done, b)
     const group = a.art === 'anruf' ? 'anruf' : 'aktivitaet'
     const base = { art: a.art, titel: a.titel || '', faellig: a.faellig, card_id: a.card_id || null, person_id: a.person_id || null, org_id: a.org_id || null }
     const loggedDone = mineCreated && mineDone && Math.abs(done - created) <= SAME_ACTION_MS
     if (mineCreated && !loggedDone) items.push({ id: 'ag:' + a.id, at: a.created_at, group, kind: 'geplant', ueber: via(a.created_by), ...base })
-    if (mineDone) items.push({ id: 'ae:' + a.id, at: a.erledigt_at, group, kind: 'erledigt', ergebnis: a.ergebnis || null, anruf: a.anruf || null, ueber: via(a.erledigt_von), ...base })
+    if (mineDone) {
+      // Abgehakt von jemand anderem (nicht ich, nicht über eine mitgezählte Adresse): „erledigt von …“
+      const durch = a.erledigt_von && !byMe(a.erledigt_von) ? low(a.erledigt_von) : null
+      items.push({ id: 'ae:' + a.id, at: a.erledigt_at, group, kind: 'erledigt', ergebnis: a.ergebnis || null, anruf: a.anruf || null, ueber: via(doneBy(a)), durch, ...base })
+    }
   }
 
   for (const n of notes) {
@@ -236,7 +261,8 @@ export function reportStats(items, me) {
   return {
     total: items.length,
     // Ganztägige Termine (Urlaub, Feiertag, Messe) machen keinen Tag zum Arbeitstag
-    activeDays: new Set(items.filter((i) => !i.ganztaegig).map((i) => localDay(i.at))).size,
+    // Von anderen erledigte Aktivitäten (durch) machen keinen Tag zum Arbeitstag der Person
+    activeDays: new Set(items.filter((i) => !i.ganztaegig && !i.durch).map((i) => localDay(i.at))).size,
     dealsCreated: of('deal', 'angelegt').length,
     dealsMoved: items.filter((i) => i.group === 'deal' && (i.kind === 'spalte' || i.kind === 'projekt')).length,
     dealsGiven: items.filter((i) => i.group === 'deal' && (i.kind === 'zustaendig' || i.kind === 'mitzustaendig_dazu') && i.detail && low(i.detail) !== me).length,
